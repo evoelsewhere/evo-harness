@@ -5,6 +5,7 @@
 // and hides the note.
 
 import type { Reaction, ReactionKind } from "@/lib/mates";
+import { stripInjected } from "@/lib/injected-blocks";
 
 export const REACTIONS: { kind: ReactionKind; emoji: string; label: string }[] = [
   { kind: "heart", emoji: "❤️", label: "Love" },
@@ -109,7 +110,8 @@ export function composePrompt(text: string, reply: ReplyTo | null, reactions: re
 
 /** A sent message as the thread shows it. */
 export function parsePrompt(prompt: string): { text: string; reply: ReplyTo | null; forwarded?: ReplyTo; shared?: Shared; answeredBy?: ReactionKind } {
-  let rest = prompt;
+  // What the app added is never the person's words (`lib/injected-blocks.ts`).
+  let rest = stripInjected(prompt);
   // An answer by reaction (evo-mates-messaging FR-19).
   const answer = /^<evo-mates-answer reaction="([a-z]+)"\s*\/>\n?/i.exec(rest);
   if (answer) rest = rest.slice(answer[0].length);

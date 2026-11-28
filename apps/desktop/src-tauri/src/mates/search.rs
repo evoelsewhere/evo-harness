@@ -28,6 +28,34 @@ use crate::db::Db;
 /// The most messages one search returns.
 pub const LIMIT: usize = 50;
 
+/// Blocks the app adds to a prompt the person typed (a context hook's,
+/// where a mate's recent-work brief rides); the window's
+/// `lib/injected-blocks.ts` has the same list (a test below reads it).
+pub const INJECTED_BLOCKS: [&str; 1] = ["hook-context"];
+/// The start of the note on a browser tab the person included.
+const TAB_NOTE_START: &str = "[The person included a tab of their own browser: ";
+
+/// `text` without what the app added: injected blocks, a tab's note, and a
+/// skill the engine expanded from `/name args` (shown as typed again).
+pub fn strip_injected(text: &str) -> String {
+    let mut out = text.to_string();
+    for tag in INJECTED_BLOCKS {
+        out = drop_block(&out, tag);
+    }
+    if let Some(at) = out.rfind(&format!("\n\n{TAB_NOTE_START}")) {
+        if out.trim_end().ends_with("read it with the browser tools.]") {
+            out.truncate(at);
+        }
+    }
+    if let Some(rest) = out.strip_prefix("<skill name=\"") {
+        if let (Some(name_end), Some(body_end)) = (rest.find('"'), rest.find("\n</skill>")) {
+            let args = rest[body_end + "\n</skill>".len()..].trim();
+            out = format!("/{}{}", &rest[..name_end], if args.is_empty() { String::new() } else { format!(" {args}") });
+        }
+    }
+    out.trim_end().to_string()
+}
+
 /// Prompts the person did not type; the window's `hidden-prompts.ts` has the
 /// same list (a test below reads it).
 pub const HIDDEN_PROMPTS: [&str; 2] = ["<evo-mates-heartbeat", "<evo-mates-hello>"];
@@ -168,7 +196,7 @@ fn drop_block(text: &str, tag: &str) -> String {
 /// The person's words without our markup: quotes and notes go, the tags of
 /// forwards, shares and answers go and their words stay.
 pub fn plain_prompt(text: &str) -> String {
-    let text = drop_block(&drop_block(text, "evo-mates-reply"), "evo-mates-note");
+    let text = drop_block(&drop_block(&strip_injected(text), "evo-mates-reply"), "evo-mates-note");
     let mut out = String::with_capacity(text.len());
     let mut rest = text.as_str();
     while let Some(start) = rest.find('<') {
@@ -615,6 +643,24 @@ mod tests {
         assert!(cut.starts_with('…') && cut.ends_with('…') && cut.contains("budget"));
         assert!(cut.chars().count() <= 142);
         assert_eq!(snippet("short", &[]), "short");
+    }
+
+    // Product owner e2e: a mate's recent-work brief rode into the "Started
+    // from" card; what the app added is never the person's words.
+    #[test]
+    fn injected_blocks_never_read_as_the_persons_words() {
+        let prompt = "Please open https://example.com\n\n<hook-context>\nWhat you did elsewhere in the last two days:\n- 1m ago in the channel \"Launch room\": shipped\n</hook-context>";
+        assert_eq!(plain_prompt(prompt), "Please open https://example.com");
+        assert_eq!(strip_injected("<skill name=\"deploy\" location=\"x\">\nSteps\n</skill>\n\nto staging"), "/deploy to staging");
+        assert_eq!(strip_injected("Look\n\n[The person included a tab of their own browser: a page; read it with the browser tools.]"), "Look");
+        let state = json!({ "lanes": { "main": "e1" }, "entries": [entry("e1", None, 1, json!({ "role": "user", "content": prompt }))] });
+        let units = units_of_mate(&state, "w");
+        assert_eq!(units[0].text, "Please open https://example.com");
+        let window = include_str!("../../../src/lib/injected-blocks.ts");
+        for tag in INJECTED_BLOCKS {
+            assert!(window.contains(&format!("\"{tag}\"")), "{tag} is not in injected-blocks.ts");
+        }
+        assert!(window.contains(TAB_NOTE_START));
     }
 
     // The window hides the same prompts (`hidden-prompts.ts`).

@@ -159,6 +159,14 @@ export const useMatesStore = create<MatesStore>()((set, get) => ({
     const channel = get().channels.find((c) => c.id === id);
     if (!channel) return;
     set({ view: { kind: "channel", id }, panelOpen: false });
+    // A channel made a moment ago (Add a mate, a team) is not in the chat
+    // list yet, and a chat the list lacks is never selected: the pane said
+    // "Opening #…" until a reload (product owner e2e, evo-mates-team-work).
+    const known = (chat: string) => {
+      const sessions = useSessionStore.getState();
+      return sessions.sessions.some((s) => s.id === chat) || sessions.archived.some((s) => s.id === chat);
+    };
+    if (!known(channel.chatId)) await useSessionStore.getState().load();
     const engine = useEngineStore.getState();
     await engine.selectSession(channel.chatId);
     // What the channel showed so far, from its engine.

@@ -10,6 +10,7 @@
 
 import { type AgentMessage, type ApprovalPrompt, type EngineMessage } from "@/engine/protocol";
 import { withLiveCall, CODE_TOOL } from "@/components/ai-elements/code-run-model";
+import { stripInjected } from "@/lib/injected-blocks";
 
 export interface TextPart {
   kind: "text";
@@ -934,11 +935,9 @@ const isDelivery = (text: string) => {
  * `<skill name="…">…</skill>` block is shown as `/name args` again.
  */
 export function typedPrompt(text: string): string {
-  // Context hooks added (`<hook-context>`, crates/evo-engine/src/hooks.rs) is not what was typed.
-  text = text.replace(/\n\n<hook-context>\n[\s\S]*?\n<\/hook-context>\s*$/, "");
-  // Nor is the note on a tab included from Evo Webbridge's side panel
-  // (apps/desktop/src-tauri/src/webbridge/panel.rs, `TAB_NOTE`).
-  text = text.replace(/\n\n\[The person included a tab of their own browser: [\s\S]*?read it with the browser tools\.\]$/, "");
+  // What context hooks added (`<hook-context>`) and the note on a tab
+  // included from the side panel are not what was typed (`lib/injected-blocks.ts`).
+  text = stripInjected(text);
   const match = /^<skill name="([^"]+)" location="[^"]*">[\s\S]*?\n<\/skill>(?:\n\n([\s\S]*))?$/.exec(text);
   if (!match) return text;
   return `/${match[1]}${match[2] ? ` ${match[2]}` : ""}`;

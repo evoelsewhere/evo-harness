@@ -17,6 +17,21 @@ function withLiveCall(details, update) {
   return { ...details ?? {}, live: next };
 }
 
+// src/lib/injected-blocks.ts
+var INJECTED_BLOCKS = ["hook-context"];
+var TAB_NOTE_START = "[The person included a tab of their own browser: ";
+function stripInjected(text) {
+  let out = text;
+  for (const tag of INJECTED_BLOCKS)
+    out = out.replace(new RegExp(`\\s*<${tag}>[\\s\\S]*?</${tag}>`, "g"), "");
+  const note = out.lastIndexOf(`
+
+${TAB_NOTE_START}`);
+  if (note >= 0 && out.trimEnd().endsWith("read it with the browser tools.]"))
+    out = out.slice(0, note);
+  return out.trimEnd();
+}
+
 // src/features/chat/transcript.ts
 function asCheckpoint(value) {
   if (!value || typeof value !== "object")
@@ -584,8 +599,7 @@ var isDelivery = (text) => {
   return kind === "agent-report" || kind === "session-note" || kind === "mail";
 };
 function typedPrompt(text) {
-  text = text.replace(/\n\n<hook-context>\n[\s\S]*?\n<\/hook-context>\s*$/, "");
-  text = text.replace(/\n\n\[The person included a tab of their own browser: [\s\S]*?read it with the browser tools\.\]$/, "");
+  text = stripInjected(text);
   const match = /^<skill name="([^"]+)" location="[^"]*">[\s\S]*?\n<\/skill>(?:\n\n([\s\S]*))?$/.exec(text);
   if (!match)
     return text;

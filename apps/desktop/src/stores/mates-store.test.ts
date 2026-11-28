@@ -1,5 +1,8 @@
 import { describe, expect, test } from "bun:test";
-import { mateMood, moodWord, seenNow } from "./mates-store";
+import { mateMood, moodWord, seenNow, useMatesStore } from "./mates-store";
+import { useEngineStore } from "./engine-store";
+import { useSessionStore } from "./session-store";
+import type { Channel } from "@/lib/mates";
 
 // docs/features/evo-mates/spec.md (FR-6, FR-32); found playing a daily user
 // and an offline one (qa-2026-11-28, B6, F4).
@@ -28,5 +31,31 @@ describe("a reply the person is looking at", () => {
     // On screen beside another window: seen (e2e finding 3).
     expect(seenNow({ chat: "c", shown: "c", unread: true, focused: false, visible: true })).toBe(true);
     expect(seenNow({ chat: "c", shown: "c", unread: false, focused: true })).toBe(false);
+  });
+});
+
+// Product owner e2e (evo-mates-team-work): a channel made a moment ago is not
+// in the chat list yet; opening it reads the list first, then selects it.
+describe("opening a new channel", () => {
+  test("reads the chat list when it lacks the channel's chat", async () => {
+    const calls: string[] = [];
+    const channel = { id: "ch-new", chatId: "chat-new", name: "Writer & Analyst", members: [] } as unknown as Channel;
+    useMatesStore.setState({ channels: [channel] });
+    useSessionStore.setState({
+      sessions: [],
+      archived: [],
+      load: async () => {
+        calls.push("load");
+        useSessionStore.setState({ sessions: [{ id: "chat-new" }] as never });
+      },
+    } as never);
+    useEngineStore.setState({
+      selectSession: async (id: string) => {
+        calls.push(`select ${id} known=${useSessionStore.getState().sessions.some((s) => s.id === id)}`);
+      },
+      request: async () => ({ entries: [] }),
+    } as never);
+    await useMatesStore.getState().openChannel("ch-new");
+    expect(calls).toEqual(["load", "select chat-new known=true"]);
   });
 });
