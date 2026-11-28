@@ -2512,7 +2512,9 @@ async fn rpc_turn_text(lane: &Arc<dyn AgentLane>, start: (Option<String>, u64)) 
         )
         .await
         .unwrap_or_default();
-    let texts: Vec<String> = entries
+    // `None` marks a message that came in during the run (a member's mail):
+    // what the seat wrote before it is a line of its own.
+    let items: Vec<Option<String>> = entries
         .into_iter()
         .filter_map(|entry| match entry {
             Entry::Message(entry)
@@ -2520,24 +2522,44 @@ async fn rpc_turn_text(lane: &Arc<dyn AgentLane>, start: (Option<String>, u64)) 
                     && entry.base.seq > start_seq =>
             {
                 match &entry.message {
-                    evo_agent::AgentMessage::Assistant(message) => Some(assistant_text(message)),
-                    _ => None,
+                    evo_agent::AgentMessage::Assistant(message) => {
+                        Some(Some(assistant_text(message)))
+                    }
+                    evo_agent::AgentMessage::User(_) | evo_agent::AgentMessage::Custom(_) => {
+                        Some(None)
+                    }
+                    evo_agent::AgentMessage::ToolResult(_) => None,
                 }
             }
             _ => None,
         })
         .collect();
-    join_turn_text(&texts)
+    join_turn_text(&items)
 }
 
-/// A run's texts as one line: the non-empty ones, joined by a blank line.
-pub fn join_turn_text(texts: &[String]) -> String {
-    texts
-        .iter()
-        .map(|text| text.trim())
-        .filter(|text| !text.is_empty())
-        .collect::<Vec<_>>()
-        .join("\n\n")
+/// A run's texts as its report: the texts between two incoming messages
+/// joined by a blank line, each stretch apart from the next by
+/// [`crate::channel::coordinator::SEGMENT_BREAK`], so the channel posts it as
+/// its own line (e2e bug A, product owner's follow-up).
+pub fn join_turn_text(items: &[Option<String>]) -> String {
+    let mut segments: Vec<String> = Vec::new();
+    let mut current: Vec<&str> = Vec::new();
+    for item in items {
+        match item {
+            Some(text) if !text.trim().is_empty() => current.push(text.trim()),
+            Some(_) => {}
+            None => {
+                if !current.is_empty() {
+                    segments.push(current.join("\n\n"));
+                    current.clear();
+                }
+            }
+        }
+    }
+    if !current.is_empty() {
+        segments.push(current.join("\n\n"));
+    }
+    segments.join(crate::channel::coordinator::SEGMENT_BREAK)
 }
 
 async fn rpc_turn_totals(
@@ -6348,17 +6370,30 @@ ok
     // e2e bug A: a seat's report keeps what it wrote before a tool call.
     #[test]
     fn a_turns_text_keeps_every_message() {
-        let texts = vec![
-            "Hi all, Travel here. Here's a draft for Da Nang.".to_string(),
-            String::new(),
-            "  ".to_string(),
-            "Reacted to the assignment.".to_string(),
-        ];
+        let item = |t: &str| Some(t.to_string());
+        // Texts with no mail between them are one line.
         assert_eq!(
-            join_turn_text(&texts),
+            join_turn_text(&[
+                None,
+                item("Hi all, Travel here. Here's a draft for Da Nang."),
+                item(""),
+                item("  "),
+                item("Reacted to the assignment."),
+            ]),
             "Hi all, Travel here. Here's a draft for Da Nang.\n\nReacted to the assignment."
         );
-        assert_eq!(join_turn_text(&[String::new()]), "");
+        // A mail read during the run splits it: the text before is its own line.
+        let break_ = crate::channel::coordinator::SEGMENT_BREAK;
+        assert_eq!(
+            join_turn_text(&[
+                None,
+                item("Hi all, Travel here. Here's a draft."),
+                None,
+                item("Hi Assistant, I've already posted the plan above."),
+            ]),
+            format!("Hi all, Travel here. Here's a draft.{break_}Hi Assistant, I've already posted the plan above.")
+        );
+        assert_eq!(join_turn_text(&[None, item(""), None]), "");
     }
 
     #[test]

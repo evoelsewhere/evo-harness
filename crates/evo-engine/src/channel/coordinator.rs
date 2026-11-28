@@ -159,6 +159,23 @@ pub fn steer_target(text: &str, role: &ChannelRole, working: &[String]) -> Optio
     working.contains(&named[0]).then(|| named[0].clone())
 }
 
+/// Between two stretches of a seat's report that a member's mail split
+/// (e2e bug A): each is posted as its own line.
+pub const SEGMENT_BREAK: &str = "\n\u{1e}\n";
+
+/// A seat's report in its lines (each stretch between two mails it read).
+pub fn report_lines(text: &str) -> Vec<&str> {
+    text.split(SEGMENT_BREAK)
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .collect()
+}
+
+/// A seat's report as one text, for what reads it whole (asks, answers).
+pub fn report_text(text: &str) -> String {
+    report_lines(text).join("\n\n")
+}
+
 /// What came back from the seats while a message is open.
 #[derive(Debug, Clone)]
 enum Back {
@@ -1120,6 +1137,8 @@ impl Coordinator {
                     }
                     self.post_report(harness, &seat, &status, &text, Some(message))
                         .await;
+                    // Asks and answers read the report whole (e2e bug A).
+                    let text = report_text(&text);
                     // A mate that @mentions another member in a question hands
                     // the message on to it (an ask, FR-17, FR-54).
                     let Some(author) = author.filter(|_| status == "done") else {
@@ -1968,10 +1987,27 @@ impl Coordinator {
             self.post(harness, json!({ "kind": "notice", "notice": "member_failed", "author": mate, "text": format!("{name} could not reply ({status})."), "at": now_ms() })).await;
             return;
         }
-        // A turn that wrote nothing (only tools) leaves no empty line (e2e bug A).
-        if text.trim().is_empty() {
-            return;
+        // A turn that wrote nothing (only tools) leaves no empty line, and
+        // what it wrote before a mail it read is a line of its own (e2e bug A).
+        for line in report_lines(text) {
+            self.post_report_line(harness, &mate, &name, seat, status, line, reply_to)
+                .await;
         }
+    }
+
+    /// One line of a seat's report (FR-5, FR-6).
+    #[allow(clippy::too_many_arguments)]
+    async fn post_report_line(
+        &self,
+        harness: &evo_harness::agent_harness::AgentHarness,
+        mate: &str,
+        name: &str,
+        seat: &str,
+        status: &str,
+        text: &str,
+        reply_to: Option<&str>,
+    ) {
+        let (mate, name) = (mate.to_string(), name.to_string());
         // A line that answers one line starts with its id (FR-5).
         let (quote, text) = reply_mark(text);
         let quote = quote.filter(|id| lock(&self.state).lines.iter().any(|l| l.id == *id));
@@ -3511,6 +3547,29 @@ mod tests {
             question.contains("pick the lead, Planner (id p), alone"),
             "{question}"
         );
+    }
+
+    // e2e bug A follow-up: a report split by a mail the seat read posts as
+    // two lines, and is read whole for asks.
+    #[test]
+    fn a_report_split_by_a_mail_is_two_lines() {
+        let report =
+            format!("Here's the plan.{SEGMENT_BREAK}Hi Assistant, I've already posted it above.");
+        assert_eq!(
+            report_lines(&report),
+            [
+                "Here's the plan.",
+                "Hi Assistant, I've already posted it above."
+            ]
+        );
+        assert_eq!(
+            report_text(&report),
+            "Here's the plan.
+
+Hi Assistant, I've already posted it above."
+        );
+        assert_eq!(report_lines("one line"), ["one line"]);
+        assert!(report_lines(SEGMENT_BREAK).is_empty());
     }
 
     #[test]

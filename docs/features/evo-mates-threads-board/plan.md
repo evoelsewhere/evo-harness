@@ -217,3 +217,6 @@ thread markup gains `also="channel"`, which posts the reply in both.
   no turn started; `evo-mesh` `CHANNEL_TOOLS`) before a job's first
   delivery. The first mail for such a seat asks the shell for its engine,
   which reads the note and the mail together.
+- A seat's report is every text of its turn; the stretches before and after a
+  member's mail it read are joined by `SEGMENT_BREAK` (U+001E on its own
+  line), and the coordinator posts each as its own channel line.
