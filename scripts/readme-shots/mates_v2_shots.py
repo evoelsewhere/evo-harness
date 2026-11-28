@@ -161,6 +161,28 @@ def view_saved_line(page: Page) -> None:
     page.wait_for_timeout(500)
 
 
+def view_line_cost(page: Page) -> None:
+    view_channel(page)
+    line = page.locator('[data-entry="k1"] [data-bubble]')
+    line.scroll_into_view_if_needed()
+    line.hover()
+    page.wait_for_timeout(300)
+    page.locator('[data-entry="k1"]').get_by_role("button", name=re.compile(r"^Details")).hover()
+    page.wait_for_timeout(900)
+
+
+def view_header_cost(page: Page) -> None:
+    view_channel(page)
+    page.get_by_role("button", name="#Launch room: settings").hover()
+    page.wait_for_timeout(1200)
+
+
+def view_membership(page: Page) -> None:
+    view_channel(page)
+    page.get_by_text("Mo joined").scroll_into_view_if_needed()
+    page.wait_for_timeout(500)
+
+
 def view_jump_date(page: Page) -> None:
     view_channel(page)
     page.locator("button[title=\"Jump to date\"]").last.click()
@@ -278,6 +300,9 @@ VIEWS = {
     "search-hints": view_search_hints,
     "jump-date": view_jump_date,
     "saved-line": view_saved_line,
+    "line-cost": view_line_cost,
+    "header-cost": view_header_cost,
+    "membership": view_membership,
     "linked": view_linked,
     "question": view_question,
     "board-list": view_board_list,
@@ -296,6 +321,9 @@ VIEWS = {
 }
 
 
+HOVERED = {"line-cost", "header-cost"}
+
+
 def shoot(browser, url: str, out: pathlib.Path, view: str, width: int, theme: str, folded: bool, scan: bool) -> None:
     context = browser.new_context(viewport={"width": width, "height": HEIGHT}, device_scale_factor=1, color_scheme=theme)
     context.add_init_script(path=str(HERE / "mock-tauri.js"))
@@ -309,7 +337,9 @@ def shoot(browser, url: str, out: pathlib.Path, view: str, width: int, theme: st
     page.wait_for_timeout(1800)
     page.evaluate("document.fonts.ready")
     VIEWS[view](page)
-    page.mouse.move(width - 4, HEIGHT - 4)
+    # A tooltip's view keeps the pointer where the view left it.
+    if view not in HOVERED:
+        page.mouse.move(width - 4, HEIGHT - 4)
     page.wait_for_timeout(300)
     name = f"{view}{'-folded' if folded else ''}-{width}-{theme}.png"
     page.screenshot(path=str(out / name))

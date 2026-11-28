@@ -29,6 +29,8 @@ import { useSessionStore } from "@/stores/session-store";
 import { channelRows, insertMention, mentionAt, openJob, type ChannelRow } from "./channel-rows";
 import { useMembers } from "./channel-header";
 import { FindBar } from "./find-bar";
+import { detailsParts } from "./bubble-style";
+import { formatDuration } from "@/lib/format";
 import { JumpToDate } from "./jump-to-date";
 import { startOfDay } from "./date-jump";
 import { MatePresenceFace } from "./presence-face";
@@ -716,6 +718,13 @@ export function ChannelView({ channel }: { channel: Channel }) {
         const at = entry && "at" in entry && typeof entry.at === "number" ? entry.at : Date.now();
         const thread = entry && "thread" in entry && typeof entry.thread === "string" ? entry.thread : null;
         void useSavedStore.getState().toggle({ chatId: channel.chatId, line: key, thread, text, author: author === "person" ? "you" : author, at });
+      },
+      details: async (key, author) => {
+        const entry = useChannelStore.getState().entries[channel.chatId]?.find((e) => "id" in e && e.id === key);
+        const at = entry && "at" in entry && typeof entry.at === "number" ? entry.at : null;
+        if (at === null) return [];
+        const meta = await matesApi.lineMeta(channel.id, author, at);
+        return meta ? detailsParts({ cost: meta.costUsd, model: meta.model, durationMs: meta.durationMs }, formatDuration) : [];
       },
     }),
     [reactions, pins, channel.id, channel.chatId, members, selecting, resolved, places, placeOfChat, questions, answered, answerByReaction, savedLines],

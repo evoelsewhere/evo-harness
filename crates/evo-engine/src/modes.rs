@@ -1619,6 +1619,20 @@ where
                 }
                 None => Err("this chat is not a channel".to_string()),
             },
+            // A membership line from the person's change of the channel
+            // (evo-mates-team-work FR-11): shown, never delivered.
+            "channel_post_notice" => match crate::channel::coordinator::active() {
+                Some(channel) => {
+                    let field =
+                        |key: &str| msg.get(key).and_then(|v| v.as_str()).unwrap_or_default();
+                    let author = msg.get("author").and_then(|v| v.as_str());
+                    channel
+                        .post_notice(harness, field("notice"), field("text"), author)
+                        .await;
+                    Ok(serde_json::json!({ "posted": true }))
+                }
+                None => Err("this chat is not a channel".to_string()),
+            },
             // A mate's `share_to` into this channel (evo-mates-threads-board
             // FR-18): a share card, read as information, waking nobody.
             "channel_post_share" => match crate::channel::coordinator::active() {

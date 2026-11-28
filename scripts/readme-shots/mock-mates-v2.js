@@ -160,6 +160,9 @@
   // ── Messaging basics 1b (evo-mates-messaging): reactions, a quoted reply,
   // a mention of the person with a link, a hand-off with a file, pins ──
   const LAUNCH = [
+    // Membership lines (evo-mates-team-work FR-11).
+    { kind: "notice", notice: "member_joined", text: "Mo joined", author: "mo", at: ago(19) },
+    { kind: "notice", notice: "lead_changed", text: "Ava is now the lead", author: "ava", at: ago(19) },
     { kind: "message", id: "p1", author: "person", text: "We ship 4.14 on Friday. @Ava can you split the launch work between the team?", at: ago(18) },
     { kind: "route", message: "p1", picked: ["ava"], line: "Ava, as you mentioned", at: ago(18) },
     { kind: "message", id: "a1", author: "ava", name: "Ava", text: "On it. Kai takes the release build and the changelog, Lin writes the notes from it, Mo refreshes the screenshots.", at: ago(17) },
@@ -270,6 +273,9 @@
     { id: "sv3", chatId: "chat-rio", line: "r-old:reply:0", thread: null, excerpt: "Market sizes for the three regions are in market-sizes.csv; APAC grew fastest at 14%.", author: "rio", saidMs: day(2, 10, 12), savedMs: day(1, 9) },
     { id: "sv4", chatId: "chat-ava", line: "a-plan:prompt", thread: null, excerpt: "Plan the 4.14 launch with the team: build, notes, screenshots, then the announcement.", author: "you", saidMs: day(3, 16, 40), savedMs: day(3, 16, 41) },
   ];
+  // Cost on hover (evo-mates-team-work FR-9, FR-10).
+  h.mates_line_meta = ({ mate }) => ({ model: mate === "kai" ? "fast-coder-2" : "general-3", costUsd: 0.0042, durationMs: 12_400 });
+  h.mates_cost_today = ({ place }) => (place === "chan-launch" || place === "c-launch" ? 0.31 : 0.0874);
   h.saved_list = () => [...SAVED].sort((a, b) => b.savedMs - a.savedMs);
   h.saved_add = ({ item }) => {
     const row = { id: `sv${SAVED.length + 1}`, ...item, savedMs: Date.now() };

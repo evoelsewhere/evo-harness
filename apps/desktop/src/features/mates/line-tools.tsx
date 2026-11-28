@@ -4,7 +4,7 @@
 
 import * as React from "react";
 import { listen } from "@tauri-apps/api/event";
-import { ArrowUpRightIcon, BookmarkIcon, BookmarkMinusIcon, ForwardIcon, LinkIcon, MessagesSquareIcon, PinIcon, PinOffIcon, ReplyIcon, Share2Icon } from "lucide-react";
+import { ArrowUpRightIcon, BookmarkIcon, BookmarkMinusIcon, ForwardIcon, InfoIcon, LinkIcon, MessagesSquareIcon, PinIcon, PinOffIcon, ReplyIcon, Share2Icon } from "lucide-react";
 import { firstMessageLink } from "./links-logic";
 import { reactionsFor } from "./reaction-answer";
 import type { Shared } from "./message-markup";
@@ -85,6 +85,34 @@ export function ReactionChips({
   );
 }
 
+/** A member's line's details, read when the tooltip opens (evo-mates-team-work FR-9). */
+function LineDetails({ load }: { load(): Promise<string[]> }) {
+  const [text, setText] = React.useState<string | null>(null);
+  return (
+    <Tooltip
+      onOpenChange={(open) => {
+        if (open && text === null)
+          void load()
+            .then((parts) => setText(parts.length ? parts.join(" · ") : "No cost recorded for this line"))
+            .catch(() => setText("No cost recorded for this line"));
+      }}
+    >
+      <TooltipTrigger
+        render={
+          <button
+            type="button"
+            aria-label={text ? `Details: ${text}` : "Details"}
+            className="flex size-7 items-center justify-center rounded-full text-muted-foreground hover:bg-muted hover:text-foreground"
+          />
+        }
+      >
+        <InfoIcon className="size-3.5" />
+      </TooltipTrigger>
+      <TooltipContent>{text ?? "…"}</TooltipContent>
+    </Tooltip>
+  );
+}
+
 /** The hover bar of a channel line or a bubble (FR-3, FR-5, FR-10, FR-14). */
 export function LineBar({
   side,
@@ -99,6 +127,7 @@ export function LineBar({
   onCopyLink,
   saved = false,
   onSave,
+  details,
   question = false,
 }: {
   side: "start" | "end";
@@ -117,6 +146,8 @@ export function LineBar({
   /** Save it for later (evo-mates-team-work FR-1). */
   saved?: boolean;
   onSave?(): void;
+  /** A member's line: its cost, model and time (evo-mates-team-work FR-9). */
+  details?(): Promise<string[]>;
   /** A question to the person: 👍 and 👎 first, "React to answer" (messaging FR-21). */
   question?: boolean;
 }) {
@@ -174,6 +205,7 @@ export function LineBar({
           <LinkIcon className="size-3.5" />
         </button>
       )}
+      {details && <LineDetails load={details} />}
     </div>
   );
 }

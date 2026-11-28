@@ -38,6 +38,7 @@ import { MuteMenuItems } from "./mute-menu";
 import { useBoardStore } from "@/stores/board-store";
 import { BoardKeyDialog } from "./board-key-dialog";
 import { LinkedDialog } from "./linked-list";
+import { DayCost } from "./day-cost";
 
 export function useMembers(channel: Channel): Mate[] {
   const mates = useMatesStore((s) => s.mates);
@@ -130,11 +131,17 @@ export function ChannelHeader({ channel }: { channel: Channel }) {
 
   return (
     <div className="flex min-w-0 flex-1 items-center gap-2 pr-2 pl-4">
-      <button
-        type="button"
-        onClick={() => setSettings(true)}
-        aria-label={`#${channel.name}: settings`}
-        className="no-drag flex min-w-0 items-center gap-2.5 rounded-xl py-1 pr-2 pl-1 text-left transition-colors hover:bg-accent/60"
+      <DayCost
+        place={channel.id}
+        channel={channel.name}
+        trigger={
+          <button
+            type="button"
+            onClick={() => setSettings(true)}
+            aria-label={`#${channel.name}: settings`}
+            className="no-drag flex min-w-0 items-center gap-2.5 rounded-xl py-1 pr-2 pl-1 text-left transition-colors hover:bg-accent/60"
+          />
+        }
       >
         <span className="flex size-8 shrink-0 items-center justify-center rounded-[10px] bg-foreground/[0.06] text-muted-foreground dark:bg-foreground/10">
           <HashIcon className="size-4" />
@@ -149,7 +156,7 @@ export function ChannelHeader({ channel }: { channel: Channel }) {
               : firstLine || `${members.length} ${members.length === 1 ? "mate" : "mates"}`}
           </span>
         </span>
-      </button>
+      </DayCost>
       {/* Chat, its threads, and the board when it is on (FR-8, FR-23). */}
       {(
         <div className="no-drag flex h-8 shrink-0 items-center rounded-full bg-muted p-0.5" role="tablist" aria-label="Channel views">

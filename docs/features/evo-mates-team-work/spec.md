@@ -150,14 +150,17 @@ details in the hover bar's ⓘ tooltip: cost first, then model, then time —
 "$0.004 · model · 12 s" — in its own conversation (reordering today's
 "model · time · cost") and on a member's line in a channel or thread. A
 channel line's details are its seat turn's: the shell finds the turn in the
-member's seat chat that ended at or just before the line (within 2 minutes)
-and sums its assistant messages' cost; lines of one turn split in several
-(messaging, report split) show the same turn with "(whole turn)". When
-nothing is found the ⓘ is not shown. Cost under $0.001 shows "<$0.001";
-no cost recorded (a local model) shows the model only.
+member's seat chat that ended at or just before the line (2 minutes before
+to 5 seconds after) and sums its assistant messages' cost. The seat's work
+is split at every message it was given (a delivery, or a mail it read
+mid-turn), as the report splits into lines, so each line has its own piece.
+The details load when the ⓘ tooltip opens; when nothing is found it says
+"No cost recorded for this line". Cost under $0.001 shows "<$0.001"; no
+cost recorded (a local model) shows the model only.
 
 **FR-10 The day's cost on the header.** Hovering a mate's header face and
-name shows "Today $0.42" (the mate's cost today, as Today counts it); a
+name shows "Today $0.42" (the mate's cost today since local midnight, as
+Today counts it); a
 channel header's name shows "Today $0.31 in #launch" (the channel's chats:
 its router and its members' seats). Updated when the tooltip opens, never
 polled. No tooltip line when the cost is zero.
@@ -177,7 +180,11 @@ shows a centred line, never delivered to mates and never notifying:
 Several changes in one save give one line each, in the order of the table.
 The lines are `notice` entries (`notice`: `member_joined`, `member_left`,
 `lead_changed`, `rule_changed`, `renamed`, `member_paused`,
-`member_resumed`) with the mate's id as `author` where there is one.
+`member_resumed`) with the mate's id as `author` where there is one. The
+rule reads "Replies: Evo picks who answers", "Replies: the lead answers",
+"Replies: every mate answers" or "Replies: only mates you @mention". Pause
+all and resume all post a line for each mate whose state changed. A
+membership line starts its day like a message does.
 
 **FR-12 Lines when the channel's engine is not running.** A change while
 the channel has no engine starts it (as board lines do) and posts the

@@ -266,6 +266,8 @@ pub fn run() {
             mates::saved::saved_add,
             mates::saved::saved_remove,
             mates::search::mates_search_lines,
+            mates::costs::mates_line_meta,
+            mates::costs::mates_cost_today,
             mates::board::board_set,
             mates::board::board_column,
             mates::board::board_column_count,

@@ -158,6 +158,8 @@ export interface LineActions {
   /** Lines saved for later, and saving one (evo-mates-team-work FR-1). */
   saved?: Set<string>;
   save?(key: string, text: string, author: string): void;
+  /** A member's line's cost, model and time (evo-mates-team-work FR-9). */
+  details?(key: string, author: string): Promise<string[]>;
 }
 export const LineContext = React.createContext<LineActions | null>(null);
 
@@ -427,6 +429,7 @@ function BubbleLine({ row, faceOf, names, folder }: { row: Extract<ChannelRow, {
                 onCopyLink={actions.copyLink ? () => actions.copyLink?.(row.key) : undefined}
                 saved={Boolean(actions.saved?.has(row.key))}
                 onSave={actions.save ? () => actions.save?.(row.key, plain, row.author) : undefined}
+                details={actions.details && !row.me ? () => actions.details!(row.key, row.author) : undefined}
                 question={Boolean(actions.questions?.has(row.key))}
               />
             )}

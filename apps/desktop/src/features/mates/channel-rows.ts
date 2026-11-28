@@ -7,6 +7,9 @@
 import type { ChannelEntry, RetroCard } from "@/lib/mates";
 import { timeLine } from "./thread-rows";
 
+/** The notices of the person's changes to a channel (evo-mates-team-work FR-11). */
+export const MEMBERSHIP = new Set(["member_joined", "member_left", "lead_changed", "rule_changed", "renamed", "member_paused", "member_resumed"]);
+
 function dayOf(at: number): number {
   const d = new Date(at);
   return new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
@@ -144,10 +147,14 @@ export function channelRows(entries: ChannelEntry[], nameOf: (mate: string) => s
     if (entry.kind === "message") lines.set(entry.id, { name: entry.author === "person" ? "You" : entry.name || nameOf(entry.author), text: entry.text });
   }
   let lastAt: number | null = null;
+  let lastDay: number | null = null;
   entries.forEach((entry, index) => {
     const key = `${entry.kind}:${index}`;
-    if (entry.kind === "message" && (lastAt === null || dayOf(entry.at) !== dayOf(lastAt))) {
-      rows.push({ kind: "day", key: `day:${index}`, at: entry.at });
+    // A day starts at a message, or at a membership line (evo-mates-team-work FR-11).
+    const dated = entry.kind === "message" || (entry.kind === "notice" && MEMBERSHIP.has(String(entry.notice)) && typeof entry.at === "number");
+    if (dated && (lastDay === null || dayOf(entry.at as number) !== lastDay)) {
+      rows.push({ kind: "day", key: `day:${index}`, at: entry.at as number });
+      lastDay = dayOf(entry.at as number);
     }
     if (entry.kind === "message" && (lastAt === null || entry.at - lastAt > GAP_MS || dayOf(entry.at) !== dayOf(lastAt))) {
       rows.push({ kind: "time", key: `time:${index}`, text: timeLine(entry.at, now), at: entry.at });

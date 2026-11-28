@@ -139,6 +139,11 @@ export const matesApi = {
   search: (query: string) => invoke<MessageHit[]>("mates_search", { query }),
   /** Messages that match words and filters (evo-mates-team-work FR-4, FR-5). */
   searchLines: (query: LineQuery) => invoke<LineHit[]>("mates_search_lines", { query }),
+  /** A member's channel line: its seat turn's model, cost and time (evo-mates-team-work FR-9). */
+  lineMeta: (channel: string, mate: string, at: number) =>
+    invoke<{ model: string | null; costUsd: number; durationMs: number } | null>("mates_line_meta", { channel, mate, at }),
+  /** A mate's or a channel's cost since midnight (FR-10). */
+  costToday: (place: string) => invoke<number>("mates_cost_today", { place }),
   /** Coming up and each mate's day so far, for Today (FR-73). */
   today: () => invoke<{ coming: AgendaItem[]; team: { mateId: string; replies: number; costUsd: number }[] }>("mates_today"),
   /** A chat's open questions and approvals (`engine_questions`): what Today's Needs you waits on (evo-mates-ui-v2 FR-26). */

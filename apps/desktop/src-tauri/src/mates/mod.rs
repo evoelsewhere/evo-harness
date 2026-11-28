@@ -22,7 +22,9 @@ pub mod saved;
 pub mod search;
 pub mod link_preview;
 pub mod links;
+pub mod membership;
 pub mod channels;
+pub mod costs;
 pub mod files;
 pub mod grants;
 pub mod initiative;
@@ -296,9 +298,14 @@ pub fn mates_create(app: AppHandle, input: CreateMate) -> Result<Mate, String> {
 #[tauri::command]
 pub async fn mates_update(app: AppHandle, id: String, patch: MatePatch) -> Result<Option<Mate>, String> {
     let db = app.state::<Db>();
+    let was_paused = db.with(|conn| mates::get_mate(conn, &id))?.map(|m| m.paused);
     let Some(mate) = db.with(|conn| mates::update_mate(conn, &id, &patch))? else {
         return Ok(None);
     };
+    // Paused or resumed: a line in its channels (evo-mates-team-work FR-11).
+    if was_paused.is_some_and(|was| was != mate.paused) {
+        membership::mate_paused(&app, &mate.id, &mate.name, mate.paused).await;
+    }
     // Only fields the engine reads need a restart.
     let engine_reads = patch.name.is_some()
         || patch.role.is_some()
@@ -346,11 +353,16 @@ async fn stop_mate(app: &AppHandle, id: &str) {
 /// Pause or resume every mate (FR-45): from Evo Mates' menu and the tray.
 #[tauri::command]
 pub async fn mates_pause_all(app: AppHandle, paused: bool) -> Result<(), String> {
-    let ids: Vec<String> = app.state::<Db>().with(|conn| mates::list_mates(conn))?.into_iter().map(|m| m.id).collect();
-    for id in ids {
+    let all = app.state::<Db>().with(|conn| mates::list_mates(conn))?;
+    for mate in all {
+        let id = mate.id.clone();
         app.state::<Db>().with(|conn| mates::update_mate(conn, &id, &MatePatch { paused: Some(paused), ..MatePatch::default() }))?;
         if paused {
             stop_mate(&app, &id).await;
+        }
+        // A line in its channels when it changed (evo-mates-team-work FR-11).
+        if mate.paused != paused {
+            membership::mate_paused(&app, &id, &mate.name, paused).await;
         }
     }
     changed(&app);

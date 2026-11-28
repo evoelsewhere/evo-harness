@@ -16,6 +16,7 @@ import { useMatesUiStore } from "@/stores/mates-ui-store";
 import { MatePresenceFace, usePresence } from "./presence-face";
 import { MateMenuButton } from "./roster";
 import { currentStep } from "./thread-rows";
+import { DayCost } from "./day-cost";
 
 export function HeaderButton({ label, onClick, active, children }: { label: string; onClick(): void; active?: boolean; children: React.ReactNode }) {
   return (
@@ -51,11 +52,16 @@ export function MateHeader({ mate, modelPill }: { mate: Mate; modelPill?: React.
   const line = presence === "working" ? (step ?? word) : (word ?? mate.role);
   return (
     <div className="flex min-w-0 flex-1 items-center gap-2 pr-2 pl-4">
-      <button
-        type="button"
-        aria-label={`${mate.name}: profile`}
-        onClick={() => setPanelOpen(!panelOpen)}
-        className="no-drag group flex min-w-0 items-center gap-2.5 rounded-xl py-1 pr-2 pl-1 transition-colors hover:bg-accent/60"
+      <DayCost
+        place={mate.id}
+        trigger={
+          <button
+            type="button"
+            aria-label={`${mate.name}: profile`}
+            onClick={() => setPanelOpen(!panelOpen)}
+            className="no-drag group flex min-w-0 items-center gap-2.5 rounded-xl py-1 pr-2 pl-1 transition-colors hover:bg-accent/60"
+          />
+        }
       >
         <MatePresenceFace mate={mate} size={32} live ring="var(--background)" />
         <span className="flex min-w-0 flex-col text-left">
@@ -69,7 +75,7 @@ export function MateHeader({ mate, modelPill }: { mate: Mate; modelPill?: React.
             {line}
           </span>
         </span>
-      </button>
+      </DayCost>
       <div className="flex-1" />
       <div className="flex shrink-0 items-center gap-0.5">
         {mate.paused && (

@@ -104,11 +104,13 @@ thread panel).
 
 - `metaParts` order becomes cost · model · time; `formatCost` gains
   `<$0.001`. A pure `detailsLabel(meta)` in `bubble-style.ts` (tested).
-- Shell `mates_line_meta(channel, mate, at)`: the member's seat chat;
-  read its transcript; group assistant messages into turns (split at user
-  messages); pick the turn whose last assistant message's `timestamp` is
-  ≤ `at` + 5 s and ≥ `at` − 120 s, nearest; return `{ model, costUsd,
-  durationMs, wholeTurn }` or `null`. Cached in the window per line.
+- Shell `mates_line_meta(channel, mate, at)` (`mates/costs.rs`): the
+  member's seat chat; read its transcript; group assistant messages into
+  pieces split at every user message (a delivery or a mail read mid-turn,
+  so a piece matches one line); pick the piece whose last assistant
+  message's `timestamp` is ≤ `at` + 5 s and ≥ `at` − 120 s, nearest;
+  return `{ model, costUsd, durationMs }` or `null`. The window reads it
+  when the tooltip opens (no "(whole turn)": a piece is one line).
 - Channel lines: the ⓘ tooltip in `channel-lines.tsx` loads on open.
 - Shell `mates_cost_today(place)`: a mate → today's cost over its chats
   (its chat and seats), a channel → its root and seat chats; `usage`
@@ -120,14 +122,14 @@ thread panel).
 - Engine: `channel_post_notice` { notice, text, author? } → the
   coordinator posts `{ kind: "notice", notice, text, author, at }` with
   `thread: null`; never a line for mates (`lines` skip notices).
-- Shell: `membership_lines(before, after, names, rules)` (pure, tested)
-  → `[(notice, text, author)]` in the table's order; `channels_update`
+- Shell (`mates/membership.rs`): `membership_lines(before, after,
+  name_of)` (pure, tested) → lines in the table's order; `channels_update`
   computes them from the channel before and after the save and posts each
-  with `post_notice_started` (starts the engine when it has none). Pausing
-  or resuming a mate (`mates_update` with `paused`) posts in each channel
-  the mate is in.
-- Window: notices already render as centred lines; the new kinds need no
-  change beyond an icon per kind (joined/left/lead).
+  with `post` (starts the engine when it has none, logs a failure).
+  Pausing or resuming a mate (`mates_update`, `mates_pause_all`) posts in
+  each channel the mate is in, only when its state changed.
+- Window: notices already render as centred lines (no icon per kind); a
+  membership line starts a day (`MEMBERSHIP` in `channel-rows.ts`).
 
 ### 3.6 Add a mate to this conversation (FR-13, FR-14)
 

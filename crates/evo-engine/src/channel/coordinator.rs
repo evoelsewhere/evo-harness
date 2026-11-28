@@ -1664,11 +1664,17 @@ impl Coordinator {
         }
         self.restore(harness).await;
         let id = self.next_id("s");
-        let name = self.name_of(by);
+        // The person's own share (evo-mates-team-work FR-14) reads "You" in
+        // the window and "The person" to mates.
+        let (name, reader) = if by == "person" {
+            ("You".to_string(), "The person".to_string())
+        } else {
+            (self.name_of(by), self.name_of(by))
+        };
         lock(&self.state).lines.push(Line {
             id: id.clone(),
             by: by.to_string(),
-            author: format!("{name} (shared from {from})"),
+            author: format!("{reader} (shared from {from})"),
             text: share_text(text, &files),
             thread: None,
         });
@@ -1699,6 +1705,20 @@ impl Coordinator {
             entry["thread"] = Value::Null;
         }
         self.post(harness, entry).await;
+    }
+
+    /// A membership line from the person's change of the channel
+    /// (evo-mates-team-work FR-11): shown in the channel, never delivered.
+    pub(crate) async fn post_notice(
+        &self,
+        harness: &evo_harness::agent_harness::AgentHarness,
+        notice: &str,
+        text: &str,
+        author: Option<&str>,
+    ) {
+        if let Some(entry) = notice_entry(notice, text, author, now_ms()) {
+            self.post(harness, entry).await;
+        }
     }
 
     /// A lead's assignment becomes a card when the channel's board is on
@@ -2629,6 +2649,31 @@ pub fn thread_rows_from_entries(entries: &[Value]) -> Vec<ThreadRow> {
 }
 
 /// The coordinator's lines from the channel's `message` entries (FR-7).
+/// The notices the shell may post (evo-mates-team-work FR-11).
+const MEMBERSHIP_NOTICES: [&str; 7] = [
+    "member_joined",
+    "member_left",
+    "lead_changed",
+    "rule_changed",
+    "renamed",
+    "member_paused",
+    "member_resumed",
+];
+
+/// A membership line's entry: a channel notice outside any thread, or
+/// `None` for an unknown notice or no text.
+fn notice_entry(notice: &str, text: &str, author: Option<&str>, at: i64) -> Option<Value> {
+    let text = text.trim();
+    if text.is_empty() || !MEMBERSHIP_NOTICES.contains(&notice) {
+        return None;
+    }
+    let mut entry = json!({ "kind": "notice", "notice": notice, "text": text, "thread": Value::Null, "at": at });
+    if let Some(author) = author.filter(|a| !a.is_empty()) {
+        entry["author"] = Value::String(author.to_string());
+    }
+    Some(entry)
+}
+
 fn lines_from_entries(entries: &[Value], name_of: impl Fn(&str) -> String) -> Vec<Line> {
     let field =
         |entry: &Value, key: &str| entry.get(key).and_then(Value::as_str).map(str::to_string);
@@ -2645,7 +2690,11 @@ fn lines_from_entries(entries: &[Value], name_of: impl Fn(&str) -> String) -> Ve
             // A mate's share is a line too (part C review #5).
             if e.get("kind").and_then(Value::as_str) == Some("share") {
                 let by = field(e, "by")?;
-                let name = field(e, "name").unwrap_or_else(|| name_of(&by));
+                let name = if by == "person" {
+                    "The person".to_string()
+                } else {
+                    field(e, "name").unwrap_or_else(|| name_of(&by))
+                };
                 let from = field(e, "from").unwrap_or_default();
                 let files: Vec<String> = e
                     .get("files")
@@ -2785,6 +2834,27 @@ fn limit_note(handoffs: u32) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // evo-mates-team-work FR-11: a membership line is a notice outside any
+    // thread, never a line a mate reads.
+    #[test]
+    fn a_membership_line_is_a_notice_mates_never_read() {
+        let entry = notice_entry("member_joined", " Analyst joined ", Some("a"), 5).unwrap();
+        assert_eq!(entry["kind"], "notice");
+        assert_eq!(entry["text"], "Analyst joined");
+        assert_eq!(entry["author"], "a");
+        assert!(entry["thread"].is_null());
+        assert!(notice_entry("member_joined", " ", None, 5).is_none());
+        assert!(
+            notice_entry("thread_gone", "x", None, 5).is_none(),
+            "only membership notices"
+        );
+        assert!(notice_entry("renamed", "Renamed to #b", None, 5)
+            .unwrap()
+            .get("author")
+            .is_none());
+        assert!(lines_from_entries(&[entry], |id| id.to_string()).is_empty());
+    }
 
     // Found playing a team lead with the limit at 1 (qa-2026-11-28, C10).
     #[test]

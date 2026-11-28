@@ -54,6 +54,9 @@ describe("channel rows", () => {
     );
     const rows = channelRows([{ kind: "notice", notice: "limit", text: "Stopped at the limit", at: at(0) }], nameOf, at(1));
     expect(rows[0]).toEqual({ kind: "notice", key: "notice:0", text: "Stopped at the limit", stop: true });
+    // A membership line starts its day (evo-mates-team-work FR-11).
+    const joined = channelRows([{ kind: "notice", notice: "member_joined", text: "Analyst joined", at: at(0) }], nameOf, at(1));
+    expect(joined.map((r) => r.kind)).toEqual(["day", "notice"]);
   });
 
   test("a failed reply is marked", () => {

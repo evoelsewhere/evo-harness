@@ -20,11 +20,11 @@ import { DropdownMenuItem, DropdownMenuSeparator } from "@/components/ui/dropdow
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { TurnError, type Turn } from "@/features/chat";
 import { notify } from "@/features/notifications/notify";
-import { formatCost, formatDuration } from "@/lib/format";
+import { formatDuration } from "@/lib/format";
 import type { Mate, ReactionKind } from "@/lib/mates";
 import { cn } from "@/lib/utils";
 import { SentByMate, SentByMe } from "./attachment-views";
-import { BUBBLE_TEXT } from "./bubble-style";
+import { BUBBLE_TEXT, detailsParts } from "./bubble-style";
 import { useEngineStore } from "@/stores/engine-store";
 import { takeOpenedUnread, useMatesStore } from "@/stores/mates-store";
 import { useMatesUiStore } from "@/stores/mates-ui-store";
@@ -45,11 +45,9 @@ import { savedKey, savedKeys, useSavedStore } from "@/stores/saved-store";
 import { linkCards } from "./board-logic";
 import { clockTime, dayLabel, isHeartbeat, isLong, threadRows, type Bubble, type Row } from "./thread-rows";
 
+/** A reply's details, cost first (evo-mates-team-work FR-9). */
 function metaParts(turn: Turn): string[] {
-  const { meta } = turn;
-  return [meta.model, meta.durationMs ? formatDuration(meta.durationMs) : null, meta.cost ? formatCost(meta.cost) : null].filter(
-    (x): x is string => Boolean(x),
-  );
+  return detailsParts(turn.meta, formatDuration);
 }
 
 function BarButton({ label, onClick, children }: { label: string; onClick(): void; children: React.ReactNode }) {

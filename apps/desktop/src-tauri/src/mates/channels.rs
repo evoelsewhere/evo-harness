@@ -185,6 +185,7 @@ pub async fn channels_create(app: AppHandle, input: CreateChannel) -> Result<Cha
 #[tauri::command]
 pub async fn channels_update(app: AppHandle, id: String, patch: ChannelPatch) -> Result<Option<Channel>, String> {
     let db = app.state::<Db>();
+    let before = db.with(|conn| channels::get_channel(conn, &id))?;
     let Some(channel) = db.with(|conn| channels::update_channel(conn, &id, &patch))? else {
         return Ok(None);
     };
@@ -204,6 +205,18 @@ pub async fn channels_update(app: AppHandle, id: String, patch: ChannelPatch) ->
         for seat in channel.members.iter().filter_map(|m| m.seat_chat_id.clone()) {
             super::restart_when_idle(&app, &seat).await;
         }
+    }
+    // Who joined, left, leads; the rule and the name (evo-mates-team-work FR-11).
+    if let Some(before) = before {
+        let names: Vec<(String, String)> = db
+            .with(|conn| evo_store::mates::list_mates(conn))
+            .unwrap_or_default()
+            .into_iter()
+            .map(|m| (m.id, m.name))
+            .collect();
+        let name_of = |id: &str| names.iter().find(|(m, _)| m == id).map_or_else(|| "A mate".to_string(), |(_, n)| n.clone());
+        let lines = super::membership::membership_lines(&before, &channel, &name_of);
+        super::membership::post(&app, &channel.chat_id, &lines).await;
     }
     changed(&app);
     Ok(Some(channel))

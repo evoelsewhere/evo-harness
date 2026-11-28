@@ -26,10 +26,10 @@ and shots pass.
 
 Done when: cost on every reply and on headers; membership lines.
 
-- [ ] T8 [FR-9] `detailsLabel` with tests (cost first, `<$0.001`); `mates_line_meta` with a fixture test; channel line ⓘ
-- [ ] T9 [FR-10] `mates_cost_today`; header tooltips (mate, channel)
-- [ ] T10 [FR-11, FR-12] Engine `channel_post_notice` with a test; shell `membership_lines` with tests, posting from `channels_update` and pause/resume
-- [ ] T11 [NFR-4] Shots of the line tooltip, header tooltip and membership lines
+- [x] T8 [FR-9] `detailsLabel` with tests (cost first, `<$0.001`); `mates_line_meta` with a fixture test; channel line ⓘ
+- [x] T9 [FR-10] `mates_cost_today`; header tooltips (mate, channel)
+- [x] T10 [FR-11, FR-12] Engine `channel_post_notice` with a test; shell `membership_lines` with tests, posting from `channels_update` and pause/resume
+- [x] T11 [NFR-4] Shots of the line tooltip, header tooltip and membership lines
 
 ## Part C — bring a mate in (merge on its own)
 
@@ -52,3 +52,8 @@ photos, files and links.
 | Part A shots | saved, search, search-hints, jump-date, saved-line, channel, mate at 1440/1000/720, light and dark, `--scan` empty; at 720 the sidebar is a rail, so search shows there through the quick switcher only | passed (2026-11-29) |
 | NFR-1 speed | search over 10,000 messages | not run (no large real data yet) |
 | Real app | saving, search and jump to date in the running app | not run |
+| Part B window | typecheck; `bun test` 567 pass (`bubble-style.test.ts`: cost first, `<$0.001`, the day's cost; `channel-rows.test.ts`: a membership line starts its day) | passed (2026-11-29) |
+| Part B shell | `bun run test:shell` 882 pass (`costs.rs`: a line gets the piece of work that wrote it; `membership.rs`: each change is one line in order); clippy clean on the changed files | passed (2026-11-29) |
+| Part B engine | `cargo test -p evo-engine` 1053 passed with the 2 known failures (external transport, office creator); `a_membership_line_is_a_notice_mates_never_read`; fmt | passed (2026-11-29) |
+| Part B shots | line-cost, header-cost, membership at 1440/1000/720, light and dark, `--scan` empty | passed (2026-11-29) |
+| Part B real app | cost of a real seat turn on hover; lines after a real save | not run |
