@@ -6366,7 +6366,6 @@ ok
         }
     }
 
-    #[test]
     // e2e bug A: a seat's report keeps what it wrote before a tool call.
     #[test]
     fn a_turns_text_keeps_every_message() {
