@@ -36,9 +36,9 @@ Done when: cost on every reply and on headers; membership lines.
 Done when: Add a mate makes the channel with its context line; Shared shows
 photos, files and links.
 
-- [ ] T12 [FR-13, FR-14] `channel_name`, `context_share` with tests; `channels_from_chat`; `add-mate-dialog.tsx`, menu entries
-- [ ] T13 [FR-15, FR-16] `shared-media.ts` with tests; `shared-view.tsx` in the profile (Shared tab) and the channel's Shared dialog
-- [ ] T14 [NFR-4] Shots of the dialog, the new channel and Shared in both places
+- [x] T12 [FR-13, FR-14] `channel_name`, `context_share` with tests; `channels_from_chat`; `add-mate-dialog.tsx`, menu entries
+- [x] T13 [FR-15, FR-16] `shared-media.ts` with tests; `shared-view.tsx` in the profile (Shared tab) and the channel's Shared dialog
+- [x] T14 [NFR-4] Shots of the dialog, the new channel and Shared in both places
 
 ## Checks
 
@@ -57,3 +57,7 @@ photos, files and links.
 | Part B engine | `cargo test -p evo-engine` 1053 passed with the 2 known failures (external transport, office creator); `a_membership_line_is_a_notice_mates_never_read`; fmt | passed (2026-11-29) |
 | Part B shots | line-cost, header-cost, membership at 1440/1000/720, light and dark, `--scan` empty | passed (2026-11-29) |
 | Part B real app | cost of a real seat turn on hover; lines after a real save | not run |
+| Part C window | typecheck; `bun test` 570 pass (`shared-media.test.ts`: a picture sent last week is in Photos, files and links both ways, a channel's lines, shares and hand-offs) | passed (2026-11-29) |
+| Part C shell | `bun run test:shell` 884 pass (`from_chat.rs`: names join and stay free, context oldest first and cut at a message); clippy clean on the new file | passed (2026-11-29) |
+| Part C shots | add-mate, shared-profile, shared-links, shared-channel at 1440/1000/720, light and dark, `--scan` empty; the new channel's "Started from" card is not shot (the fake shell does not make a channel) | passed (2026-11-29) |
+| Part C real app | Add a mate making the channel and its first line; Shared over a real conversation | not run |

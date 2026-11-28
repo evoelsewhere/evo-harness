@@ -24,6 +24,7 @@ import { MatePresenceFace, PresenceMark, usePresence } from "./presence-face";
 import { exportTeam } from "./team-import";
 import { MuteMenuItems, QuietMark } from "./mute-menu";
 import { currentStep, isHeartbeat, isSilent } from "./thread-rows";
+import { openAddMate } from "./add-mate-dialog";
 
 /** A mate's second line, time and unread mark, from its chat (FR-4). */
 export function useMateLine(mate: Mate) {
@@ -68,6 +69,8 @@ function MateMenuItems({ mate, onDelete }: { mate: Mate; onDelete(): void }) {
         {mate.paused ? "Resume" : "Pause"}
       </DropdownMenuItem>
       <DropdownMenuItem onClick={() => useSessionStore.getState().markUnread(mate.chatId, true)}>Mark unread</DropdownMenuItem>
+      {/* A new channel with this mate and others (evo-mates-team-work FR-13). */}
+      <DropdownMenuItem onClick={() => openAddMate(mate.id)}>Add a mate…</DropdownMenuItem>
       <DropdownMenuSeparator />
       <MuteMenuItems chat={mate.chatId} />
       <DropdownMenuSeparator />

@@ -35,6 +35,8 @@ import { panelFloats } from "./bubble-style";
 import { FollowingUp } from "./following-up";
 import { MateSkills } from "./skills-tab";
 import { Knowledge } from "./knowledge";
+import { sharedOfTurns } from "./shared-media";
+import { SharedView } from "./shared-view";
 
 /** A new conversation's first screen: the mate, ready to talk (ux.md 5). */
 export function MateGreeting({ mate }: { mate: Mate }) {
@@ -625,6 +627,14 @@ function Apps({ mate }: { mate: Mate }) {
   );
 }
 
+const NO_TURNS: never[] = [];
+
+function MateShared({ mate }: { mate: Mate }) {
+  const turns = useEngineStore((s) => (s.activeId === mate.chatId ? s.transcript.turns : (s.runtimes[mate.chatId]?.transcript.turns ?? NO_TURNS)));
+  const media = React.useMemo(() => sharedOfTurns(turns, mate.id), [turns, mate.id]);
+  return <SharedView media={media} folder={<Files mate={mate} />} />;
+}
+
 function Files({ mate }: { mate: Mate }) {
   const update = useMatesStore((s) => s.update);
   const folder = mate.projectFolder || mate.folder;
@@ -690,7 +700,7 @@ const TABS: { id: MatePanelTab; label: string }[] = [
   { id: "settings", label: "Settings" },
   { id: "apps", label: "Apps" },
   { id: "memory", label: "Memory" },
-  { id: "files", label: "Files" },
+  { id: "files", label: "Shared" },
 ];
 
 export function MatePanel({ mate }: { mate: Mate }) {
@@ -805,7 +815,8 @@ export function MatePanel({ mate }: { mate: Mate }) {
               <Memory mate={mate} />
             </TabsContent>
             <TabsContent value="files">
-              <Files mate={mate} />
+              {/* Photos, Files and Links of the conversation, and its folder (evo-mates-team-work FR-15). */}
+              <MateShared mate={mate} />
             </TabsContent>
           </div>
         </Tabs>

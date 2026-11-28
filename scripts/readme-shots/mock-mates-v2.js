@@ -138,6 +138,11 @@
   const AVA = [
     user(day(2, 9, 12), "Morning! Can you keep an eye on the 4.14 launch this week?", "a1"),
     reply(day(2, 9, 13), [{ type: "text", text: "Morning! Yes — I'll track the build, the notes and the screenshots, and tell you what's left each morning." }]),
+    // Shared in this conversation (evo-mates-team-work FR-15): a picture and a link each way, a sent file.
+    user(day(2, 9, 20), "Last year's launch page, for the look: https://example.com/launch-4-13\n@C:/Users/demo/hero-4-13.png", "a1b"),
+    reply(day(2, 9, 21), [{ type: "toolCall", id: "t0", name: "send_file", arguments: { path: "launch-checklist.md" } }], { stopReason: "toolUse" }),
+    { ...tool(day(2, 9, 21), "t0", "send_file", "Sent launch-checklist.md"), details: { externalToolResult: { isError: false, structuredContent: { files: [{ path: `${HOME}\\.evo\\agent\\mates\\ava\\launch-checklist.md`, name: "launch-checklist.md", size: 2140 }, { path: `${HOME}\\.evo\\agent\\mates\\ava\\timeline.png`, name: "timeline.png", size: 88000 }] } } } },
+    reply(day(2, 9, 22), [{ type: "text", text: "Here is the checklist and a timeline. I followed the release guide at https://example.org/release-guide." }]),
     user(day(1, 16, 40), "What did the team finish today?", "a2"),
     reply(day(1, 16, 41), [
       { type: "toolCall", id: "t1", name: "read", arguments: { path: "docs/release/4.14.md" } },
@@ -274,6 +279,7 @@
     { id: "sv4", chatId: "chat-ava", line: "a-plan:prompt", thread: null, excerpt: "Plan the 4.14 launch with the team: build, notes, screenshots, then the announcement.", author: "you", saidMs: day(3, 16, 40), savedMs: day(3, 16, 41) },
   ];
   // Cost on hover (evo-mates-team-work FR-9, FR-10).
+  h.channels_from_chat = ({ input }) => h.channels_list()[0];
   h.mates_line_meta = ({ mate }) => ({ model: mate === "kai" ? "fast-coder-2" : "general-3", costUsd: 0.0042, durationMs: 12_400 });
   h.mates_cost_today = ({ place }) => (place === "chan-launch" || place === "c-launch" ? 0.31 : 0.0874);
   h.saved_list = () => [...SAVED].sort((a, b) => b.savedMs - a.savedMs);

@@ -183,6 +183,34 @@ def view_membership(page: Page) -> None:
     page.wait_for_timeout(500)
 
 
+def view_add_mate(page: Page) -> None:
+    view_mate(page)
+    page.get_by_role("button", name=re.compile(r"Ava: more|More for Ava|Ava.*menu", re.I)).first.click()
+    page.get_by_role("menuitem", name="Add a mate…").click()
+    page.wait_for_timeout(500)
+    page.get_by_role("option", name=re.compile(r"^Kai")).click()
+    page.wait_for_timeout(500)
+
+
+def view_shared_profile(page: Page) -> None:
+    view_profile(page)
+    page.get_by_role("tab", name="Shared").click()
+    page.wait_for_timeout(1200)
+
+
+def view_shared_links(page: Page) -> None:
+    view_shared_profile(page)
+    page.get_by_role("tab", name=re.compile(r"^Links")).click()
+    page.wait_for_timeout(600)
+
+
+def view_shared_channel(page: Page) -> None:
+    view_channel(page)
+    page.get_by_role("button", name="#Launch room: more").click()
+    page.get_by_role("menuitem", name="Shared in this channel…").click()
+    page.wait_for_timeout(1000)
+
+
 def view_jump_date(page: Page) -> None:
     view_channel(page)
     page.locator("button[title=\"Jump to date\"]").last.click()
@@ -303,6 +331,10 @@ VIEWS = {
     "line-cost": view_line_cost,
     "header-cost": view_header_cost,
     "membership": view_membership,
+    "add-mate": view_add_mate,
+    "shared-profile": view_shared_profile,
+    "shared-links": view_shared_links,
+    "shared-channel": view_shared_channel,
     "linked": view_linked,
     "question": view_question,
     "board-list": view_board_list,

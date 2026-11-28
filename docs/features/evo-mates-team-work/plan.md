@@ -4,7 +4,7 @@
 | --- | --- |
 | Spec | [spec.md](spec.md) |
 | Tasks | [tasks.md](tasks.md) |
-| Status | Accepted (Gate B, 2026-11-29: owner away, accepted by the product owner) |
+| Status | Implemented (Gate B, 2026-11-29: owner away, accepted by the product owner) |
 | Updated | 2026-11-29 |
 
 ## 1. Context and constraints
@@ -141,8 +141,12 @@ thread panel).
   direct chat to the channel) and post it with `channel_post_share`
   (by `you`, from `your chat with Writer`), starting the engine. Returns
   the channel.
-- Window: `add-mate-dialog.tsx` (picker, stepper, Create channel), entries
-  in the mate header's ⋯ menu and the Overview tab; opens the channel.
+- Window: `add-mate-dialog.tsx` (picker, stepper, Create channel; one
+  `AddMateHost` per window opened with `openAddMate`), entries in the mate's
+  ⋯ menu (`roster.tsx`, shared by the header and the roster row) and the
+  Overview's Channels card; opens the channel.
+- As built: the coordinator's `post_share` names the person's share "You"
+  in the window and "The person" to mates (merged with part B).
 
 ### 3.7 Shared in this conversation (FR-15, FR-16)
 
@@ -156,7 +160,7 @@ thread panel).
 - `shared-view.tsx`: the four parts with counts; Photos uses `Thumb` and
   the preview; Files uses `FileChip`; Links opens externally. Profile tab
   `files` → label Shared (id kept, so saved tabs still open it); channel
-  ⋯ menu → Shared dialog.
+  ⋯ menu → `shared-dialog.tsx`.
 
 ## 4. Testing
 

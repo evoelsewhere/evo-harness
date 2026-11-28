@@ -39,6 +39,7 @@ import { ChannelSettings } from "./channel-settings";
 import { EmptyState } from "./empty-state";
 import { firstHint, MessageHits, moveInHits, openFirstHit, SearchHints } from "./message-hits";
 import { tokens } from "./search-query";
+import { AddMateHost } from "./add-mate-dialog";
 import { ChannelRow, ChannelTile, MateRow, MateTile, PinnedTile } from "./roster";
 import type { SidebarForm } from "./sidebar-layout";
 import { ImportTeam } from "./team-import";
@@ -475,6 +476,7 @@ export function MatesSidebar({ titleBar, form, forced }: { titleBar: React.React
       <Footer form={form} forced={forced} />
       <ChannelSettings open={dialog === "new-channel"} onOpenChange={(open) => setDialog(open ? "new-channel" : null)} />
       <ImportTeam open={dialog === "import"} onOpenChange={(open) => setDialog(open ? "import" : null)} />
+      <AddMateHost />
     </aside>
   );
 }

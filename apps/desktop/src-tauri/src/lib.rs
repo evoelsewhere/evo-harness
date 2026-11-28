@@ -268,6 +268,7 @@ pub fn run() {
             mates::search::mates_search_lines,
             mates::costs::mates_line_meta,
             mates::costs::mates_cost_today,
+            mates::from_chat::channels_from_chat,
             mates::board::board_set,
             mates::board::board_column,
             mates::board::board_column_count,

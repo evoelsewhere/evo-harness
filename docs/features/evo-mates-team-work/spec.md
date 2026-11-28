@@ -2,7 +2,7 @@
 
 | | |
 | --- | --- |
-| Status | Accepted (Gate A, 2026-11-29: owner away, accepted by the product owner) |
+| Status | Implemented (Gate A, 2026-11-29: owner away, accepted by the product owner) |
 | Area | desktop UI, desktop shell, engine (channel RPC), `evo-store` |
 | Created | 2026-11-29 |
 | Updated | 2026-11-29 |
@@ -192,8 +192,9 @@ lines; a failure to post is logged, never shown as an error on the save.
 
 ### Part C — bring a mate in
 
-**FR-13 Add a mate to this conversation.** A mate's header ⋯ menu and the
-profile's Overview have **Add a mate…**. It opens a picker of the other
+**FR-13 Add a mate to this conversation.** A mate's ⋯ menu (in its header
+and its roster row) and the profile's Overview (beside Channels) have
+**Add a mate…**. It opens a picker of the other
 visible mates (search, several may be chosen) with **Bring the last 10
 messages** (on by default; 0 – 30, a small stepper) and **Create channel**.
 The channel is named "Writer & Analyst" (three or more: "Writer, Analyst &
@@ -217,8 +218,12 @@ opens the preview), **Files** (files sent either way: name, size when
 known, who, when; click opens; Show in folder), **Links** (web links in
 either side's words: domain, the link, who, when; click opens in the
 browser) and **Folder** (today's list of the mate's folder). A channel has
-the same Photos, Files and Links (no Folder) in a **Shared** dialog from
-its ⋯ menu, over its lines and threads. Each part says when it is empty.
+the same Photos, Files and Links (no Folder) in a **Shared in this channel**
+dialog from its ⋯ menu, over its lines and threads: the person's
+attachments, files given with shares and hand-offs, and links in lines and
+shares (a file a mate's line only names is not listed). The profile's tab
+keeps its id, so a saved tab still opens it. Each part says when it is
+empty.
 
 **FR-16 Counting.** Each part's tab shows its count. A picture or file sent
 twice is listed twice (each time it was sent); a link said twice in one
@@ -274,3 +279,6 @@ docs.
 
 - 2026-11-29 — Written from the backlog's Train 4 (T3 – T8) on the product
   owner's instruction; Gate A accepted by the product owner (owner away).
+- 2026-11-29 — Built in three parts (A 14175934, B 03b30ae1, C); the
+  deviations found while building are written into FR-1, FR-3, FR-4, FR-7,
+  FR-9, FR-11, FR-13 and FR-15.

@@ -18,7 +18,7 @@ use crate::db::Db;
 /// The event a window reads links and threads again on.
 pub const CHANGED: &str = "mates://links";
 
-fn changed(app: &AppHandle) {
+pub fn changed(app: &AppHandle) {
     let _ = app.emit(CHANGED, json!({}));
 }
 

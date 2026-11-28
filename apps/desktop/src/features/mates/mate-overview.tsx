@@ -20,6 +20,7 @@ import { dueWords } from "./following-up";
 import type { MateFile } from "./files-page";
 import { PlacedCardRow, useAssignedCards } from "./assigned-cards";
 import { LinkedList } from "./linked-list";
+import { openAddMate } from "./add-mate-dialog";
 
 const APPROVAL: Record<string, string> = { ask: "Asks every time", "auto-edits": "Edits on its own", auto: "Acts without asking" };
 const KIND_ICON = { promise: CheckIcon, event: CalendarClockIcon, question: MessageCircleQuestionIcon, checkin: BellRingIcon } as const;
@@ -151,7 +152,8 @@ export function MateOverview({ mate }: { mate: Mate }) {
       <Card title="Linked">
         <LinkedList chat={mate.chatId} />
       </Card>
-      <Card title="Channels">
+      {/* A new channel with this mate and others (evo-mates-team-work FR-13). */}
+      <Card title="Channels" action="Add a mate…" onAction={() => openAddMate(mate.id)}>
         {channels.length === 0 ? (
           <EmptyState compact text={`${mate.name} is in no channel yet.`} className="py-2" />
         ) : (

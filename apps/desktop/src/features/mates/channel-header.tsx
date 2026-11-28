@@ -5,7 +5,7 @@
 // Find, and a ⋯ menu for Run retro, Export, Settings and Delete.
 
 import * as React from "react";
-import { ChevronDownIcon, ClipboardCheckIcon, Columns3Icon, CrownIcon, Link2Icon, DownloadIcon, HashIcon, MoreHorizontalIcon, SearchIcon, SettingsIcon, SquareIcon, Trash2Icon, UsersIcon } from "lucide-react";
+import { ChevronDownIcon, ClipboardCheckIcon, ImagesIcon, Columns3Icon, CrownIcon, Link2Icon, DownloadIcon, HashIcon, MoreHorizontalIcon, SearchIcon, SettingsIcon, SquareIcon, Trash2Icon, UsersIcon } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,
@@ -39,6 +39,7 @@ import { useBoardStore } from "@/stores/board-store";
 import { BoardKeyDialog } from "./board-key-dialog";
 import { LinkedDialog } from "./linked-list";
 import { DayCost } from "./day-cost";
+import { SharedDialog } from "./shared-dialog";
 
 export function useMembers(channel: Channel): Mate[] {
   const mates = useMatesStore((s) => s.mates);
@@ -112,6 +113,7 @@ export function ChannelHeader({ channel }: { channel: Channel }) {
   const tab = useBoardStore((s) => s.tab[channel.chatId] ?? "chat");
   const [boardKey, setBoardKey] = React.useState(false);
   const [linked, setLinked] = React.useState(false);
+  const [shared, setShared] = React.useState(false);
   // Why Run retro did not run, for a few seconds (learning-layers FR-19).
   const [retroNote, setRetroNote] = React.useState<string | null>(null);
   React.useEffect(() => {
@@ -295,6 +297,10 @@ export function ChannelHeader({ channel }: { channel: Channel }) {
               <Link2Icon />
               Linked conversations…
             </DropdownMenuItem>
+            <DropdownMenuItem onClick={() => setShared(true)}>
+              <ImagesIcon />
+              Shared in this channel…
+            </DropdownMenuItem>
             <DropdownMenuItem onClick={() => void exportTeam({ channel: channel.id }, channel.name)}>
               <DownloadIcon />
               Export channel…
@@ -342,6 +348,7 @@ export function ChannelHeader({ channel }: { channel: Channel }) {
       </div>
       <ChannelSettings open={settings} onOpenChange={setSettings} channel={channel} />
       <LinkedDialog chat={channel.chatId} name={`#${channel.name}`} open={linked} onOpenChange={setLinked} />
+      <SharedDialog chat={channel.chatId} name={channel.name} open={shared} onOpenChange={setShared} />
       <BoardKeyDialog
         open={boardKey}
         onOpenChange={setBoardKey}

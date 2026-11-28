@@ -340,6 +340,8 @@ export const channelsApi = {
   react: (channel: string, message: string, reaction: ReactionKind | null) => invoke<void>("channel_react", { channel, message, reaction }),
   create: (input: CreateChannel) => invoke<Channel>("channels_create", { input }),
   update: (id: string, patch: ChannelPatch) => invoke<Channel | null>("channels_update", { id, patch }),
+  /** A channel from a mate's chat with the mates picked and its last messages (evo-mates-team-work FR-13, FR-14). */
+  fromChat: (input: { mate: string; others: string[]; last: number }) => invoke<Channel>("channels_from_chat", { input }),
   remove: (id: string) => invoke<void>("channels_delete", { id }),
   stopMember: (id: string, mate: string) => invoke<void>("channels_stop_member", { id, mate }),
   /** Every channel reads Settings › Evo Mates again. */

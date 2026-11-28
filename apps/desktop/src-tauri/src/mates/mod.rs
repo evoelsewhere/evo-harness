@@ -26,6 +26,7 @@ pub mod membership;
 pub mod channels;
 pub mod costs;
 pub mod files;
+pub mod from_chat;
 pub mod grants;
 pub mod initiative;
 pub mod knowledge;
