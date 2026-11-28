@@ -18,6 +18,8 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { log } from "@/lib/db";
+import { registerNotificationCommand } from "@/features/notifications/open-target";
+import { notify } from "@/features/notifications/notify";
 import { channelsApi, type Channel, type Mate, type ReplyRule } from "@/lib/mates";
 import { modKey } from "@/lib/platform";
 import { cn } from "@/lib/utils";
@@ -73,6 +75,23 @@ function MemberRow({ channel, mate, seatState }: { channel: Channel; mate: Mate;
       </Button>
     </li>
   );
+}
+
+/**
+ * The board is on: the conversation stays where it is (whatever the person
+ * types next goes to the channel) and a notice opens the board (e2e
+ * finding 4).
+ */
+function boardOnNotice(chat: string) {
+  const command = `mates.openBoard:${chat}`;
+  registerNotificationCommand(command, () => useBoardStore.getState().setTab(chat, "board"));
+  notify({
+    source: "mates",
+    title: "Board on",
+    body: "Cards for this channel's work are on its Board tab.",
+    system: false,
+    actions: [{ label: "Open board", command }],
+  });
 }
 
 export function ChannelHeader({ channel }: { channel: Channel }) {
@@ -295,7 +314,7 @@ export function ChannelHeader({ channel }: { channel: Channel }) {
                     void useBoardStore
                       .getState()
                       .turn(channel.id, true)
-                      .then(() => useBoardStore.getState().setTab(channel.chatId, "board"))
+                      .then(() => boardOnNotice(channel.chatId))
                       .catch(() => undefined);
                   } else setBoardKey(true);
                 }}
@@ -325,7 +344,7 @@ export function ChannelHeader({ channel }: { channel: Channel }) {
           useBoardStore
             .getState()
             .turn(channel.id, true, key)
-            .then(() => useBoardStore.getState().setTab(channel.chatId, "board"))
+            .then(() => boardOnNotice(channel.chatId))
         }
       />
       <ConfirmDelete

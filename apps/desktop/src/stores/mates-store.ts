@@ -315,11 +315,12 @@ export function mateMood(work: ChatWork | undefined, busy: boolean, queued = fal
 
 /**
  * A reply the person sees as it lands is read: its conversation is shown in a
- * window that has the focus (FR-6). The shell marks it unread when the window
- * was in the background; coming back to it clears that.
+ * window that has the focus, or that is on screen beside another (FR-6; e2e
+ * finding 3). The shell marks it unread when the window was in the
+ * background; coming back to it clears that.
  */
-export function seenNow(at: { chat: string; shown: string | null; unread: boolean; focused: boolean }): boolean {
-  return at.unread && at.focused && at.shown === at.chat;
+export function seenNow(at: { chat: string; shown: string | null; unread: boolean; focused: boolean; visible?: boolean }): boolean {
+  return at.unread && (at.focused || Boolean(at.visible)) && at.shown === at.chat;
 }
 
 /** The word a state shows in a roster row or the header (ux.md 4). */

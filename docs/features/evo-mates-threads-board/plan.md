@@ -211,3 +211,9 @@ thread markup gains `also="channel"`, which posts the reply in both.
   card. Found while shooting: the channel's and roster rows' ⋯ menus failed
   to open since 1b (a menu label outside `Menu.Group`); fixed in
   `mute-menu.tsx`. Added at the owner's ask: the Threads tab (FR-23).
+- e2e fixes: the hub's `peers_of` lists only seats that exist, so the
+  coordinator makes missing seats with the new channel tool `channel_seat`
+  (a nested session with the mate's role and a queued note on its channel,
+  no turn started; `evo-mesh` `CHANNEL_TOOLS`) before a job's first
+  delivery. The first mail for such a seat asks the shell for its engine,
+  which reads the note and the mail together.

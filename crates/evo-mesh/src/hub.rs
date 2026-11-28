@@ -380,9 +380,10 @@ const SESSION_TOOLS: [&str; 3] = ["start_session", "message_session", "list_sess
 
 /// The tools a channel's coordinator calls (never offered to a model; the
 /// hub answers them only for a channel's root): `channel_deliver` starts a
-/// member's seat with its mate's role, or sends to it, and `channel_stop`
-/// stops seats.
-pub const CHANNEL_TOOLS: [&str; 2] = ["channel_deliver", "channel_stop"];
+/// member's seat with its mate's role, or sends to it, `channel_seat` makes
+/// a member's seat without starting it (so other members can reach it by
+/// name before it first works), and `channel_stop` stops seats.
+pub const CHANNEL_TOOLS: [&str; 3] = ["channel_deliver", "channel_seat", "channel_stop"];
 
 /// Whether the hub answers calls of the tool `name`.
 pub fn is_session_tool(name: &str) -> bool {
@@ -1498,6 +1499,7 @@ impl<S: MailStore> Hub<S> {
             "start_session" => self.call_start(chat, &args),
             "message_session" => self.call_message(chat, &args),
             "channel_deliver" => self.call_channel_deliver(chat, &args),
+            "channel_seat" => self.call_channel_seat(chat, &args),
             "channel_stop" => self.call_channel_stop(chat, &args),
             _ => (self.call_list(chat), Vec::new()),
         };
@@ -1753,6 +1755,72 @@ impl<S: MailStore> Hub<S> {
             ),
             Err(error) => (tool_result(error, None, true), Vec::new()),
         }
+    }
+
+    /// `channel_seat {title, role, intro}` from a channel's root: make a
+    /// member's seat (a nested session running `role`) without starting it.
+    /// `intro` waits in it as a queued note, so the seat knows its channel
+    /// when the first mail for it (a member's hand-off) starts it. Members
+    /// reach it by name from then on (evo-mates-threads-board, e2e blocker
+    /// 1). Answers `{sessionId}`.
+    fn call_channel_seat(&self, chat: &str, args: &Value) -> (Value, Vec<Effect>) {
+        if !self.store.is_channel_root(chat) {
+            return (
+                tool_result("Only a channel makes seats.", None, true),
+                Vec::new(),
+            );
+        }
+        let intro = args
+            .get("intro")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .trim()
+            .to_string();
+        let title = session_title(
+            args.get("title")
+                .and_then(Value::as_str)
+                .unwrap_or_default(),
+        );
+        if intro.is_empty() || title.is_empty() {
+            return (
+                tool_result("channel_seat needs a title and an intro.", None, true),
+                Vec::new(),
+            );
+        }
+        let role = match args
+            .get("role")
+            .filter(|r| !r.is_null())
+            .cloned()
+            .map(serde_json::from_value::<SessionRole>)
+        {
+            Some(Ok(role)) => Some(role),
+            Some(Err(error)) => {
+                return (
+                    tool_result(format!("A seat's role cannot be read: {error}"), None, true),
+                    Vec::new(),
+                )
+            }
+            None => None,
+        };
+        let spec = SessionSpec {
+            title,
+            prompt: intro.clone(),
+            role,
+            ..SessionSpec::default()
+        };
+        let created = {
+            let _gate = lock(&self.start_gate);
+            match self.store.create_session(chat, &spec) {
+                Ok(created) => created,
+                Err(error) => return (tool_result(error, None, true), Vec::new()),
+            }
+        };
+        // Queued: it starts nothing; the seat reads it when it first runs.
+        let effects = self.post(chat, &created.id, MailBody::new(intro, Deliver::Queue));
+        (
+            tool_result("Made.", Some(json!({ "sessionId": created.id })), false),
+            effects,
+        )
     }
 
     /// `channel_stop {sessionIds}` from a channel's root: stop those seats'
@@ -3061,6 +3129,73 @@ mod tests {
         let (answer, effects) = tool_call(&hub, "p", "channel_stop", json!({"sessionIds": ["b1"]}));
         assert_eq!(answer["isError"], true);
         assert!(!effects.iter().any(|e| matches!(e, Effect::Stop { .. })));
+    }
+
+    // e2e blocker 1: on a fresh channel the lead's first hand-off reaches
+    // members that have never worked, by name, and starts them with the mail.
+    #[test]
+    fn a_lead_reaches_members_that_never_worked() {
+        let store = MemoryStore::default().with_channel("room");
+        let hub = Hub::new(store);
+        hub.on_line("room", &ready_for_mail());
+        let mut seats = Vec::new();
+        for name in ["Planner", "Writer", "Analyst"] {
+            let role = json!({"name": name, "mate": {"id": format!("m-{name}"), "name": name}});
+            let (answer, effects) = tool_call(
+                &hub,
+                "room",
+                "channel_seat",
+                json!({"title": name, "role": role, "intro": format!("You are {name} in Launch room.")}),
+            );
+            assert_eq!(answer.get("isError"), None, "{answer}");
+            // Made, not started: no engine is asked for.
+            assert!(
+                !effects.iter().any(|e| matches!(e, Effect::Host { .. })),
+                "{effects:?}"
+            );
+            seats.push(
+                answer["structuredContent"]["sessionId"]
+                    .as_str()
+                    .unwrap()
+                    .to_string(),
+            );
+        }
+        // The lead's seat runs (it got the person's message); the others never ran.
+        hub.on_line(&seats[0], &ready_for_mail());
+        let planner = Address::session(&seats[0]).to_string();
+        for (name, seat) in [("Writer", &seats[1]), ("Analyst", &seats[2])] {
+            let line = send_op(&planner, name, "[assign] Draft it");
+            let effects = hub.on_line(&seats[0], &line);
+            let answer = answer_to(&effects, &seats[0], &line);
+            assert_eq!(code(&answer), "ok", "{name}: {answer}");
+            // Its engine is asked for, and the mail waits with the intro.
+            assert!(
+                effects
+                    .iter()
+                    .any(|e| matches!(e, Effect::Host { chat, .. } if chat == seat)),
+                "{name}: {effects:?}"
+            );
+            let pending = hub.store().pending(seat);
+            assert_eq!(
+                pending.first().map(|m| m.body.deliver),
+                Some(Deliver::Queue),
+                "the intro first"
+            );
+            assert!(
+                pending
+                    .iter()
+                    .any(|m| m.body.text.contains("[assign] Draft it")),
+                "{name}: {pending:?}"
+            );
+        }
+        // Only a channel's root makes seats.
+        let (answer, _) = tool_call(
+            &hub,
+            &seats[0],
+            "channel_seat",
+            json!({"title": "X", "intro": "y"}),
+        );
+        assert_eq!(answer["isError"], true);
     }
 
     #[test]

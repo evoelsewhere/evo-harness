@@ -24,6 +24,9 @@ describe("a reply the person is looking at", () => {
   test("stays unread elsewhere or while the window is in the background", () => {
     expect(seenNow({ chat: "c", shown: "d", unread: true, focused: true })).toBe(false);
     expect(seenNow({ chat: "c", shown: "c", unread: true, focused: false })).toBe(false);
+    expect(seenNow({ chat: "c", shown: "c", unread: true, focused: false, visible: false })).toBe(false);
+    // On screen beside another window: seen (e2e finding 3).
+    expect(seenNow({ chat: "c", shown: "c", unread: true, focused: false, visible: true })).toBe(true);
     expect(seenNow({ chat: "c", shown: "c", unread: false, focused: true })).toBe(false);
   });
 });

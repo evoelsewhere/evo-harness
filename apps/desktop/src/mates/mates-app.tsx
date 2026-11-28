@@ -159,11 +159,15 @@ function useReadOnSight(chat: string | null, shown: string | null) {
   React.useEffect(() => {
     if (!chat || !unread) return;
     const check = () => {
-      if (seenNow({ chat, shown, unread, focused: document.hasFocus() })) useSessionStore.getState().markUnread(chat, false);
+      if (seenNow({ chat, shown, unread, focused: document.hasFocus(), visible: document.visibilityState === "visible" })) useSessionStore.getState().markUnread(chat, false);
     };
     check();
     window.addEventListener("focus", check);
-    return () => window.removeEventListener("focus", check);
+    document.addEventListener("visibilitychange", check);
+    return () => {
+      window.removeEventListener("focus", check);
+      document.removeEventListener("visibilitychange", check);
+    };
   }, [chat, shown, unread]);
 }
 
@@ -173,7 +177,9 @@ function Conversation() {
   const view = useMatesStore((s) => s.view);
   const panelOpen = useMatesStore((s) => s.panelOpen);
   const shown = useEngineStore((s) => s.activeId);
-  useReadOnSight(mate?.chatId ?? null, shown);
+  // A channel shown is read on sight too (e2e finding 3).
+  const channelChat = useMatesStore((s) => (s.view.kind === "channel" ? (s.channels.find((c) => c.id === (s.view as { id: string }).id)?.chatId ?? null) : null));
+  useReadOnSight(mate?.chatId ?? channelChat, shown);
   const customizeOpen = useUiStore((s) => s.customizeOpen);
   // Opening a mate, a channel or the gallery leaves Customize.
   React.useEffect(() => {

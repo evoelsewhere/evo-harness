@@ -245,3 +245,11 @@ agent's recommended answers:
   restart; threads from before 0021 get their rows on restore, a steer
   counts, and a thread line refreshes the Threads list at once; place links
   skip URLs, bare domains with a path and code.
+- 2026-11-29 — Fixes from the product owner's end-to-end run (6b2164b3):
+  every member gets a seat before a job's first delivery, made without
+  starting it, so a lead's first hand-off reaches members who never worked
+  (hub tool `channel_seat`); a card's title is short and imperative (a
+  "Title:" line the lead is asked to write, else the assignment's first
+  sentence that starts with a verb, under 60 characters); a conversation
+  shown in a visible window is read, channels too; turning the board on
+  stays on Chat and offers Open board.
