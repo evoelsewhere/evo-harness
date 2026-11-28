@@ -471,8 +471,9 @@ function Typing({ step }: { step: string | null }) {
 function Divider({ label, tone }: { label: string; tone: "new" | "day" }) {
   if (tone === "day")
     return (
-      <div className="sticky top-1 z-[5] my-2 flex justify-center">
-        <span className="rounded-full bg-background px-3 py-1 text-[11.5px] font-medium text-foreground shadow-[0_0_0_1px_var(--border),0_2px_8px_-4px_rgb(0_0_0/0.2)]">
+      // The label floats over a band that fades the text behind it (e2e re-run 2, #3).
+      <div className="pointer-events-none sticky top-0 z-[5] -mb-1 flex justify-center bg-gradient-to-b from-background from-60% to-transparent pt-1.5 pb-4">
+        <span className="pointer-events-auto rounded-full bg-background px-3 py-1 text-[11.5px] font-medium text-foreground shadow-[0_0_0_1px_var(--border),0_2px_8px_-4px_rgb(0_0_0/0.2)]">
           {label}
         </span>
       </div>
@@ -778,6 +779,18 @@ export function MateThread({
                 );
               case "learned":
                 return <LearnedLine key={row.key} chat={mate.chatId} turnEntry={row.turn.entryId} className="mt-1 px-4" />;
+              case "asked":
+                // An answered question card, as a compact record (e2e re-run 2, #4).
+                return (
+                  <div key={row.key} className="mt-1.5 flex flex-col gap-0.5 px-4">
+                    {row.items.map((item, i) => (
+                      <span key={i} className="max-w-[78%] rounded-2xl bg-muted/60 px-3 py-1.5 text-[12px] text-muted-foreground">
+                        <span className="font-medium text-foreground">{mate.name} asked:</span> {item.question}{" "}
+                        <span className="text-muted-foreground">·</span> <span className="font-medium text-foreground">You:</span> {item.answer}
+                      </span>
+                    ))}
+                  </div>
+                );
               case "memory":
                 return (
                   <div key={row.key} className="mt-1 px-4">

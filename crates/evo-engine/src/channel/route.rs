@@ -215,12 +215,36 @@ fn is_question(sentence: &str) -> bool {
     sentence.contains('?') || sentence.contains('？')
 }
 
+/// Phrases that offer the person something without a "?" ("I can … if you'd
+/// like"): an offer waits on the person like a question (e2e re-run 2, #1).
+const OFFERS: [&str; 12] = [
+    "if you'd like",
+    "if you would like",
+    "if you want",
+    "shall i",
+    "should i",
+    "want me to",
+    "would you like",
+    "let me know if",
+    "bạn có muốn",
+    "có cần",
+    "nhé?",
+    "nếu bạn muốn",
+];
+
+/// Whether `sentence` offers the person something.
+pub fn is_offer(sentence: &str) -> bool {
+    let lower = fold(sentence);
+    OFFERS.iter().any(|offer| lower.contains(offer))
+}
+
 /// Whether a member's reply asks the person something (FR-72): one of its
-/// questions mentions no member (a mention in a question asks that member).
+/// questions, or offers, mentions no member (a mention in a question asks
+/// that member).
 pub fn asks_the_person(text: &str, members: &[ChannelMember]) -> bool {
     sentences(text)
         .into_iter()
-        .filter(|s| is_question(s))
+        .filter(|s| is_question(s) || is_offer(s))
         .any(|s| {
             let (named, everyone) = mentions(s, members);
             named.is_empty() && !everyone
@@ -415,6 +439,33 @@ mod tests {
             several: false,
             confidence,
         })
+    }
+
+    // e2e re-run 2, #1: an offer without "?" waits on the person.
+    #[test]
+    fn an_offer_asks_the_person() {
+        let members = [ChannelMember {
+            mate_id: "w".into(),
+            name: "Writer".into(),
+            ..ChannelMember::default()
+        }];
+        assert!(asks_the_person(
+            "I can turn this into a checklist file if you'd like.",
+            &members
+        ));
+        assert!(asks_the_person(
+            "Let me know if you want the PDF too.",
+            &members
+        ));
+        assert!(asks_the_person(
+            "Mình có thể làm file checklist nếu bạn muốn.",
+            &members
+        ));
+        assert!(!asks_the_person("Here is the plan.", &members));
+        assert!(
+            !asks_the_person("@Writer, want me to send it over?", &members),
+            "an offer to a member"
+        );
     }
 
     #[test]

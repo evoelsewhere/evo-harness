@@ -240,29 +240,73 @@ pub fn team_preview(app: AppHandle, path: String) -> Result<Value, String> {
     Ok(preview_file(&app, &parse(&text)?))
 }
 
-/// What importing `file` would add, with the app's approval mode (FR-21).
+/// What importing `file` would add, with the app's approval mode (FR-21),
+/// and, per mate, the name of a mate this Evo already has with its name
+/// (`taken`; e2e re-run 2, #5).
 pub fn preview_file(app: &AppHandle, file: &TeamFile) -> Value {
     let mode = crate::engine::approval_mode(&app.state::<Db>()).to_string();
-    preview_value(file, &mode, &connector_keys(app))
+    let mut value = preview_value(file, &mode, &connector_keys(app));
+    let existing = existing_names(app);
+    if let Some(mates) = value.get_mut("mates").and_then(Value::as_array_mut) {
+        for mate in mates {
+            let name = mate.get("name").and_then(Value::as_str).unwrap_or_default().to_string();
+            let taken = existing.iter().find(|n| n.eq_ignore_ascii_case(&name)).cloned();
+            mate["taken"] = json!(taken);
+            mate["copyName"] = json!(free_name(&name, &existing));
+        }
+    }
+    value
+}
+
+/// Every mate's name this Evo has.
+fn existing_names(app: &AppHandle) -> Vec<String> {
+    app.state::<Db>()
+        .with(|conn| evo_store::mates::list_mates(conn))
+        .map(|mates| mates.into_iter().map(|m| m.name).collect())
+        .unwrap_or_default()
+}
+
+/// `name`, or the first "Name 2", "Name 3"… no mate has (e2e re-run 2, #5).
+pub fn free_name(name: &str, existing: &[String]) -> String {
+    let taken = |n: &str| existing.iter().any(|e| e.eq_ignore_ascii_case(n));
+    if !taken(name) {
+        return name.to_string();
+    }
+    (2..)
+        .map(|i| format!("{name} {i}"))
+        .find(|candidate| !taken(candidate))
+        .expect("a free name")
 }
 
 /// Import `path`, leaving out the mates named in `skip` (FR-21). Returns the
 /// new mates' ids and the channel's id.
 #[tauri::command]
-pub async fn team_import(app: AppHandle, path: String, skip: Vec<String>) -> Result<Value, String> {
+pub async fn team_import(app: AppHandle, path: String, skip: Vec<String>, copies: Option<Vec<String>>) -> Result<Value, String> {
     let text = std::fs::read_to_string(&path).map_err(|e| format!("Could not read {path}: {e}"))?;
-    import_file(app, parse(&text)?, skip).await
+    import_file(app, parse(&text)?, skip, copies.unwrap_or_default()).await
 }
 
 /// Create `file`'s mates (but those in `skip`) and its channel, with the
-/// safe defaults of FR-21. Returns the new mates' ids and the channel's id.
-pub async fn import_file(app: AppHandle, file: TeamFile, skip: Vec<String>) -> Result<Value, String> {
+/// safe defaults of FR-21. A mate whose name this Evo already has is that
+/// mate, unless it is in `copies`: then it is added as "Name 2" (e2e re-run
+/// 2, #5). Returns the new mates' ids and the channel's id.
+pub async fn import_file(app: AppHandle, file: TeamFile, skip: Vec<String>, copies: Vec<String>) -> Result<Value, String> {
     // Connected apps are not switched off whole: their services are, in `apps`.
     let keys: Vec<String> = connector_keys(&app).into_iter().filter(|k| k != crate::connected_apps::gate::KEY).collect();
     let mut made: Vec<(String, evo_store::mates::Mate)> = Vec::new();
+    let existing: Vec<evo_store::mates::Mate> = app.state::<Db>().with(|conn| evo_store::mates::list_mates(conn)).unwrap_or_default();
+    let mut names: Vec<String> = existing.iter().map(|m| m.name.clone()).collect();
     for team_mate in file.mates.iter().filter(|m| !skip.iter().any(|s| s.eq_ignore_ascii_case(&m.name))) {
+        let copy = copies.iter().any(|c| c.eq_ignore_ascii_case(&team_mate.name));
+        // Your own mate of that name joins the channel as it is.
+        if let Some(mine) = existing.iter().find(|m| m.name.eq_ignore_ascii_case(&team_mate.name)).filter(|_| !copy) {
+            made.push((team_mate.name.clone(), mine.clone()));
+            continue;
+        }
+        let name = free_name(&team_mate.name, &names);
+        names.push(name.clone());
         let request = super::CreateMate {
-            name: Some(team_mate.name.clone()),
+            name: Some(name),
             avatar: (!team_mate.avatar.is_null()).then(|| team_mate.avatar.clone()),
             role: Some(team_mate.role.clone()),
             instructions: Some(team_mate.instructions.clone()),
@@ -308,7 +352,13 @@ pub async fn import_file(app: AppHandle, file: TeamFile, skip: Vec<String>) -> R
         }
     }
     super::changed(&app);
-    Ok(json!({ "mates": made.iter().map(|(_, m)| m.id.clone()).collect::<Vec<_>>(), "channel": channel_id }))
+    // The new mates only: a reused one was already yours.
+    let new: Vec<String> = made
+        .iter()
+        .filter(|(_, m)| !existing.iter().any(|e| e.id == m.id))
+        .map(|(_, m)| m.id.clone())
+        .collect();
+    Ok(json!({ "mates": new, "channel": channel_id }))
 }
 
 #[cfg(test)]
@@ -335,6 +385,14 @@ mod tests {
             "position": 0, "members": [], "createdAt": 0, "updatedAt": 0
         }))
         .unwrap()
+    }
+
+    #[test]
+    fn a_taken_name_gets_the_next_free_number() {
+        let existing = vec!["Writer".to_string(), "writer 2".to_string(), "Kai".to_string()];
+        assert_eq!(free_name("Writer", &existing), "Writer 3");
+        assert_eq!(free_name("Lin", &existing), "Lin");
+        assert_eq!(free_name("kai", &existing), "kai 2");
     }
 
     #[test]

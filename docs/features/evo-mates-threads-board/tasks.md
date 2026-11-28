@@ -124,3 +124,9 @@ resolve and Also send to channel work.
 | e2e2 bug B | Engine test `a_split_request_goes_to_the_lead_alone` (the lead named, a split asked, a mention or another member named decides otherwise, "plan" alone is no request; the router's question names the lead; only the lead hears who else got the message) | passed (2026-11-29) |
 | Checks e2e2 | `cargo test -p evo-engine` 1051 passed with the 2 known failures; mesh 55; store 101; fmt; clippy clean on changed files; shell `cargo check` | passed (2026-11-29) |
 | e2e2 bug A follow-up | Engine tests `a_turns_text_keeps_every_message` (a mail read during the run splits the report) and `a_report_split_by_a_mail_is_two_lines` (each stretch posted as its own line; asks read it whole) | passed (2026-11-29); not run in the real app |
+| e2e3 #1 | Engine test `an_offer_asks_the_person`; `reaction-answer.test.ts` (offers, curly apostrophe, Vietnamese) | passed (2026-11-29) |
+| e2e3 #2 | `reaction-answer.test.ts` (`answerDisplay`); used in a mate's conversation and a channel | passed (2026-11-29) |
+| e2e3 #3 | The sticky day label floats on a band that fades the text behind it (conversation and channel) | passed by review (2026-11-29); not shot |
+| e2e3 #4 | `thread.test.ts` (`askedAnswers` reads the card's questions and answers); a compact "Assistant asked: … · You: …" row | passed (2026-11-29) |
+| e2e3 #5 | Shell test `a_taken_name_gets_the_next_free_number`; import uses your mate of that name unless "Add as Writer 2" is chosen (preview `taken`, `copyName`; `copies`) | passed (2026-11-29); not run in the real app |
+| Checks e2e3 | typecheck; `bun test` 557 pass; `bun run test:shell` 876 pass; `cargo test -p evo-engine` 1052 passed with the 2 known failures; fmt; clippy clean on changed files | passed (2026-11-29) |

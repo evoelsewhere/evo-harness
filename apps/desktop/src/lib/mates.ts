@@ -495,6 +495,10 @@ export interface TeamPreview {
     connectors: string[] | null;
     missingConnectors: string[];
     skills: string[] | null;
+    /** The name of a mate you already have with this name (e2e re-run 2, #5). */
+    taken: string | null;
+    /** The name it gets when added as another mate ("Writer 2"). */
+    copyName: string;
     instructions: string;
   }[];
   unknown: string[];
@@ -503,12 +507,12 @@ export interface TeamPreview {
 export const teamApi = {
   export: (target: { mate?: string; channel?: string }, path: string) => invoke<void>("team_export", { target, path }),
   preview: (path: string) => invoke<TeamPreview>("team_preview", { path }),
-  import: (path: string, skip: string[]) => invoke<{ mates: string[]; channel: string | null }>("team_import", { path, skip }),
+  import: (path: string, skip: string[], copies: string[] = []) => invoke<{ mates: string[]; channel: string | null }>("team_import", { path, skip, copies }),
   /** The gallery's ready-made teams (FR-75). */
   builtins: () => invoke<TeamSummary[]>("mates_teams"),
   previewBuiltin: (id: string) => invoke<TeamPreview>("team_preview_builtin", { id }),
-  importBuiltin: (id: string, skip: string[]) =>
-    invoke<{ mates: string[]; channel: string | null }>("team_import_builtin", { id, skip }),
+  importBuiltin: (id: string, skip: string[], copies: string[] = []) =>
+    invoke<{ mates: string[]; channel: string | null }>("team_import_builtin", { id, skip, copies }),
 };
 
 /** A ready-made team in the gallery (FR-75). */

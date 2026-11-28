@@ -42,6 +42,8 @@ export function ImportTeam({ open: shown, onOpenChange, team }: { open: boolean;
   const [preview, setPreview] = React.useState<TeamPreview | null>(null);
   const [error, setError] = React.useState<string | null>(null);
   const [skip, setSkip] = React.useState<string[]>([]);
+  // Mates whose name you already have: yours is used unless added as a copy (e2e re-run 2, #5).
+  const [copies, setCopies] = React.useState<string[]>([]);
   const [busy, setBusy] = React.useState(false);
 
   // Opening the dialog asks for the file first.
@@ -50,6 +52,7 @@ export function ImportTeam({ open: shown, onOpenChange, team }: { open: boolean;
     setPreview(null);
     setError(null);
     setSkip([]);
+    setCopies([]);
     void (async () => {
       if (team) {
         setPath(null);
@@ -78,7 +81,7 @@ export function ImportTeam({ open: shown, onOpenChange, team }: { open: boolean;
     if ((!path && !team) || !preview) return;
     setBusy(true);
     try {
-      const made = team ? await teamApi.importBuiltin(team, skip) : await teamApi.import(path!, skip);
+      const made = team ? await teamApi.importBuiltin(team, skip, copies) : await teamApi.import(path!, skip, copies);
       const store = useMatesStore.getState();
       await store.load();
       // The new chats reach the session store before they can be opened, as a new mate's do.
@@ -115,9 +118,10 @@ export function ImportTeam({ open: shown, onOpenChange, team }: { open: boolean;
             )}
             {preview.mates.map((mate) => {
               const on = !skip.includes(mate.name);
+              const copy = copies.includes(mate.name);
               return (
+                <div key={mate.name} className="flex flex-col gap-1">
                 <button
-                  key={mate.name}
                   type="button"
                   role="checkbox"
                   aria-checked={on}
@@ -146,6 +150,28 @@ export function ImportTeam({ open: shown, onOpenChange, team }: { open: boolean;
                     )}
                   </div>
                 </button>
+                {/* A name you already have: use yours (the default) or add another (e2e re-run 2, #5). */}
+                {on && mate.taken && (
+                  <div className="ml-3 flex flex-wrap items-center gap-1 text-[12px]" role="radiogroup" aria-label={`${mate.name} is taken`}>
+                    <span className="text-muted-foreground">You have a {mate.taken}:</span>
+                    {[
+                      { id: false, label: `Use my ${mate.taken}` },
+                      { id: true, label: `Add as ${mate.copyName}` },
+                    ].map((choice) => (
+                      <button
+                        key={String(choice.id)}
+                        type="button"
+                        role="radio"
+                        aria-checked={copy === choice.id}
+                        onClick={() => setCopies((c) => (choice.id ? [...c.filter((n) => n !== mate.name), mate.name] : c.filter((n) => n !== mate.name)))}
+                        className={cn("rounded-full px-2.5 py-0.5", copy === choice.id ? "bg-brand/10 font-medium text-brand" : "text-muted-foreground hover:bg-muted")}
+                      >
+                        {choice.label}
+                      </button>
+                    ))}
+                  </div>
+                )}
+                </div>
               );
             })}
             {preview.unknown.length > 0 && (

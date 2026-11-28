@@ -6,6 +6,7 @@
 import * as React from "react";
 import { ArrowRightIcon, CheckIcon, ChevronRightIcon, Columns3Icon, Share2Icon } from "lucide-react";
 import { openAppLink, openLinkPath } from "./app-links";
+import { answerDisplay } from "./reaction-answer";
 import { linkPlaces, splitLinks, type Place } from "./links-logic";
 import { showCardLink, useBoardStore } from "@/stores/board-store";
 import { linkCards } from "./board-logic";
@@ -252,7 +253,8 @@ function BubbleLine({ row, faceOf, names, folder }: { row: Extract<ChannelRow, {
       const root = folder ?? mate?.projectFolder ?? mate?.folder ?? null;
       const reactions = actions?.reactions.get(row.key) ?? [];
       const mine = reactions.find((r) => r.reactor === "person")?.reaction;
-      const plain = said?.text ?? row.text;
+      // An answer by reaction shows the answer only (e2e re-run 2, #2).
+      const plain = (row.me ? answerDisplay(said?.text ?? row.text) : null) ?? said?.text ?? row.text;
       const mentionsYou = !row.me && MENTIONS_YOU.test(row.text);
       const jump = () => {
         if (quote?.id && jumpToMessage(quote.id)) return;

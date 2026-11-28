@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import type { Turn } from "@/features/chat";
-import { GREETING_PROMPT, dayLabel, isGreeting, isHeartbeat, isLong, isSilent, stepItems, stepsLine, threadRows } from "./thread-rows";
+import { GREETING_PROMPT, askedAnswers, dayLabel, isGreeting, isHeartbeat, isLong, isSilent, stepItems, stepsLine, threadRows } from "./thread-rows";
 
 const turn = (over: Partial<Turn>): Turn =>
   ({
@@ -223,5 +223,15 @@ describe("steps at the computer", () => {
       ["Took a screenshot", null],
       ["Used an app", "Notepad"],
     ]);
+  });
+
+  // e2e re-run 2, #4: an answered question card leaves a record.
+  test("an answered question card reads back as question and answer", () => {
+    const output = 'The person answered:\n1. Will you be going to the beach? → "Yes"\n2. Your budget? → (their own words) about 5 million\n\nGo on with these answers.';
+    expect(askedAnswers(output)).toEqual([
+      { question: "Will you be going to the beach?", answer: "Yes" },
+      { question: "Your budget?", answer: "about 5 million" },
+    ]);
+    expect(askedAnswers("nothing")).toEqual([]);
   });
 });

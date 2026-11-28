@@ -230,3 +230,8 @@ ids it can name).
   and between mates); the product owner accepted the design. It changes
   "a reaction never wakes a mate" (FR-3, FR-4) for answers to questions
   only.
+- 2026-11-29 — From the product owner's e2e re-run 2: an offer without "?"
+  ("… if you'd like", "shall I", "want me to", "let me know if", "nếu bạn
+  muốn", "nhé?") waits on the person like a question (FR-19, FR-72), in the
+  window and the coordinator; an answer by reaction shows as "👍 Yes, go
+  ahead." (the quote and note are for the mate only).

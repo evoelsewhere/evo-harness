@@ -7,6 +7,7 @@ import type { Turn } from "@/features/chat";
 import { GREETING_PROMPT, type ReactionKind } from "@/lib/mates";
 import { picturesOf, sentFilesOf, splitMessage, type SentFile } from "./attachments";
 import { parsePrompt, type ReplyTo, type Shared } from "./message-markup";
+import { answerDisplay } from "./reaction-answer";
 
 export { GREETING_PROMPT };
 
@@ -48,6 +49,8 @@ export type Row =
   /** Where a "Learned · <skill>" line may show (learning-layers FR-18). */
   | { kind: "learned"; key: string; turn: Turn }
   | { kind: "error"; key: string; turn: Turn }
+  /** A question card the person answered: what was asked and the answer (e2e re-run 2, #4). */
+  | { kind: "asked"; key: string; items: { question: string; answer: string }[] }
   /** The person's last message's status: Sent, or Seen once the mate's turn started on it; the reply says Replied (evo-mates-messaging FR-2). */
   | { kind: "delivered"; key: string; word: "Sent" | "Seen" };
 
@@ -163,6 +166,18 @@ function stepTarget(name: string, args: unknown): string | null {
   if (app) return app;
   if (name === "mate_agenda") return str(a.text);
   return null;
+}
+
+/** The questions and answers of an answered question card, from what the mate read ("1. Q → "A""). */
+export function askedAnswers(output: string): { question: string; answer: string }[] {
+  return output
+    .split("\n")
+    .map((line) => /^\s*\d+\.\s+(.+?)\s+\u2192\s+(.+)$/.exec(line))
+    .filter((m): m is RegExpExecArray => Boolean(m))
+    .map((m) => ({
+      question: m[1]!.trim(),
+      answer: m[2]!.replace(/\(their own words\)\s*/g, "").replace(/"([^"]*)"/g, "$1").trim(),
+    }));
 }
 
 /** Each tool step of a turn, in order, without raw tool names (FR-17; evo-mates FR-31). */
@@ -282,7 +297,9 @@ export function threadRows(turns: readonly Turn[], busy: boolean, retrying = fal
       });
       return;
     }
-    const { text: said0, reply, forwarded, shared, answeredBy } = parsePrompt(turn.prompt);
+    const { text: said1, reply, forwarded, shared, answeredBy } = parsePrompt(turn.prompt);
+    // An answer by reaction shows the answer, not the note for the mate (e2e re-run 2, #2).
+    const said0 = (answeredBy && answerDisplay(said1)) || said1;
     // Attached files and pasted text show as chips, not as markup (FR-81).
     const { text, files, pasted } = splitMessage(said0);
     // A new mate's wake-up is not the person's message (FR-34).
@@ -305,6 +322,12 @@ export function threadRows(turns: readonly Turn[], busy: boolean, retrying = fal
     }
     let said = 0;
     turn.parts.forEach((part) => {
+      // A question card the person answered stays as a record (e2e re-run 2, #4).
+      if (part.kind === "tool" && part.name === "ask_user" && part.phase === "done") {
+        const items = askedAnswers(part.output);
+        if (items.length) rows.push({ kind: "asked", key: `asked:${part.key}`, items });
+        return;
+      }
       if (part.kind !== "text" || !part.text.trim()) return;
       push({
         key: `${base}:reply:${said++}`,

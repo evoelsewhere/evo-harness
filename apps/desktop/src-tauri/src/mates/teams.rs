@@ -140,9 +140,10 @@ pub async fn team_import_builtin(
     app: AppHandle,
     id: String,
     skip: Vec<String>,
+    copies: Option<Vec<String>>,
 ) -> Result<Value, String> {
     let file = file_of(find(&id)?)?;
-    super::team_file::import_file(app, file, skip).await
+    super::team_file::import_file(app, file, skip, copies.unwrap_or_default()).await
 }
 
 #[cfg(test)]

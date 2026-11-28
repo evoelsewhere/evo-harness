@@ -18,10 +18,24 @@ export function reactionAnswer(kind: ReactionKind): string | null {
   return ANSWERS[kind] ?? null;
 }
 
-/** Whether `text` asks something: a sentence ending in "?" outside code. */
+/** Offers that wait on the person without a "?" (e2e re-run 2, #1); the engine has the same list. */
+const OFFERS = ["if you'd like", "if you would like", "if you want", "shall i", "should i", "want me to", "would you like", "let me know if", "bạn có muốn", "có cần", "nhé?", "nếu bạn muốn"];
+
+/** Whether `text` asks something: a sentence ending in "?", or an offer, outside code. */
 export function asksSomething(text: string): boolean {
   const prose = text.replace(/```[\s\S]*?```/g, " ").replace(/`[^`]*`/g, " ");
-  return /\?(\s|$|["')\]*_])/.test(prose);
+  const lower = prose.toLowerCase().replace(/[\u2018\u2019]/g, "'");
+  return /\?(\s|$|["')\]*_])/.test(prose) || OFFERS.some((offer) => lower.includes(offer));
+}
+
+/**
+ * What the person's answer by reaction shows: "👍 Yes, go ahead." without
+ * the quote and the note that are there for the mate (e2e re-run 2, #2);
+ * `null` when `text` is not one.
+ */
+export function answerDisplay(text: string): string | null {
+  const match = /^\(reacted (\S+) to your question: "[\s\S]*"\)\s*([\s\S]*)$/.exec(text.trim());
+  return match ? `${match[1]} ${match[2]}`.trim() : null;
 }
 
 /** Several numbered questions (FR-72): a reaction cannot answer them. */

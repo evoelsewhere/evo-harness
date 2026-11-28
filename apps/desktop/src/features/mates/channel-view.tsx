@@ -755,7 +755,7 @@ export function ChannelView({ channel }: { channel: Channel }) {
           days.map((day) => (
             <section key={day.key} className="flex flex-col">
               {day.at !== null && (
-                <div className="sticky top-1 z-[5] my-2 flex justify-center">
+                <div className="pointer-events-none sticky top-0 z-[5] -mb-1 flex justify-center bg-gradient-to-b from-background from-60% to-transparent pt-1.5 pb-4">
                   <span className="rounded-full bg-background px-3 py-1 text-[11.5px] font-medium text-foreground shadow-[0_0_0_1px_var(--border),0_2px_8px_-4px_rgb(0_0_0/0.2)]">
                     {dayLabel(day.at)}
                   </span>
