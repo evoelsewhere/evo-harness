@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { plainPreview } from "./plain-preview";
+import { plainPreview, plainSnippet } from "./plain-preview";
 
 // docs/features/evo-mates-ui-v2/spec.md (FR-4); evo-mates QA G2.
 describe("plain previews", () => {
@@ -22,5 +22,11 @@ describe("plain previews", () => {
   test("long text is cut with an ellipsis", () => {
     expect(plainPreview("x".repeat(200), 20)).toBe(`${"x".repeat(19)}…`);
     expect(plainPreview(null)).toBe("");
+  });
+
+  // Product owner e2e: a snippet cut inside bold reads plainly.
+  test("a cut snippet loses its stray marks", () => {
+    expect(plainSnippet("…go to **Da Nang on Friday")).toBe("…go to Da Nang on Friday");
+    expect(plainSnippet("**Da Nang** trip")).toBe("Da Nang trip");
   });
 });

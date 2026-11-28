@@ -4,7 +4,8 @@
 // (FR-8); ✕ removes it.
 
 import * as React from "react";
-import { BookmarkIcon, HashIcon, MessagesSquareIcon, SearchIcon, XIcon } from "lucide-react";
+import { BookmarkIcon, HashIcon, MessagesSquareIcon, SearchIcon, UserIcon, XIcon } from "lucide-react";
+import { plainSnippet } from "./plain-preview";
 import { MateFace } from "@/components/mate-face/mate-face";
 import { formatRelative } from "@/lib/format";
 import type { SavedItem } from "@/lib/mates";
@@ -43,7 +44,9 @@ function SavedRow({ item }: { item: SavedItem }) {
         {author ? (
           <MateFace avatar={author.avatar} size={30} plate={false} label={author.name} />
         ) : (
-          <span className="flex size-[30px] shrink-0 items-center justify-center rounded-full bg-brand/15 text-[11px] font-semibold text-brand">You</span>
+          <span aria-hidden className="flex size-[30px] shrink-0 items-center justify-center rounded-full bg-brand/15 text-brand">
+            <UserIcon className="size-4" />
+          </span>
         )}
         <span className="flex min-w-0 flex-1 flex-col gap-0.5">
           <span className="flex min-w-0 items-center gap-1 text-xs text-muted-foreground">
@@ -54,7 +57,7 @@ function SavedRow({ item }: { item: SavedItem }) {
             <span aria-hidden>·</span>
             <span className="shrink-0">{formatRelative(item.saidMs)}</span>
           </span>
-          <span className="line-clamp-2 text-[13px] break-words text-foreground">{item.excerpt || "A message"}</span>
+          <span className="line-clamp-2 text-[13px] break-words text-foreground">{plainSnippet(item.excerpt) || "A message"}</span>
         </span>
       </button>
       <button

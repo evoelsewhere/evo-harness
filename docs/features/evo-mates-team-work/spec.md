@@ -290,6 +290,10 @@ docs.
   Enter waits for the current results; saved lines follow Edit and Try
   again; deleted-for-me messages are no results; a thread line opens its
   thread at once; Tab in an empty box moves on, hints take the focus.
+- 2026-11-29 — Product owner e2e: the shell's channel calls (share cards,
+  membership lines, board lines, reaction answers) were refused by the
+  engine's payload check; they pass it now, and a test keeps every
+  advertised command parseable. A new channel from a chat opens at once.
 - 2026-11-29 — Built in three parts (A 14175934, B 03b30ae1, C); the
   deviations found while building are written into FR-1, FR-3, FR-4, FR-7,
   FR-9, FR-11, FR-13 and FR-15.

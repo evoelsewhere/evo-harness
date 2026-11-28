@@ -7,7 +7,8 @@
 // channels' chats only).
 
 import * as React from "react";
-import { HashIcon, MessagesSquareIcon } from "lucide-react";
+import { HashIcon, MessagesSquareIcon, UserIcon } from "lucide-react";
+import { plainSnippet } from "./plain-preview";
 import { MateFace } from "@/components/mate-face/mate-face";
 import { formatRelative } from "@/lib/format";
 import { matesApi, type LineHit } from "@/lib/mates";
@@ -195,7 +196,9 @@ export function MessageHits({ query }: { query: string }) {
                 {author ? (
                   <MateFace avatar={author.avatar} size={24} plate={false} label={author.name} />
                 ) : (
-                  <span className="flex size-6 shrink-0 items-center justify-center rounded-full bg-brand/15 text-[9.5px] font-semibold text-brand">You</span>
+                  <span aria-hidden className="flex size-6 shrink-0 items-center justify-center rounded-full bg-brand/15 text-brand">
+                    <UserIcon className="size-3.5" />
+                  </span>
                 )}
                 <span className="flex min-w-0 flex-1 flex-col">
                   <span className="flex min-w-0 items-center gap-1.5">
@@ -207,7 +210,7 @@ export function MessageHits({ query }: { query: string }) {
                     <span className="shrink-0 text-[11px] text-muted-foreground">{formatRelative(hit.at)}</span>
                   </span>
                   <span className="line-clamp-2 text-xs break-words text-muted-foreground">
-                    <Marked text={hit.snippet} needles={needles} />
+                    <Marked text={plainSnippet(hit.snippet)} needles={needles} />
                   </span>
                 </span>
               </button>

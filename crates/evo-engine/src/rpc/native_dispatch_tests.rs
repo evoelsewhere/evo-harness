@@ -571,3 +571,29 @@ async fn production_parallel_admission_and_abort_before_validation_are_atomic() 
         .any(|m| m["type"] == "agent_settled"));
     stop(&mut client, task).await;
 }
+
+// The shell's channel calls reach their handlers through the real dispatch:
+// in a chat that is no channel they say so, never "invalid command payload"
+// (product owner e2e, evo-mates-team-work).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn production_channel_calls_pass_the_payload_check() {
+    let (harness, _provider) = rpc_test_harness("done", 0.0).await;
+    let (mut client, output, task) =
+        start_test_rpc(harness, evo_extensions::UiDialogMailbox::new());
+    let frames = [
+        json!({"type": "channel_line", "id": 11, "line": "m-1"}),
+        json!({"type": "channel_post_line", "id": 12, "text": "t", "card": "", "cardId": ""}),
+        json!({"type": "channel_post_share", "id": 13, "by": "person", "from": "your chat with Writer", "text": "Started", "files": []}),
+        json!({"type": "channel_post_notice", "id": 14, "notice": "member_joined", "text": "Analyst joined", "author": "a"}),
+        json!({"type": "channel_open_question", "id": 15, "line": "m-1"}),
+        json!({"type": "channel_mate_reacted", "id": 16, "mate": "a", "line": "m-1", "reaction": "like"}),
+    ];
+    for frame in frames {
+        let id = frame["id"].clone();
+        send(&mut client, frame).await;
+        let reply = output.wait_for(|m| m["id"] == id).await.to_string();
+        assert!(!reply.contains("invalid command payload"), "{reply}");
+        assert!(reply.contains("not a channel"), "{reply}");
+    }
+    stop(&mut client, task).await;
+}

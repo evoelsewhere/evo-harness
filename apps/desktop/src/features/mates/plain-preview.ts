@@ -25,3 +25,11 @@ export function plainPreview(text: string | null | undefined, max = 160): string
   if (s.length > max) s = `${s.slice(0, max - 1).trimEnd()}…`;
   return s;
 }
+
+/**
+ * A search or Saved snippet as plain text (product owner e2e): a cut
+ * snippet may hold half a mark (`**Da Nang…`), so stray marks go too.
+ */
+export function plainSnippet(text: string | null | undefined): string {
+  return plainPreview(text, 400).replace(/\*\*|__|~~/g, "");
+}

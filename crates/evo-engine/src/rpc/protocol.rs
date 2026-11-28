@@ -318,6 +318,64 @@ pub enum Command {
     ChannelPostRetro {
         card: serde_json::Value,
     },
+    // The shell's channel calls (evo-mates-messaging FR-3, FR-19, FR-20;
+    // evo-mates-threads-board FR-13, FR-18; evo-mates-team-work FR-11,
+    // FR-14). Their handlers read the payload themselves; these variants let
+    // it through the payload check (`modes.rs`), which refused every one.
+    /// A new limit of subagents running at once (Settings, without a
+    /// restart). Refused by the payload check until it had this variant.
+    SetLimits {
+        #[serde(rename = "maxRunningSubagents", default)]
+        max_running_subagents: Option<serde_json::Value>,
+    },
+    /// Who wrote a channel line.
+    ChannelLine {
+        #[serde(default)]
+        line: String,
+    },
+    /// A board line, shown and never delivered.
+    ChannelPostLine {
+        #[serde(default)]
+        text: String,
+        #[serde(default)]
+        card: String,
+        #[serde(rename = "cardId", default)]
+        card_id: String,
+    },
+    /// A share card: a mate's `share_to`, or the person's from a direct chat.
+    ChannelPostShare {
+        #[serde(default)]
+        by: String,
+        #[serde(default)]
+        from: String,
+        #[serde(default)]
+        text: String,
+        #[serde(default)]
+        files: Vec<String>,
+    },
+    /// A membership line from the person's change of the channel.
+    ChannelPostNotice {
+        #[serde(default)]
+        notice: String,
+        #[serde(default)]
+        text: String,
+        #[serde(default)]
+        author: Option<String>,
+    },
+    /// Whether a line is a question a reaction answers.
+    ChannelOpenQuestion {
+        #[serde(default)]
+        line: String,
+    },
+    /// A mate reacted to a line.
+    ChannelMateReacted {
+        #[serde(default)]
+        mate: String,
+        #[serde(default)]
+        line: String,
+        #[serde(default)]
+        reaction: String,
+    },
     /// Re-read skills, templates and extensions in place.
     ReloadResources,
     /// The plugin host API's URL and a key per plugin id, for plugins' hook
@@ -606,6 +664,48 @@ pub fn model_descriptor(model: &evo_ai::Model) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // Every advertised command has a variant: a listed command with none is
+    // refused as "invalid command payload" before its handler runs (the
+    // shell's channel calls were, until the product owner's e2e run).
+    #[test]
+    fn every_advertised_command_has_a_request_variant() {
+        for name in SUPPORTED_COMMANDS {
+            if let Err(error) = serde_json::from_value::<Request>(json!({ "type": name })) {
+                assert!(
+                    !error.to_string().contains("unknown variant"),
+                    "{name} has no Request variant: {error}"
+                );
+            }
+        }
+    }
+
+    // The payloads the shell and the window send (src-tauri/src/mates:
+    // board.rs, links.rs, from_chat.rs, membership.rs, reactions.rs; the
+    // window's engine-store `channel_open_question`).
+    #[test]
+    fn the_shells_channel_calls_pass_payload_validation() {
+        for frame in [
+            json!({"type": "channel_line", "id": 1, "line": "m-1"}),
+            json!({"type": "channel_post_line", "id": 2, "text": "Kai moved LAUNCH-1 to Review", "card": "LAUNCH-1", "cardId": "card-1"}),
+            json!({"type": "channel_post_line", "id": 3, "text": "Column removed", "card": "", "cardId": ""}),
+            json!({"type": "channel_post_share", "id": 4, "by": "person", "from": "your chat with Writer", "text": "Started from your chat with Writer.", "files": []}),
+            json!({"type": "channel_post_share", "id": 5, "by": "mate-1", "from": "#research", "text": "A paper", "files": ["C:/a.png"]}),
+            json!({"type": "channel_post_notice", "id": 6, "notice": "member_joined", "text": "Analyst joined", "author": "mate-2"}),
+            json!({"type": "channel_post_notice", "id": 7, "notice": "renamed", "text": "Renamed to #b", "author": null}),
+            json!({"type": "channel_open_question", "id": 8, "line": "m-2"}),
+            json!({"type": "channel_mate_reacted", "id": 9, "mate": "mate-1", "line": "m-2", "reaction": "like"}),
+            json!({"type": "channel_post_retro", "id": 10, "card": {"job": "j"}}),
+            json!({"type": "set_limits", "id": 11, "maxRunningSubagents": 2}),
+        ] {
+            let name = frame["type"].as_str().unwrap();
+            assert!(SUPPORTED_COMMANDS.contains(&name), "{name} not advertised");
+            assert!(
+                serde_json::from_value::<Request>(frame.clone()).is_ok(),
+                "{name} rejected"
+            );
+        }
+    }
 
     #[test]
     fn advertised_commands_are_unique() {

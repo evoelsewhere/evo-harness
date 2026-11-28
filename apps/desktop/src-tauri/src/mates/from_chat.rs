@@ -111,8 +111,11 @@ pub async fn channels_from_chat(app: AppHandle, input: FromChat) -> Result<evo_s
     if let Err(error) = db.with(|conn| evo_store::links::record_share(conn, &share).map(|_| ())) {
         db.log(evo_store::logs::NewLog::new("warn", "mates", format!("from chat: {error}")).chat(Some(&channel.chat_id)));
     }
-    post_share(&app, &channel.chat_id, &from, &text).await;
     super::links::changed(&app);
+    // The channel opens at once; its first line follows once its engine runs
+    // (product owner e2e: "Opening…" waited on the engine and the share).
+    let (app2, chat) = (app.clone(), channel.chat_id.clone());
+    tauri::async_runtime::spawn(async move { post_share(&app2, &chat, &from, &text).await });
     Ok(channel)
 }
 
