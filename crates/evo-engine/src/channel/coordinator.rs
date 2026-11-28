@@ -963,7 +963,15 @@ impl Coordinator {
         let forced = answered.map(|(route, _)| route);
         let answers = forced
             .or(in_thread)
-            .or_else(|| route::answer_to(&words, &self.role, &asking));
+            .or_else(|| route::answer_to(&words, &self.role, &asking))
+            // A message that names the lead or asks for a split goes to the
+            // lead alone (e2e bug B).
+            .or_else(|| {
+                thread
+                    .is_none()
+                    .then(|| route::asks_the_lead(&words, &self.role))
+                    .flatten()
+            });
         let (answer, why) = if answers.is_none() && route::needs_router(&words, &self.role) {
             let recent: Vec<(String, String)> = {
                 let state = lock(&self.state);
@@ -1070,8 +1078,10 @@ impl Coordinator {
             };
             let (recent, frame) = self.context_for(mate);
             let (notes, told) = self.reaction_notes(mate).await;
-            let body =
-                delivery_in(&self.role, &member, message, &recent, text, frame.as_ref()) + &notes;
+            let also = also_given(&self.role, mate, &route.picked);
+            let body = delivery_in(&self.role, &member, message, &recent, text, frame.as_ref())
+                + &also
+                + &notes;
             if let Some(seat) = self.deliver(harness, &member, body, &cancel).await {
                 waiting.insert(seat);
                 self.reactions_told(told).await;
@@ -1958,6 +1968,10 @@ impl Coordinator {
             self.post(harness, json!({ "kind": "notice", "notice": "member_failed", "author": mate, "text": format!("{name} could not reply ({status})."), "at": now_ms() })).await;
             return;
         }
+        // A turn that wrote nothing (only tools) leaves no empty line (e2e bug A).
+        if text.trim().is_empty() {
+            return;
+        }
         // A line that answers one line starts with its id (FR-5).
         let (quote, text) = reply_mark(text);
         let quote = quote.filter(|id| lock(&self.state).lines.iter().any(|l| l.id == *id));
@@ -2460,6 +2474,27 @@ pub fn seat_intro(role: &ChannelRole, me: &ChannelMember) -> String {
         if others.is_empty() { String::new() } else { format!(" and {}", others.join(", ")) }
     ));
     out
+}
+
+/// For the lead, who else was given the same message (e2e bug B): they
+/// answer it themselves, so the lead does not assign them the same work.
+pub fn also_given(role: &ChannelRole, me: &str, picked: &[String]) -> String {
+    if role.lead.as_deref() != Some(me) {
+        return String::new();
+    }
+    let others: Vec<String> = picked
+        .iter()
+        .filter(|id| id.as_str() != me)
+        .filter_map(|id| role.members.iter().find(|m| &m.mate_id == id))
+        .map(|m| m.name.clone())
+        .collect();
+    if others.is_empty() {
+        return String::new();
+    }
+    format!(
+        "\n{} also got this message and answer it themselves: do not assign them the same work.",
+        others.join(", ")
+    )
 }
 
 /// Who a thread message goes to (evo-mates-threads-board FR-4): a mention
@@ -3426,6 +3461,55 @@ mod tests {
             pairs.times.values().map(Vec::len).sum::<usize>(),
             1,
             "it counts for the pair"
+        );
+    }
+
+    // e2e bug B: a message that asks the lead to split goes to the lead alone;
+    // the lead knows who else got a message.
+    #[test]
+    fn a_split_request_goes_to_the_lead_alone() {
+        let role = role();
+        let lead = |text: &str| route::asks_the_lead(text, &role).map(|r| r.picked);
+        assert_eq!(
+            lead("Planner, please split this: Writer drafts the intro"),
+            Some(vec!["p".to_string()])
+        );
+        assert_eq!(
+            lead("Can someone split the launch work?"),
+            Some(vec!["p".to_string()])
+        );
+        assert_eq!(
+            lead("Planner, what's the date?"),
+            Some(vec!["p".to_string()]),
+            "naming the lead alone"
+        );
+        assert_eq!(lead("@Writer split it"), None, "a mention decides");
+        assert_eq!(
+            lead("Writer, polish the intro"),
+            None,
+            "another member named, no split"
+        );
+        assert_eq!(lead("What's the weather?"), None);
+        assert_eq!(
+            lead("I plan to visit Da Nang"),
+            None,
+            "plan alone is not a request to split"
+        );
+        assert_eq!(
+            lead("Writer, split it with me"),
+            None,
+            "a request to another member"
+        );
+        let also = also_given(&role, "p", &["p".to_string(), "w".to_string()]);
+        assert!(also.contains("Writer also got this message"), "{also}");
+        assert!(
+            also_given(&role, "w", &["p".to_string(), "w".to_string()]).is_empty(),
+            "only the lead is told"
+        );
+        let question = super::super::router::question(&role, &[], "Split this");
+        assert!(
+            question.contains("pick the lead, Planner (id p), alone"),
+            "{question}"
         );
     }
 

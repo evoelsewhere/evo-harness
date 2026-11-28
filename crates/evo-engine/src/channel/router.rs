@@ -83,6 +83,16 @@ pub fn question(role: &ChannelRole, recent: &[(String, String)], text: &str) -> 
         }
     }
     out.push_str(&format!("The message:\n{}\n", text.trim()));
+    if let Some(lead) = role
+        .lead
+        .as_deref()
+        .and_then(|lead| role.members.iter().find(|m| m.mate_id == lead))
+    {
+        out.push_str(&format!(
+            "When the message asks someone to split, plan, assign or coordinate the work, pick the lead, {} (id {}), alone: the lead hands the parts out.\n",
+            lead.name, lead.mate_id
+        ));
+    }
     out.push_str(
         "Answer with JSON only, no other words: {\"pick\": \"<member id>\", \"confidence\": <0 to 1>}, or \
 {\"pick\": \"several\", \"confidence\": <0 to 1>} when more than one member should answer.",

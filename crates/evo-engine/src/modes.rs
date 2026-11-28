@@ -1221,6 +1221,19 @@ where
                             .ok()
                             .and_then(|value| value.get("summary"))
                             .cloned();
+                        // A seat's report is its line in the channel: everything it
+                        // wrote this turn, not only its last message, which a
+                        // tool call (a reaction, a hand-off) may leave empty
+                        // (e2e bug A).
+                        let seat_text = match (&turn_start, compact) {
+                            (Some(start), false)
+                                if crate::session_roles::current_is_channel_seat() =>
+                            {
+                                Some(rpc_turn_text(&lane_task, start.clone()).await)
+                            }
+                            _ => None,
+                        }
+                        .filter(|text| !text.trim().is_empty());
                         // A turn's report (a compaction is not a turn).
                         let report = (!compact).then(|| {
                             let status = match outcome.as_str() {
@@ -1228,12 +1241,16 @@ where
                                 "aborted" => crate::mesh::RunStatus::Cancelled,
                                 _ => crate::mesh::RunStatus::Failed,
                             };
-                            let text = result
-                                .as_ref()
-                                .ok()
-                                .and_then(|value| value.get("finalText"))
-                                .and_then(|text| text.as_str())
-                                .map(str::to_owned)
+                            let text = seat_text
+                                .clone()
+                                .or_else(|| {
+                                    result
+                                        .as_ref()
+                                        .ok()
+                                        .and_then(|value| value.get("finalText"))
+                                        .and_then(|text| text.as_str())
+                                        .map(str::to_owned)
+                                })
                                 .or_else(|| error.clone())
                                 .unwrap_or_default();
                             (status, text)
@@ -2475,6 +2492,54 @@ async fn rpc_turn_start(lane: &Arc<dyn AgentLane>) -> (Option<String>, u64) {
 /// its turn counts in the next one, a continued agent only with what it used
 /// since). `preview` is the start of the final text, with each UI block as
 /// its title, left out for an incognito chat.
+/// Every text a run wrote, oldest first, each message's own text joined by a
+/// blank line (e2e bug A).
+async fn rpc_turn_text(lane: &Arc<dyn AgentLane>, start: (Option<String>, u64)) -> String {
+    use evo_harness::session::types::{BranchBounds, Entry, EntryOrder, EntryQuery};
+    let (start_leaf, start_seq) = start;
+    let entries = lane
+        .session_view()
+        .find_entries_on_branch(
+            &EntryQuery {
+                entry_type: Some("message"),
+                order: Some(EntryOrder::OldestFirst),
+                ..Default::default()
+            },
+            &BranchBounds {
+                stop_at_id: start_leaf.clone(),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap_or_default();
+    let texts: Vec<String> = entries
+        .into_iter()
+        .filter_map(|entry| match entry {
+            Entry::Message(entry)
+                if start_leaf.as_deref() != Some(entry.base.id.as_str())
+                    && entry.base.seq > start_seq =>
+            {
+                match &entry.message {
+                    evo_agent::AgentMessage::Assistant(message) => Some(assistant_text(message)),
+                    _ => None,
+                }
+            }
+            _ => None,
+        })
+        .collect();
+    join_turn_text(&texts)
+}
+
+/// A run's texts as one line: the non-empty ones, joined by a blank line.
+pub fn join_turn_text(texts: &[String]) -> String {
+    texts
+        .iter()
+        .map(|text| text.trim())
+        .filter(|text| !text.is_empty())
+        .collect::<Vec<_>>()
+        .join("\n\n")
+}
+
 async fn rpc_turn_totals(
     lane: &Arc<dyn AgentLane>,
     start: (Option<String>, u64),
@@ -6277,6 +6342,23 @@ ok
             end_turn: None,
             timestamp: 0,
         }
+    }
+
+    #[test]
+    // e2e bug A: a seat's report keeps what it wrote before a tool call.
+    #[test]
+    fn a_turns_text_keeps_every_message() {
+        let texts = vec![
+            "Hi all, Travel here. Here's a draft for Da Nang.".to_string(),
+            String::new(),
+            "  ".to_string(),
+            "Reacted to the assignment.".to_string(),
+        ];
+        assert_eq!(
+            join_turn_text(&texts),
+            "Hi all, Travel here. Here's a draft for Da Nang.\n\nReacted to the assignment."
+        );
+        assert_eq!(join_turn_text(&[String::new()]), "");
     }
 
     #[test]

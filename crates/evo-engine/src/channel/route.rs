@@ -32,6 +32,8 @@ pub enum Reason {
     Answer,
     /// The thread's mates (evo-mates-threads-board FR-4).
     Thread,
+    /// The message names the lead, or asks for the work to be split (e2e bug B).
+    LeadAsked,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -121,6 +123,67 @@ fn lead_of(channel: &ChannelRole, fallback: Option<String>) -> Route {
             reason: Reason::NoLead,
         },
     }
+}
+
+/// Words that ask for the work to be split or coordinated (e2e bug B).
+const COORDINATE: [&str; 14] = [
+    "split",
+    "splitting",
+    "assign",
+    "assignments",
+    "divide up",
+    "delegate",
+    "coordinate",
+    "distribute",
+    "allocate",
+    "break down",
+    "hand out",
+    "plan the work",
+    "plan this",
+    "make a plan",
+];
+
+/// Whether `name` stands in `lower` as a word of its own (no `@` needed).
+fn names(lower: &str, name: &str) -> bool {
+    let name = fold(name.trim());
+    if name.is_empty() {
+        return false;
+    }
+    lower.match_indices(&name).any(|(at, _)| {
+        let before = lower[..at].chars().next_back();
+        let after = lower[at + name.len()..].chars().next();
+        !before.is_some_and(|c| c.is_alphanumeric() || c == '@')
+            && !after.is_some_and(|c| c.is_alphanumeric())
+    })
+}
+
+/// The lead alone, when a message with no `@` mention names the lead and no
+/// other member, or asks for the work to be split, planned or assigned
+/// (e2e bug B): the lead splits it; the members get it from the lead, not
+/// twice. `None` when a mention or another rule decides.
+pub fn asks_the_lead(text: &str, channel: &ChannelRole) -> Option<Route> {
+    let (named, everyone) = mentions(text, &channel.members);
+    if everyone || !named.is_empty() || channel.members.len() < 2 {
+        return None;
+    }
+    let lead = channel.lead.as_deref()?;
+    let lead_member = channel.members.iter().find(|m| m.mate_id == lead)?;
+    let lower = fold(text);
+    let names_lead = names(&lower, &lead_member.name);
+    let names_other = channel
+        .members
+        .iter()
+        .any(|m| m.mate_id != lead && names(&lower, &m.name));
+    let coordinate = COORDINATE.iter().any(|word| names(&lower, word));
+    let asked = if names_lead {
+        !names_other || coordinate
+    } else {
+        coordinate && !names_other
+    };
+    asked.then(|| Route {
+        picked: vec![lead.to_string()],
+        reason: Reason::LeadAsked,
+    })
 }
 
 /// The sentences of `text`: each ends at a line break, `?`, `!` or a `.`
@@ -314,6 +377,7 @@ pub fn line(route: &Route, channel: &ChannelRole) -> String {
         Reason::NoLead => "This channel has no lead: mention a mate with @".into(),
         Reason::Answer => format!("{names}, who asked you"),
         Reason::Thread => format!("{names}, in this thread"),
+        Reason::LeadAsked => format!("{names}, the lead, as you asked"),
     }
 }
 

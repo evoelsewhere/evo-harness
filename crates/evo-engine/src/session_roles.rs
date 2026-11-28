@@ -53,6 +53,12 @@ pub fn current() -> Option<&'static SessionRole> {
 }
 
 /// Whether this engine runs as a read-only role.
+/// Whether this session is a mate's seat in a channel: its turn's report is
+/// its line in the channel (e2e bug A).
+pub fn current_is_channel_seat() -> bool {
+    current().is_some_and(|role| seat_channel(role).is_some())
+}
+
 pub fn current_is_read_only() -> bool {
     current().is_some_and(SessionRole::is_read_only)
 }

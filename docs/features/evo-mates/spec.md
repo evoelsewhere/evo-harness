@@ -645,3 +645,7 @@ None.
 - 2026-11-28 — Owner asked that messages in Evo Mates show and exchange pictures and files like a phone messaging app: FR-81 – FR-83 added, A-25 and A-26 recorded.
 - 2026-11-28 — Owner found the UI "too easy, simple": [Evo Mates UI v2](../evo-mates-ui-v2/spec.md) reworks the window (sidebar rail, presence, switcher, keyboard, day and unread markers, find, steps chips, hand-off cards, profile Overview, Today counters); FR-29's narrow-window rule now folds the sidebar to a rail under 760 px and docks the profile from 1100 px; FR-36's hand-off line is a card with both faces.
 - 2026-11-28 — Owner asked to study a reference AI-bot-team product and adapt its features: its patterns added to [research-2026-11.md](research-2026-11.md); FR-84 and FR-85 added; A-27 and A-28 recorded.
+- 2026-11-29 — Routing (FR-53): before the router, a message with no
+  mention that names the lead (and no other member), or asks for the work
+  to be split, assigned or coordinated, goes to the lead alone; the
+  router's question says so too (evo-mates-threads-board, second e2e run).

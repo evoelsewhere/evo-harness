@@ -3198,6 +3198,82 @@ mod tests {
         assert_eq!(answer["isError"], true);
     }
 
+    // e2e bug A: a fresh channel, everyone picked, the lead assigns in the same
+    // job: each member's first turn reaches the channel once, as its report.
+    #[test]
+    fn every_members_first_turn_reaches_the_channel_once() {
+        let hub = Hub::new(MemoryStore::default().with_channel("room"));
+        hub.on_line("room", &ready_for_mail());
+        let mut seats = Vec::new();
+        for name in ["Assistant", "Travel", "Bookkeeper"] {
+            let role = json!({"name": name, "mate": {"id": name.to_lowercase(), "name": name, "channel": "Personal office"}});
+            let (answer, _) = tool_call(
+                &hub,
+                "room",
+                "channel_seat",
+                json!({"title": name, "role": role, "intro": format!("You are {name}.")}),
+            );
+            seats.push(
+                answer["structuredContent"]["sessionId"]
+                    .as_str()
+                    .unwrap()
+                    .to_string(),
+            );
+        }
+        // The person's message to everyone; each seat's engine comes up.
+        for seat in &seats {
+            let (answer, _) = tool_call(
+                &hub,
+                "room",
+                "channel_deliver",
+                json!({"sessionId": seat, "text": "Split the Da Nang trip"}),
+            );
+            assert_eq!(answer.get("isError"), None, "{answer}");
+            hub.on_line(seat, &ready_for_mail());
+        }
+        // The lead assigns both members while they work.
+        let lead = Address::session(&seats[0]).to_string();
+        for name in ["Travel", "Bookkeeper"] {
+            let line = send_op(&lead, name, "[assign] Title: Draft it");
+            let effects = hub.on_line(&seats[0], &line);
+            assert_eq!(code(&answer_to(&effects, &seats[0], &line)), "ok");
+        }
+        // Each member's first turn ends with its answer to the person.
+        let mut reports = Vec::new();
+        for (seat, text) in seats[1..]
+            .iter()
+            .zip(["Here's a 2-day plan.", "Here's a budget."])
+        {
+            let effects = hub.on_line(
+                seat,
+                &report(seat, Address::session(seat), RunStatus::Done, text),
+            );
+            for (to, line) in sent(&effects) {
+                let Ok(envelope) = serde_json::from_value::<Envelope>(line) else {
+                    continue;
+                };
+                let Ok(body) = envelope.as_mail() else {
+                    continue;
+                };
+                if to == "room" && body.kind == Some(MailKind::ChannelReport) {
+                    let turn: Value = serde_json::from_str(&body.text).unwrap();
+                    reports.push((
+                        turn["seat"].as_str().unwrap().to_string(),
+                        turn["text"].as_str().unwrap().to_string(),
+                    ));
+                }
+            }
+        }
+        assert_eq!(
+            reports,
+            vec![
+                (seats[1].clone(), "Here's a 2-day plan.".to_string()),
+                (seats[2].clone(), "Here's a budget.".to_string()),
+            ],
+            "each first turn reaches the channel exactly once"
+        );
+    }
+
     #[test]
     fn a_channel_stops_only_its_own_seats() {
         let hub = channel();

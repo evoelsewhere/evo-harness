@@ -253,3 +253,10 @@ agent's recommended answers:
   sentence that starts with a verb, under 60 characters); a conversation
   shown in a visible window is read, channels too; turning the board on
   stays on Chat and offers Open board.
+- 2026-11-29 — Fixes from the product owner's second end-to-end run
+  (1f5a52ef): a seat's turn report is everything it wrote that turn, not
+  only its last message (a reply followed by a tool call, such as a reaction
+  to its assignment, was posted empty and lost); a message that names the
+  lead or asks for the work to be split goes to the lead alone, and the
+  router is told the same; the lead hears which members already got the
+  person's message.
