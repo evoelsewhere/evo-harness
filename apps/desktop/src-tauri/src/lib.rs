@@ -111,6 +111,9 @@ pub fn run() {
         .manage(webbridge::Webbridge::default())
         .manage(plugin_ui::PluginUiState::default())
         .manage(plugin_runtime::RuntimeState::default())
+        // Managed here, not in updates::setup: the main window shows (and may
+        // call updates_state) before setup reaches the updates step.
+        .manage(updates::UpdatesState::default())
         .setup(|app| {
             // The session mesh hub: mail between chats' engines.
             app.manage(mesh::MeshHub::new(app.handle().clone()));

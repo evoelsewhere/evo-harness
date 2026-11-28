@@ -358,9 +358,10 @@ fn notice_only() -> bool {
     cfg!(target_os = "linux")
 }
 
-/// Register the state; clean the download cache; start the timer.
+/// Clean the download cache; start the timer. The state itself is managed
+/// when the app is built (lib.rs), because a window can ask for it before
+/// setup reaches here.
 pub fn setup(app: &AppHandle) {
-    app.manage(UpdatesState::default());
     let state = app.state::<UpdatesState>();
     let configured = app
         .config()
