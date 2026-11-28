@@ -148,6 +148,9 @@ export interface LineActions {
   copyLink?(line: string): void;
   /** Threads resolved in this channel (FR-21). */
   resolved?: Set<string>;
+  /** Mates' lines that ask the person, and those answered by a reaction (messaging FR-19 – FR-21). */
+  questions?: Set<string>;
+  answered?: Set<string>;
   /** `#channel` and `@mate` as links, and a chat's place name (FR-17). */
   places?: Place[];
   placeOfChat?(chat: string): string | null;
@@ -382,6 +385,9 @@ function BubbleLine({ row, faceOf, names, folder }: { row: Extract<ChannelRow, {
             {!row.me && <NamedFiles text={row.text} root={root} />}
             {!row.me && <LinkCard text={row.text} />}
             <MessageLinkCard text={plain} placeOfChat={placeOfChat} onOpen={(path) => void openAppLink(path)} />
+            {actions?.answered?.has(row.key) && (
+              <span className="mt-0.5 ml-2 rounded-full bg-muted px-2 py-px text-[11px] text-muted-foreground">Answered by reaction</span>
+            )}
             {row.alsoThread && actions?.openThread && (
               <button type="button" onClick={() => actions.openThread?.(row.alsoThread!)} className="mt-0.5 mr-2 text-[11px] text-muted-foreground hover:text-foreground hover:underline">
                 Replied in a thread · View
@@ -408,6 +414,7 @@ function BubbleLine({ row, faceOf, names, folder }: { row: Extract<ChannelRow, {
                 onThread={actions.openThread ? () => actions.openThread?.(row.alsoThread ?? row.key) : undefined}
                 onShare={actions.share ? () => actions.share?.(row.key) : undefined}
                 onCopyLink={actions.copyLink ? () => actions.copyLink?.(row.key) : undefined}
+                question={Boolean(actions.questions?.has(row.key))}
               />
             )}
             {/* Its thread: replies, who, when (evo-mates-threads-board FR-2). */}

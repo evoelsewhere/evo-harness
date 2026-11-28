@@ -1627,6 +1627,30 @@ where
                 }
                 None => Err("this chat is not a channel".to_string()),
             },
+            // Whether a line is a question a reaction answers (evo-mates-messaging FR-19).
+            "channel_open_question" => match crate::channel::coordinator::active() {
+                Some(channel) => {
+                    channel.restore(harness).await;
+                    let line = msg.get("line").and_then(|v| v.as_str()).unwrap_or_default();
+                    Ok(serde_json::json!({ "state": channel.open_question_state(line) }))
+                }
+                None => Err("this chat is not a channel".to_string()),
+            },
+            // A mate reacted: the open job weighs it as an answer (FR-20).
+            "channel_mate_reacted" => match crate::channel::coordinator::active() {
+                Some(channel) => {
+                    let field = |key: &str| {
+                        msg.get(key)
+                            .and_then(|v| v.as_str())
+                            .unwrap_or_default()
+                            .to_string()
+                    };
+                    let taken =
+                        channel.mate_reacted(&field("mate"), &field("line"), &field("reaction"));
+                    Ok(serde_json::json!({ "taken": taken }))
+                }
+                None => Err("this chat is not a channel".to_string()),
+            },
             // A channel line's author, for a mate's `react` (evo-mates-messaging FR-4).
             "channel_line" => match crate::channel::coordinator::active() {
                 Some(channel) => {

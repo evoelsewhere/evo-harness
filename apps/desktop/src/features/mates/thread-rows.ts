@@ -4,7 +4,7 @@
 // Pure: no React, so it is tested on its own.
 
 import type { Turn } from "@/features/chat";
-import { GREETING_PROMPT } from "@/lib/mates";
+import { GREETING_PROMPT, type ReactionKind } from "@/lib/mates";
 import { picturesOf, sentFilesOf, splitMessage, type SentFile } from "./attachments";
 import { parsePrompt, type ReplyTo, type Shared } from "./message-markup";
 
@@ -20,6 +20,8 @@ export interface Bubble {
   forwarded?: ReplyTo;
   /** Lines the person shared here from another conversation (evo-mates-threads-board FR-16). */
   shared?: Shared;
+  /** The reaction this message of the person answered a question with (messaging FR-19). */
+  answeredBy?: ReactionKind;
   images?: string[];
   /** Files the person attached, by path (FR-81). */
   files?: string[];
@@ -280,7 +282,7 @@ export function threadRows(turns: readonly Turn[], busy: boolean, retrying = fal
       });
       return;
     }
-    const { text: said0, reply, forwarded, shared } = parsePrompt(turn.prompt);
+    const { text: said0, reply, forwarded, shared, answeredBy } = parsePrompt(turn.prompt);
     // Attached files and pasted text show as chips, not as markup (FR-81).
     const { text, files, pasted } = splitMessage(said0);
     // A new mate's wake-up is not the person's message (FR-34).
@@ -292,6 +294,7 @@ export function threadRows(turns: readonly Turn[], busy: boolean, retrying = fal
         reply,
         forwarded,
         shared,
+        answeredBy,
         images: turn.images,
         files: files.length ? files : undefined,
         pasted: pasted.length ? pasted : undefined,

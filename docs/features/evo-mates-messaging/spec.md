@@ -136,6 +136,9 @@ channels, from the product owner's backlog (Train 1 with Q1 – Q4).
 | FR-16 | **Unread count on the icon** (M9): the taskbar or dock icon and the tray show the number of unread or waiting mates and channels, not counting muted ones. | Two unread: the icon shows 2. |
 | FR-17 | **Link previews** (M10): a web address in a mate's reply or channel line shows a card (title, site, picture) that the shell fetches; Settings › Evo Mates has the switch (6.1 Q4); a failure leaves the link as text. | A link with previews on shows a card; off, plain text. |
 | FR-18 | **Mentions of the person** (M13): a mate's line that writes `@you` is highlighted, notifies at the All and Mentions levels, and is listed under Today › Mentions until opened. | A mate's "@you can you check?" shows in Today and notifies. |
+| FR-19 | **A reaction answers a question** (owner's ask): when a mate's latest line in a place (its direct conversation, a channel or a thread) asks the person something and the mate waits on it, the person's 👍 answers "Yes, go ahead.", 👎 "No, don't." and ❓ "I'm not sure; explain more."; the mate is woken with that answer, marked as coming from a reaction ("(reacted 👍 to your question: …) Yes, go ahead."), and in a channel only that mate gets it. ❤️, 😂 and ‼️ stay information (FR-3). A line with several numbered questions is not answered by a reaction: the person sees "Reply to answer the questions". | 👍 on Kai's "Shall I ship it?" wakes Kai with "Yes, go ahead."; ❤️ on it wakes nobody; 👍 on a line that asks nothing wakes nobody. |
+| FR-20 | **A mate's reaction answers an ask**: when mate A asks mate B something in the open job (a question that mentions B) and B reacts 👍 or 👎 to that line, it is B's short answer: it pays B's debt to A, counts toward the pair's hourly limit like any answer back (and, like one, never uses up the message's hand-offs), and wakes A with it when A waits on it. A mate's reaction to a line that does not ask it stays information and wakes nobody; no reaction answers a reaction. | Ava asks "@Kai can you take the build?", Kai reacts 👍: Ava is woken with "Kai reacted 👍: yes" and the pair's hand-offs this hour go up by one. |
+| FR-21 | On a line that asks the person, the hover bar puts 👍 and 👎 first with the hint "React to answer"; once answered, the line shows "Answered by reaction" and the mate's typing line starts. | Hovering Kai's question shows 👍 👎 first; after 👍 the chip shows. |
 
 ### 4.2 Non-functional
 
@@ -222,3 +225,8 @@ ids it can name).
   sits in the queued list with Unsend); Seen waits for the engine's first
   part; Seen by in a channel counts a mate once its turn ran on the message,
   not when the route picked it.
+- 2026-11-29 — FR-19 – FR-21 added: the owner asked that a reaction answer
+  a mate's question ("khi agent hỏi tôi 1 cái gì đó tôi react thì nó làm",
+  and between mates); the product owner accepted the design. It changes
+  "a reaction never wakes a mate" (FR-3, FR-4) for answers to questions
+  only.

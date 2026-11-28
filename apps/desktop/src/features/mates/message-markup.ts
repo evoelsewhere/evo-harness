@@ -108,8 +108,11 @@ export function composePrompt(text: string, reply: ReplyTo | null, reactions: re
 }
 
 /** A sent message as the thread shows it. */
-export function parsePrompt(prompt: string): { text: string; reply: ReplyTo | null; forwarded?: ReplyTo; shared?: Shared } {
+export function parsePrompt(prompt: string): { text: string; reply: ReplyTo | null; forwarded?: ReplyTo; shared?: Shared; answeredBy?: ReactionKind } {
   let rest = prompt;
+  // An answer by reaction (evo-mates-messaging FR-19).
+  const answer = /^<evo-mates-answer reaction="([a-z]+)"\s*\/>\n?/i.exec(rest);
+  if (answer) rest = rest.slice(answer[0].length);
   const share = parseShare(rest);
   rest = share.text;
   const note = NOTE.exec(rest);
@@ -123,5 +126,6 @@ export function parsePrompt(prompt: string): { text: string; reply: ReplyTo | nu
     reply: reply ? { from: reply[1]!, text: reply[2]! } : null,
     ...(forward ? { forwarded: { from: forward[1]!, text: forward[2]! } } : {}),
     ...(share.shared ? { shared: share.shared } : {}),
+    ...(answer ? { answeredBy: answer[1] as ReactionKind } : {}),
   };
 }

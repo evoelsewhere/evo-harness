@@ -19,6 +19,8 @@ import { useEngineStore } from "@/stores/engine-store";
 import { useMatesStore } from "@/stores/mates-store";
 import { MateSuggestions } from "./suggestion-card";
 import { MateThread } from "./thread";
+import { notify } from "@/features/notifications/notify";
+import { answerPrompt, numberedQuestions, reactionAnswer } from "./reaction-answer";
 
 /** What the card asks for, in the person's words (FR-27). */
 function cardKind(kind: string): string {
@@ -79,7 +81,15 @@ export function MateConversation({ mate, empty }: { mate: Mate; empty: React.Rea
           reactions={reactions}
           empty={empty}
           onReply={setReply}
-          onReact={(bubble, kind) => {
+          onReact={(bubble, kind, open) => {
+            // 👍 👎 ❓ on the mate's open question answer it (messaging FR-19).
+            if (kind && open && reactionAnswer(kind)) {
+              if (numberedQuestions(bubble.text)) {
+                notify({ source: "mates", title: "Reply to answer the questions", body: "A reaction can't answer several questions at once.", system: false });
+              } else {
+                void useEngineStore.getState().sendPrompt(answerPrompt(kind, bubble.text)).catch(() => undefined);
+              }
+            }
             setReactions((current) => {
               const next = { ...current };
               if (kind) next[bubble.key] = kind;

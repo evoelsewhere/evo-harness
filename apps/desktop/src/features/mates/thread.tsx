@@ -30,6 +30,7 @@ import { takeOpenedUnread, useMatesStore } from "@/stores/mates-store";
 import { useMatesUiStore } from "@/stores/mates-ui-store";
 import { useSessionStore } from "@/stores/session-store";
 import { emojiOf, parsePrompt, REACTIONS, type ReplyTo } from "./message-markup";
+import { asksSomething, reactionsFor } from "./reaction-answer";
 import { replaceShortcodes } from "./emoji";
 import { ForwardDialog, type Forwarding } from "./forward-dialog";
 import { LinkCard } from "./line-tools";
@@ -91,6 +92,7 @@ function BubbleActions({
   onReply,
   details,
   more,
+  question,
 }: {
   bubble: Bubble;
   reaction?: ReactionKind;
@@ -98,6 +100,8 @@ function BubbleActions({
   onReply(): void;
   details: string[];
   more: MoreActions;
+  /** The mate's open question to the person: 👍 👎 first (messaging FR-21). */
+  question?: boolean;
 }) {
   return (
     <div
@@ -106,7 +110,8 @@ function BubbleActions({
         bubble.side === "me" ? "right-2" : "left-2",
       )}
     >
-      {REACTIONS.map((r) => (
+      {question && <span className="px-1.5 text-[11px] whitespace-nowrap text-muted-foreground">React to answer</span>}
+      {reactionsFor(Boolean(question)).map((r) => (
         <button
           key={r.kind}
           type="button"
@@ -208,8 +213,11 @@ function BubbleView({
   edited,
   onSaveEdit,
   onCancelEdit,
+  question,
 }: {
   row: Extract<Row, { kind: "bubble" }>;
+  /** The mate's open question to the person (messaging FR-19). */
+  question?: boolean;
   mate: Mate;
   reaction?: ReactionKind;
   onReact(kind: ReactionKind | null): void;
@@ -288,6 +296,7 @@ function BubbleView({
                 <div className="mb-1 border-l-2 border-white/40 pl-2 text-[13px] whitespace-pre-wrap opacity-90">{bubble.forwarded.text}</div>
               )}
               {bubble.shared && <SharedCard shared={bubble.shared} me onOpen={(path) => void openAppLink(path)} />}
+              {bubble.answeredBy && <span className="mb-0.5 block text-[11px] opacity-80">{emojiOf(bubble.answeredBy)} Answered by reaction</span>}
               {editing ? (
                 <EditField text={bubble.text} onSave={onSaveEdit} onCancel={onCancelEdit} />
               ) : (
@@ -385,7 +394,7 @@ function BubbleView({
         {edited && !editing && <span className="mt-0.5 px-2 text-[10.5px] text-muted-foreground">Edited</span>}
         {/* A link's card, when link previews are on (evo-mates-messaging FR-17). */}
         {!me && !bubble.streaming && <LinkCard text={bubble.text} />}
-        {!editing && <BubbleActions bubble={bubble} reaction={reaction} onReact={onReact} onReply={onReply} details={details} more={more} />}
+        {!editing && <BubbleActions bubble={bubble} reaction={reaction} onReact={onReact} onReply={onReply} details={details} more={more} question={question} />}
         <span className="sr-only">{me ? "You" : mate.name}</span>
       </div>
     </div>
@@ -508,7 +517,8 @@ export function MateThread({
 }: {
   mate: Mate;
   reactions: Record<string, ReactionKind>;
-  onReact(bubble: Bubble, kind: ReactionKind | null): void;
+  /** `open`: the bubble is the mate's open question to the person (messaging FR-19). */
+  onReact(bubble: Bubble, kind: ReactionKind | null, open: boolean): void;
   onReply(reply: ReplyTo): void;
   empty: React.ReactNode;
   /** A question, approval or secret waits on the person: no typing dots (FR-10, QA B5). */
@@ -539,6 +549,11 @@ export function MateThread({
   const lastMine = [...rows].reverse().find((r) => r.kind === "bubble" && r.bubble.side === "me");
   const lastMate = [...rows].reverse().find((r) => r.kind === "bubble" && r.bubble.side === "mate");
   const lastTurn = turns.at(-1);
+  // The mate's last word, when it asks the person and nothing runs (messaging FR-19).
+  const openQuestion = React.useMemo(() => {
+    const last = [...rows].reverse().find((r) => r.kind === "bubble");
+    return !busy && last?.kind === "bubble" && last.bubble.side === "mate" && asksSomething(last.bubble.text) ? last.bubble.key : null;
+  }, [rows, busy]);
   // An edit left open closes when the mate starts working (review 1a #10).
   React.useEffect(() => {
     if (!idle) setEditing(null);
@@ -727,7 +742,8 @@ export function MateThread({
                       row={row}
                       mate={mate}
                       reaction={reactions[row.bubble.key]}
-                      onReact={(kind) => onReact(row.bubble, kind)}
+                      onReact={(kind) => onReact(row.bubble, kind, row.bubble.key === openQuestion)}
+                      question={row.bubble.key === openQuestion}
                       onReply={() => onReply({ from: row.bubble.side === "me" ? "you" : mate.name, text: row.bubble.text })}
                       onQuote={jumpTo}
                       more={moreFor(row.bubble)}

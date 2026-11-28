@@ -274,6 +274,8 @@ export type ChannelEntry =
       thread?: string | null;
       /** A thread reply also shown in the channel (FR-22). */
       alsoChannel?: boolean;
+      /** An answer by reaction to a mate's question (messaging FR-19). */
+      reaction?: { line: string; reaction: ReactionKind } | null;
     }
   | { kind: "route"; message: string; picked: string[]; line: string; at: number; thread?: string | null }
   | {

@@ -270,6 +270,8 @@ interface EngineStore extends Mirrored {
   queueMessage(text: string, images: PromptImage[], deliverAs: "steer" | "followUp"): Promise<void>;
   /** A channel's message while it works: true when it went into a working mate's turn (FR-56). */
   steerChannel(text: string): Promise<boolean>;
+  /** Whether a channel line is a question a reaction answers (evo-mates-messaging FR-19). */
+  channelOpenQuestion(line: string): Promise<"open" | "numbered" | "no">;
   /** Take back a waiting message. */
   /** Take a queued message back; `alreadyconsumed` when the agent took it in first. */
   cancelQueued(entryId: string): Promise<"cancelled" | "alreadyconsumed" | "failed">;
@@ -1953,6 +1955,13 @@ export const useEngineStore = create<EngineStore>((set, get) => {
       } catch {
         return false;
       }
+    },
+
+    async channelOpenQuestion(line) {
+      const chat = get().activeId;
+      if (!client || !chat) return "no";
+      const answer = await client.request<{ state?: string }>(chat, "channel_open_question", { line }).catch(() => null);
+      return answer?.state === "open" || answer?.state === "numbered" ? answer.state : "no";
     },
 
     async cancelQueued(entryId) {

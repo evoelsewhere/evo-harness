@@ -487,6 +487,8 @@ pub const SUPPORTED_COMMANDS: &[&str] = &[
     "channel_line",
     "channel_post_line",
     "channel_post_share",
+    "channel_open_question",
+    "channel_mate_reacted",
     "save_instructions",
     "reload_resources",
     "set_plugin_host",

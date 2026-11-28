@@ -57,7 +57,7 @@ fn mate_of(app: &AppHandle, chat: &str) -> Option<evo_store::mates::Mate> {
 fn react_definition() -> Value {
     json!({
         "name": REACT_TOOL,
-        "description": "React to a line of this channel instead of writing a reply: acknowledge an assignment (like), flag a doubt (question), thank (heart). Name the line by the id in brackets before it in your recent lines. A reaction wakes nobody and is not a hand-off; its author hears of it as information. One reaction per line: a new one replaces yours, null removes it. Never react to your own lines.",
+        "description": "React to a line of this channel instead of writing a reply: acknowledge an assignment (like), flag a doubt (question), thank (heart). Name the line by the id in brackets before it in your recent lines. A reaction wakes nobody and is not a hand-off; its author hears of it as information. One exception: 👍 (like) or 👎 (dislike) on a question another member asked you is your short answer, yes or no, and goes to that member. One reaction per line: a new one replaces yours, null removes it. Never react to your own lines.",
         "inputSchema": {
             "type": "object",
             "properties": {

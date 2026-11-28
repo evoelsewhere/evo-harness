@@ -173,6 +173,12 @@ enum Back {
         op: String,
         text: String,
     },
+    /// A mate reacted to a line (evo-mates-messaging FR-20).
+    Reaction {
+        mate: String,
+        line: String,
+        reaction: String,
+    },
 }
 
 /// One line of the channel, for later deliveries.
@@ -223,6 +229,37 @@ struct State {
     /// the person's next message there without a mention goes to them
     /// (FR-72; evo-mates-threads-board FR-4).
     asking: HashMap<Option<String>, Vec<String>>,
+}
+
+/// Whether `line` is a mate's question the person can answer by a reaction
+/// (evo-mates-messaging FR-19): the mate's latest line in its place, nothing
+/// from the person there since, and the mate waits on the person there.
+fn open_question(state: &State, line: &str) -> OpenQuestion {
+    let Some(at) = state.lines.iter().position(|l| l.id == line) else {
+        return OpenQuestion::No;
+    };
+    let found = &state.lines[at];
+    if found.by == "person" {
+        return OpenQuestion::No;
+    }
+    let place = found.thread.clone();
+    let later = state.lines[at + 1..]
+        .iter()
+        .any(|l| l.thread == place && (l.by == found.by || l.by == "person"));
+    let waits = state
+        .asking
+        .get(&place)
+        .is_some_and(|mates| mates.contains(&found.by));
+    if later || !waits {
+        return OpenQuestion::No;
+    }
+    if numbered_questions(&found.text) {
+        return OpenQuestion::Numbered;
+    }
+    OpenQuestion::Open {
+        mate: found.by.clone(),
+        place,
+    }
 }
 
 /// Whether `seat` works for the open job (FR-6).
@@ -370,7 +407,7 @@ pub(crate) fn prompt_text(content: &crate::rpc::prompt_content::ParsedPrompt) ->
 }
 
 /// How a member names a line (evo-mates-messaging FR-4, FR-5).
-const LINE_GUIDE: &str = " Each recent line starts with its id in brackets. To answer one line, start your reply with \u{21a9} and its id (\u{21a9} r-...). To acknowledge a line without writing, call `react` with its id and a reaction; a reaction wakes nobody. To give files to a member, list them in `send_message`'s `files`.";
+const LINE_GUIDE: &str = " Each recent line starts with its id in brackets. To answer one line, start your reply with \u{21a9} and its id (\u{21a9} r-...). To acknowledge a line without writing, call `react` with its id and a reaction; a reaction wakes nobody, except like or dislike on a question a member asked you, which answers it yes or no. To give files to a member, list them in `send_message`'s `files`.";
 
 /// The line a reply answers, from its first word (`\u{21a9} r-...` or `reply to r-...`), and the reply without it (FR-5).
 pub fn reply_mark(text: &str) -> (Option<String>, String) {
@@ -849,8 +886,49 @@ impl Coordinator {
     ) -> Result<Value, String> {
         self.restore(harness).await;
         // A message from a thread's box names its thread (FR-1).
-        let (mark, text) = thread_mark(&text);
-        let thread = mark.as_ref().and_then(|mark| self.thread_of(&mark.root));
+        // A reaction that answers a mate's question (evo-mates-messaging FR-19):
+        // only that mate gets the answer, in the question's place.
+        let (reacted, text) = reaction_mark(&text);
+        let mut answered: Option<(Route, Value)> = None;
+        let (mark, text, thread) = match reacted {
+            Some((line, kind)) => {
+                let (state, question) = {
+                    let state = lock(&self.state);
+                    let question = state
+                        .lines
+                        .iter()
+                        .find(|l| l.id == line)
+                        .map(|l| l.text.clone())
+                        .unwrap_or_default();
+                    (open_question(&state, &line), question)
+                };
+                let (OpenQuestion::Open { mate, place }, Some(words)) =
+                    (state, reaction_answer(&kind))
+                else {
+                    return Ok(
+                        json!({ "outcome": "completed", "finalText": "That question is no longer open." }),
+                    );
+                };
+                let text = format!(
+                    "(reacted {} to your question: \"{}\") {words}",
+                    reaction_emoji(&kind),
+                    excerpt(&question, 120)
+                );
+                answered = Some((
+                    Route {
+                        picked: vec![mate],
+                        reason: route::Reason::Answer,
+                    },
+                    json!({ "line": line, "reaction": kind }),
+                ));
+                (None, text, place)
+            }
+            None => {
+                let (mark, text) = thread_mark(&text);
+                let thread = mark.as_ref().and_then(|mark| self.thread_of(&mark.root));
+                (mark, text, thread)
+            }
+        };
         if mark.is_some() && thread.is_none() {
             self.post(harness, json!({ "kind": "notice", "notice": "thread_gone", "text": "That thread is gone: the message went to the channel.", "at": now_ms() })).await;
         }
@@ -858,7 +936,8 @@ impl Coordinator {
         lock(&self.state).thread = thread.clone();
         // **Also send to channel** shows the reply in the feed too (FR-22).
         let also = thread.is_some() && mark.as_ref().is_some_and(|m| m.also);
-        self.post(harness, json!({ "kind": "message", "id": message, "author": "person", "text": text, "alsoChannel": also, "at": now_ms() })).await;
+        let reaction = answered.as_ref().map(|(_, meta)| meta.clone());
+        self.post(harness, json!({ "kind": "message", "id": message, "author": "person", "text": text, "alsoChannel": also, "reaction": reaction, "at": now_ms() })).await;
         if let Some(root) = &thread {
             self.touch_thread(root, "person", &text, true).await;
         }
@@ -881,7 +960,10 @@ impl Coordinator {
         let in_thread = thread
             .as_deref()
             .and_then(|root| thread_route(&words, &self.role, &self.thread_mates(root)));
-        let answers = in_thread.or_else(|| route::answer_to(&words, &self.role, &asking));
+        let forced = answered.map(|(route, _)| route);
+        let answers = forced
+            .or(in_thread)
+            .or_else(|| route::answer_to(&words, &self.role, &asking));
         let (answer, why) = if answers.is_none() && route::needs_router(&words, &self.role) {
             let recent: Vec<(String, String)> = {
                 let state = lock(&self.state);
@@ -1098,6 +1180,68 @@ impl Coordinator {
                         if let Some(seat) = self.deliver(harness, &member, body, &cancel).await {
                             waiting.insert(seat);
                             self.reactions_told(told).await;
+                        }
+                    }
+                }
+                Back::Reaction {
+                    mate: b,
+                    line,
+                    reaction,
+                } => {
+                    // A mate's 👍/👎 on a question put to it is its short
+                    // answer (evo-mates-messaging FR-20).
+                    let found = lock(&self.state)
+                        .lines
+                        .iter()
+                        .find(|l| l.id == line)
+                        .map(|l| (l.by.clone(), l.text.clone()));
+                    let Some((a, question)) = found else {
+                        continue;
+                    };
+                    let Some(words) =
+                        mate_reaction_answer(&reaction, &a, &b, &question, &self.role.members)
+                    else {
+                        continue;
+                    };
+                    // Nothing owed: information only, nobody is woken.
+                    let Some(card) = owed.settle(&b, &a) else {
+                        continue;
+                    };
+                    if asked_by.get(&b) == Some(&a) {
+                        asked_by.remove(&b);
+                    }
+                    let verdict = self.count_handoff(&mut handoffs, &b, &a, true);
+                    if verdict == HandOff::PairLimit {
+                        self.pair_refused(harness, &b, &a).await;
+                        continue;
+                    }
+                    let answer = format!(
+                        "{} reacted {} to your question: {words}.",
+                        self.name_of(&b),
+                        reaction_emoji(&reaction)
+                    );
+                    self.post_handoff_between(harness, &b, &a, "tells", &answer, message)
+                        .await;
+                    if let Some(card) = card {
+                        self.assignment_reported(harness, &b, &card).await;
+                    }
+                    if verdict == HandOff::MessageLimit {
+                        return Ok(self.at_limit(harness, handoffs, &cancel).await);
+                    }
+                    if let Some(member) = self.member(&a).cloned() {
+                        let (recent, frame) = self.context_for(&a);
+                        let body = mate_delivery_in(
+                            &self.role,
+                            &member,
+                            &self.name_of(&b),
+                            "tells",
+                            message,
+                            &recent,
+                            &answer,
+                            frame.as_ref(),
+                        );
+                        if let Some(seat) = self.deliver(harness, &member, body, &cancel).await {
+                            waiting.insert(seat);
                         }
                     }
                 }
@@ -1389,6 +1533,36 @@ impl Coordinator {
             .await;
         }
         *done = true;
+    }
+
+    /// Whether `line` is a question the person can answer by a reaction
+    /// (evo-mates-messaging FR-19): `open`, `numbered` or `no`.
+    pub(crate) fn open_question_state(&self, line: &str) -> &'static str {
+        match open_question(&lock(&self.state), line) {
+            OpenQuestion::Open { .. } => "open",
+            OpenQuestion::Numbered => "numbered",
+            OpenQuestion::No => "no",
+        }
+    }
+
+    /// Mate `mate` reacted `reaction` to `line` (FR-20): when it works for
+    /// the open job, the job weighs it as an answer. Whether it went in.
+    pub(crate) fn mate_reacted(&self, mate: &str, line: &str, reaction: &str) -> bool {
+        let state = lock(&self.state);
+        let Some(seat) = state.seats.get(mate) else {
+            return false;
+        };
+        if !in_job(&state, seat) {
+            return false;
+        }
+        state.open.as_ref().is_some_and(|tx| {
+            tx.send(Back::Reaction {
+                mate: mate.to_string(),
+                line: line.to_string(),
+                reaction: reaction.to_string(),
+            })
+            .is_ok()
+        })
     }
 
     /// The line `id`'s author (`person` or a mate's id), while the channel
@@ -1907,6 +2081,7 @@ impl Coordinator {
             let seat = match &back {
                 Back::Report { seat, .. } => seat,
                 Back::Handoff { from, .. } => from,
+                Back::Reaction { mate, .. } => mate,
             };
             if in_job(&state, seat) {
                 state.open.clone()
@@ -1924,6 +2099,7 @@ impl Coordinator {
                 Back::Handoff { from, to, op, text } => {
                     self.post_handoff(harness, &from, &to, &op, &text, "").await
                 }
+                Back::Reaction { .. } => {}
             },
         }
         Some(json!({ "taken": true }))
@@ -2133,6 +2309,94 @@ fn short_title(text: &str) -> String {
         Some(c) => c.to_uppercase().collect::<String>() + chars.as_str(),
         None => "Assignment".into(),
     }
+}
+
+/// What the person's reaction answers to a mate's question
+/// (evo-mates-messaging FR-19); `None`: the reaction is information only.
+pub fn reaction_answer(kind: &str) -> Option<&'static str> {
+    match kind {
+        "like" => Some("Yes, go ahead."),
+        "dislike" => Some("No, don't."),
+        "question" => Some("I'm not sure; explain more."),
+        _ => None,
+    }
+}
+
+/// Whether `text` asks several numbered questions (FR-72): a reaction
+/// cannot answer those (FR-19).
+pub fn numbered_questions(text: &str) -> bool {
+    let numbered = text
+        .lines()
+        .filter(|l| {
+            let t = l.trim_start();
+            let digits = t.chars().take_while(|c| c.is_ascii_digit()).count();
+            digits > 0 && matches!(t[digits..].chars().next(), Some('.' | ')'))
+        })
+        .count();
+    numbered >= 2 && text.contains('?')
+}
+
+/// The reaction mark the window puts on a reaction that answers a question
+/// (`<evo-mates-reaction line="…" reaction="like"/>`), and the rest.
+pub fn reaction_mark(text: &str) -> (Option<(String, String)>, String) {
+    let trimmed = text.trim_start();
+    if !trimmed
+        .to_ascii_lowercase()
+        .starts_with("<evo-mates-reaction ")
+    {
+        return (None, text.to_string());
+    }
+    let Some(end) = trimmed.find('>') else {
+        return (None, text.to_string());
+    };
+    let head = &trimmed[..end];
+    let attr = |name: &str| {
+        head.split(&format!("{name}=\""))
+            .nth(1)
+            .and_then(|v| v.split('"').next())
+            .map(str::to_string)
+            .filter(|v| !v.trim().is_empty())
+    };
+    match (attr("line"), attr("reaction")) {
+        (Some(line), Some(kind)) => (Some((line, kind)), trimmed[end + 1..].trim().to_string()),
+        _ => (None, text.to_string()),
+    }
+}
+
+/// Whether a line is a question the person can answer by a reaction (FR-19).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum OpenQuestion {
+    /// Its mate waits on it; with the mate and its place.
+    Open {
+        mate: String,
+        place: Option<String>,
+    },
+    /// Several numbered questions: reply to answer them.
+    Numbered,
+    No,
+}
+
+/// Whether mate `b`'s reaction `kind` to `line_text`, written by `a`, answers
+/// a question `a` put to `b` (FR-20), and its words.
+pub fn mate_reaction_answer(
+    kind: &str,
+    a: &str,
+    b: &str,
+    line_text: &str,
+    members: &[ChannelMember],
+) -> Option<&'static str> {
+    if a == b || a == "person" {
+        return None;
+    }
+    let words = match kind {
+        "like" => "yes",
+        "dislike" => "no",
+        _ => return None,
+    };
+    route::asked_in(line_text, members)
+        .iter()
+        .any(|m| m == b)
+        .then_some(words)
 }
 
 /// A share's line as members read it: its text and the files with it
@@ -3058,6 +3322,110 @@ mod tests {
         assert_eq!(
             (card.title.as_str(), card.description.as_str()),
             ("Retake the screenshots", "Dark and light.")
+        );
+    }
+
+    // evo-mates-messaging FR-19: the person's reaction answers an open question.
+    #[test]
+    fn a_persons_reaction_answers_an_open_question_only() {
+        assert_eq!(reaction_answer("like"), Some("Yes, go ahead."));
+        assert_eq!(reaction_answer("dislike"), Some("No, don't."));
+        assert_eq!(
+            reaction_answer("question"),
+            Some("I'm not sure; explain more.")
+        );
+        for info in ["heart", "laugh", "emphasis"] {
+            assert_eq!(reaction_answer(info), None, "{info} stays information");
+        }
+        let mut state = State {
+            lines: vec![
+                line("m-1", "person", "ship it?", None),
+                line("r-1", "p", "Shall I ship it?", None),
+                line("r-2", "w", "Notes are done.", None),
+            ],
+            ..State::default()
+        };
+        state.asking.entry(None).or_default().push("p".into());
+        assert_eq!(
+            open_question(&state, "r-1"),
+            OpenQuestion::Open {
+                mate: "p".into(),
+                place: None
+            }
+        );
+        assert_eq!(
+            open_question(&state, "r-2"),
+            OpenQuestion::No,
+            "Writer asked nothing"
+        );
+        assert_eq!(
+            open_question(&state, "m-1"),
+            OpenQuestion::No,
+            "the person's own line"
+        );
+        // Once the person wrote there, the question is answered.
+        state.lines.push(line("m-2", "person", "yes", None));
+        assert_eq!(open_question(&state, "r-1"), OpenQuestion::No);
+        // Numbered questions want a reply.
+        state.lines.push(line(
+            "r-3",
+            "p",
+            "Two things:\n1. Ship Friday?\n2. Tag it 4.14?",
+            None,
+        ));
+        assert_eq!(open_question(&state, "r-3"), OpenQuestion::Numbered);
+        assert_eq!(
+            reaction_mark("<evo-mates-reaction line=\"r-1\" reaction=\"like\"/>"),
+            (Some(("r-1".into(), "like".into())), String::new())
+        );
+        assert_eq!(reaction_mark("plain").0, None);
+    }
+
+    // FR-20: a mate's 👍 on an ask put to it pays the debt and counts toward
+    // the limits; anything else wakes nobody; no loop.
+    #[test]
+    fn a_mates_reaction_answers_an_ask_once() {
+        let role = role();
+        let ask = "@Writer can you polish the intro?";
+        assert_eq!(
+            mate_reaction_answer("like", "p", "w", ask, &role.members),
+            Some("yes")
+        );
+        assert_eq!(
+            mate_reaction_answer("heart", "p", "w", ask, &role.members),
+            None
+        );
+        assert_eq!(
+            mate_reaction_answer("like", "p", "w", "Thanks @Writer.", &role.members),
+            None,
+            "not a question to it"
+        );
+        assert_eq!(
+            mate_reaction_answer("like", "w", "w", ask, &role.members),
+            None,
+            "its own line"
+        );
+        let mut owed = Owed::default();
+        owed.owe("p", "w");
+        assert_eq!(owed.settle("w", "p"), Some(None), "the debt is paid");
+        assert_eq!(
+            owed.settle("w", "p"),
+            None,
+            "a second reaction pays nothing: no loop"
+        );
+        let (mut count, mut pairs) = (0, PairLog::default());
+        assert_eq!(
+            hand_off(&mut count, 4, &mut pairs, "w", "p", 0, true),
+            HandOff::Go
+        );
+        assert_eq!(
+            count, 0,
+            "like any answer back, it does not use up the message's hand-offs"
+        );
+        assert_eq!(
+            pairs.times.values().map(Vec::len).sum::<usize>(),
+            1,
+            "it counts for the pair"
         );
     }
 

@@ -141,6 +141,12 @@ def view_share(page: Page) -> None:
     page.wait_for_timeout(700)
 
 
+def view_question(page: Page) -> None:
+    view_channel(page)
+    page.locator('[data-entry="k2"] [data-bubble]').hover()
+    page.wait_for_timeout(400)
+
+
 def view_linked(page: Page) -> None:
     view_channel(page)
     page.get_by_role("button", name="#Launch room: more").click()
@@ -231,6 +237,7 @@ VIEWS = {
     "threads-page": view_threads_page,
     "share": view_share,
     "linked": view_linked,
+    "question": view_question,
     "board-list": view_board_list,
     "card": view_card,
     "board-big": view_board_big,

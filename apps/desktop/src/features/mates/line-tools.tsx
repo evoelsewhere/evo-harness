@@ -6,6 +6,7 @@ import * as React from "react";
 import { listen } from "@tauri-apps/api/event";
 import { ArrowUpRightIcon, ForwardIcon, LinkIcon, MessagesSquareIcon, PinIcon, PinOffIcon, ReplyIcon, Share2Icon } from "lucide-react";
 import { firstMessageLink } from "./links-logic";
+import { reactionsFor } from "./reaction-answer";
 import type { Shared } from "./message-markup";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { channelsApi, matesApi, type ChannelReaction, type LinkPreview, type ReactionKind } from "@/lib/mates";
@@ -96,6 +97,7 @@ export function LineBar({
   onThread,
   onShare,
   onCopyLink,
+  question = false,
 }: {
   side: "start" | "end";
   mine?: ReactionKind;
@@ -110,6 +112,8 @@ export function LineBar({
   onShare?(): void;
   /** Copy its link (FR-17). */
   onCopyLink?(): void;
+  /** A question to the person: 👍 and 👎 first, "React to answer" (messaging FR-21). */
+  question?: boolean;
 }) {
   const button = "flex size-7 items-center justify-center rounded-full text-muted-foreground hover:bg-muted hover:text-foreground";
   return (
@@ -119,8 +123,9 @@ export function LineBar({
         side === "end" ? "right-2" : "left-2",
       )}
     >
+      {onReact && question && <span className="px-1.5 text-[11px] whitespace-nowrap text-muted-foreground">React to answer</span>}
       {onReact &&
-        REACTIONS.map((r) => (
+        reactionsFor(question).map((r) => (
           <button
             key={r.kind}
             type="button"

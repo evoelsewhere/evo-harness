@@ -9,6 +9,8 @@ import { useThreadsStore } from "@/stores/threads-store";
 import { ShareDialog, type Sharing } from "./share-dialog";
 import { copyMessageLink } from "./app-links";
 import type { Place } from "./links-logic";
+import { asksSomething, channelAnswerPrompt, reactionAnswer } from "./reaction-answer";
+import type { ReactionKind } from "@/lib/mates";
 import { useMatesStore } from "@/stores/mates-store";
 import { invoke } from "@tauri-apps/api/core";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
@@ -629,6 +631,40 @@ export function ChannelView({ channel }: { channel: Channel }) {
     const first = feed.findIndex((k) => selecting.has(k));
     if (first >= 0) setSelecting(new Set(feed.slice(first)));
   };
+  // Mates' latest lines that ask the person, per place, and the ones a
+  // reaction answered (messaging FR-19 – FR-21). The coordinator decides.
+  const questions = React.useMemo(() => {
+    const open = new Set<string>();
+    const latest = new Map<string, Extract<ChannelEntry, { kind: "message" }>>();
+    for (const entry of entries) {
+      if (entry.kind !== "message") continue;
+      const place = entry.thread ?? "";
+      if (entry.author === "person") {
+        for (const [key, line] of latest) if ((line.thread ?? "") === place) latest.delete(key);
+      } else latest.set(`${place}|${entry.author}`, entry);
+    }
+    for (const line of latest.values()) if (asksSomething(line.text)) open.add(line.id);
+    return open;
+  }, [entries]);
+  const answered = React.useMemo(
+    () => new Set(entries.flatMap((e) => (e.kind === "message" && e.reaction?.line ? [e.reaction.line] : []))),
+    [entries],
+  );
+  const answerByReaction = React.useCallback(
+    async (line: string, kind: ReactionKind) => {
+      if (!reactionAnswer(kind)) return;
+      const state = await useEngineStore.getState().channelOpenQuestion(line);
+      if (state === "numbered") {
+        notify({ source: "mates", title: "Reply to answer the questions", body: "A reaction can't answer several questions at once.", system: false });
+        return;
+      }
+      if (state !== "open") return;
+      const prompt = channelAnswerPrompt(line, kind);
+      if (useEngineStore.getState().transcript.busy) useChannelStore.getState().enqueue(channel.chatId, prompt);
+      else void useEngineStore.getState().sendPrompt(prompt).catch(() => undefined);
+    },
+    [channel.chatId],
+  );
   // A board line from the engine (a card made or moved) reads the board again (FR-12, FR-13).
   const boardLines = React.useMemo(() => entries.filter((e) => e.kind === "board").length, [entries]);
   React.useEffect(() => {
@@ -643,7 +679,11 @@ export function ChannelView({ channel }: { channel: Channel }) {
   const actions = React.useMemo<LineActions>(
     () => ({
       reactions,
-      react: (message, kind) => void channelsApi.react(channel.id, message, kind).catch(() => undefined),
+      react: (message, kind) => {
+        void channelsApi.react(channel.id, message, kind).catch(() => undefined);
+        // 👍 👎 ❓ on an open question answer it (messaging FR-19).
+        if (kind && questions.has(message)) void answerByReaction(message, kind);
+      },
       reply: setReply,
       pinned: new Set((pins ?? []).map((p) => p.key)),
       pin: (key, text) => useMatesPrefs.getState().togglePin(channel.chatId, { key, excerpt: excerpt(text, 120) }),
@@ -663,8 +703,10 @@ export function ChannelView({ channel }: { channel: Channel }) {
       resolved,
       places,
       placeOfChat,
+      questions,
+      answered,
     }),
-    [reactions, pins, channel.id, channel.chatId, members, selecting, resolved, places, placeOfChat],
+    [reactions, pins, channel.id, channel.chatId, members, selecting, resolved, places, placeOfChat, questions, answered, answerByReaction],
   );
 
   React.useEffect(() => {

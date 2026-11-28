@@ -84,6 +84,19 @@ pub async fn react_from_seat(app: &AppHandle, seat: &str, mate: &str, line: &str
     }
     app.state::<Db>().with(|conn| mates::set_channel_reaction(conn, &channel, line, mate, reaction))?;
     let _ = app.emit(CHANGED, json!({ "channel": channel }));
+    // 👍 or 👎 on a question put to this mate is its short answer
+    // (evo-mates-messaging FR-20): the channel's open job weighs it.
+    if let Some(kind @ ("like" | "dislike")) = reaction {
+        let answered = host
+            .request(&chat, "channel_mate_reacted", json!({ "mate": mate, "line": line, "reaction": kind }))
+            .await
+            .ok()
+            .and_then(|a| a.get("taken").and_then(|t| t.as_bool()))
+            .unwrap_or(false);
+        if answered {
+            return Ok(format!("Reacted {kind} to {line}. If that line asked you something, the asker gets your reaction as a short answer."));
+        }
+    }
     Ok(match reaction {
         Some(reaction) => format!("Reacted {reaction} to {line}. Nobody is woken by it."),
         None => format!("Removed your reaction to {line}."),
