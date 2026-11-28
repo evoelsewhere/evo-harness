@@ -6,6 +6,7 @@
 import * as React from "react";
 import {
   ArrowLeftRightIcon,
+  BookmarkIcon,
   ChevronRightIcon,
   FolderIcon,
   HouseIcon, MessagesSquareIcon,
@@ -36,7 +37,8 @@ import { useSessionStore } from "@/stores/session-store";
 import { useUiStore } from "@/stores/ui-store";
 import { ChannelSettings } from "./channel-settings";
 import { EmptyState } from "./empty-state";
-import { MessageHits } from "./message-hits";
+import { firstHint, MessageHits, moveInHits, openFirstHit, SearchHints } from "./message-hits";
+import { tokens } from "./search-query";
 import { ChannelRow, ChannelTile, MateRow, MateTile, PinnedTile } from "./roster";
 import type { SidebarForm } from "./sidebar-layout";
 import { ImportTeam } from "./team-import";
@@ -94,6 +96,7 @@ function HomeRows() {
   const rows = [
     { id: "today", label: "Today", icon: HouseIcon, active: view === "today" || view === "empty", run: () => useMatesStore.getState().showToday(), badge: needsYou },
     { id: "threads", label: "Threads", icon: MessagesSquareIcon, active: view === "threads", run: () => useMatesStore.getState().showThreads(), badge: unreadThreads },
+    { id: "saved", label: "Saved", icon: BookmarkIcon, active: view === "saved", run: () => useMatesStore.getState().showSaved(), badge: 0 },
     { id: "files", label: "Files", icon: FolderIcon, active: view === "files", run: () => useMatesStore.getState().showFiles(), badge: 0 },
   ];
   return (
@@ -281,6 +284,7 @@ function RailLists() {
   const homes = [
     { id: "today", label: "Today", icon: HouseIcon, active: view.kind === "today" || view.kind === "empty", run: () => useMatesStore.getState().showToday(), badge: needsYou },
     { id: "threads", label: "Threads", icon: MessagesSquareIcon, active: view.kind === "threads", run: () => useMatesStore.getState().showThreads(), badge: unreadThreads },
+    { id: "saved", label: "Saved", icon: BookmarkIcon, active: view.kind === "saved", run: () => useMatesStore.getState().showSaved(), badge: 0 },
     { id: "files", label: "Files", icon: FolderIcon, active: view.kind === "files", run: () => useMatesStore.getState().showFiles(), badge: 0 },
   ];
   return (
@@ -378,7 +382,10 @@ function Footer({ form, forced }: { form: SidebarForm; forced: boolean }) {
 /** The sidebar in its form (FR-1): full or rail. */
 export function MatesSidebar({ titleBar, form, forced }: { titleBar: React.ReactNode; form: SidebarForm; forced: boolean }) {
   const [query, setQuery] = React.useState("");
+  const [searching, setSearching] = React.useState(false);
   const search = React.useRef<HTMLInputElement>(null);
+  // A filter in the box: messages only (evo-mates-team-work FR-5).
+  const filtered = tokens(query).some((t) => !t.quoted && /^(from|in|has|before|after):/i.test(t.text));
   const dialog = useMatesUiStore((s) => s.dialog);
   const setDialog = useMatesUiStore((s) => s.setDialog);
   const rail = form === "rail";
@@ -406,14 +413,28 @@ export function MatesSidebar({ titleBar, form, forced }: { titleBar: React.React
               ref={search}
               value={query}
               onChange={(event) => setQuery(event.target.value)}
+              onFocus={() => setSearching(true)}
+              onBlur={() => setSearching(false)}
+              data-mates-search
               onKeyDown={(event) => {
                 if (event.key === "Escape") {
                   event.preventDefault();
                   setQuery("");
                   search.current?.blur();
+                } else if (event.key === "ArrowDown") {
+                  if (moveInHits(null, 1, search.current)) event.preventDefault();
+                } else if (event.key === "Enter") {
+                  if (openFirstHit()) event.preventDefault();
+                } else if (event.key === "Tab" && !event.shiftKey) {
+                  // Tab completes the first hint (FR-6).
+                  const hint = firstHint(query);
+                  if (hint) {
+                    event.preventDefault();
+                    setQuery(hint.value);
+                  }
                 }
               }}
-              aria-label="Filter mates, channels and messages"
+              aria-label="Filter mates, channels and messages; from:, in:, has:file, has:link, before:, after: narrow messages"
               placeholder="Filter…"
               className="no-drag min-w-0 flex-1 bg-transparent text-[13px] text-sidebar-foreground outline-none placeholder:text-muted-foreground"
             />
@@ -445,8 +466,9 @@ export function MatesSidebar({ titleBar, form, forced }: { titleBar: React.React
           <RailLists />
         ) : (
           <>
+            {searching && <SearchHints query={query} onPick={setQuery} />}
             {!query && <HomeRows />}
-            <FullLists query={query} />
+            {filtered ? <MessageHits query={query} /> : <FullLists query={query} />}
           </>
         )}
       </div>

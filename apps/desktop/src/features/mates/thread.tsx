@@ -8,7 +8,7 @@
 
 import * as React from "react";
 import { LearnedLine } from "@/components/learned-line";
-import { ArrowDownIcon, CopyIcon, EyeOffIcon, ForwardIcon, InfoIcon, LinkIcon, PencilIcon, PinIcon, PinOffIcon, ReplyIcon, RotateCcwIcon, Share2Icon, SquareIcon, XIcon } from "lucide-react";
+import { ArrowDownIcon, BookmarkIcon, BookmarkMinusIcon, CopyIcon, EyeOffIcon, ForwardIcon, InfoIcon, LinkIcon, PencilIcon, PinIcon, PinOffIcon, ReplyIcon, RotateCcwIcon, Share2Icon, SquareIcon, XIcon } from "lucide-react";
 import { openAppLink, copyMessageLink, openLinkPath } from "./app-links";
 import { linkPlaces, type Place } from "./links-logic";
 import { ShareDialog, type Sharing } from "./share-dialog";
@@ -38,7 +38,10 @@ import { useMatesPrefs } from "@/stores/mates-prefs-store";
 import { excerpt } from "./message-markup";
 import { replaceVisibleText } from "./edit-prompt";
 import { StepsChip } from "./steps-chip";
+import { JumpToDate } from "./jump-to-date";
+import { startOfDay } from "./date-jump";
 import { showCardLink, useBoardStore } from "@/stores/board-store";
+import { savedKey, savedKeys, useSavedStore } from "@/stores/saved-store";
 import { linkCards } from "./board-logic";
 import { clockTime, dayLabel, isHeartbeat, isLong, threadRows, type Bubble, type Row } from "./thread-rows";
 
@@ -82,6 +85,9 @@ interface MoreActions {
   /** Share it into another conversation, and copy its link (evo-mates-threads-board FR-16, FR-17). */
   share(): void;
   copyLink(): void;
+  /** Save it for later, or remove it from Saved (evo-mates-team-work FR-1); none until the turn is saved. */
+  save?(): void;
+  saved: boolean;
 }
 
 /** The hover bar (FR-13): reactions, Reply, Copy and, on a mate's reply, its details. */
@@ -146,6 +152,11 @@ function BubbleActions({
       <BarButton label={more.pinned ? "Unpin" : "Pin"} onClick={more.pin}>
         {more.pinned ? <PinOffIcon className="size-3.5" /> : <PinIcon className="size-3.5" />}
       </BarButton>
+      {more.save && (
+        <BarButton label={more.saved ? "Remove from saved" : "Save for later"} onClick={more.save}>
+          {more.saved ? <BookmarkMinusIcon className="size-3.5" /> : <BookmarkIcon className="size-3.5" />}
+        </BarButton>
+      )}
       <BarButton label="Forward" onClick={more.forward}>
         <ForwardIcon className="size-3.5" />
       </BarButton>
@@ -369,6 +380,12 @@ function BubbleView({
                 {more.pinned ? <PinOffIcon /> : <PinIcon />}
                 {more.pinned ? "Unpin" : "Pin"}
               </DropdownMenuItem>
+              {more.save && (
+                <DropdownMenuItem onClick={more.save}>
+                  {more.saved ? <BookmarkMinusIcon /> : <BookmarkIcon />}
+                  {more.saved ? "Remove from saved" : "Save for later"}
+                </DropdownMenuItem>
+              )}
               <DropdownMenuItem onClick={more.forward}>
                 <ForwardIcon />
                 Forward…
@@ -388,6 +405,8 @@ function BubbleView({
               </DropdownMenuItem>
             </ContextMenuContent>
           </ContextMenu>
+          {/* Saved for later (evo-mates-team-work FR-1). */}
+          {more.saved && <BookmarkIcon aria-label="Saved" className="mb-1.5 size-3 shrink-0 fill-current text-brand" />}
           {/* Time on hover, inside a run too (FR-13). */}
           <span className="mb-1 hidden shrink-0 text-[10.5px] text-muted-foreground tabular-nums group-hover/bubble:inline">{clockTime(bubble.at)}</span>
         </div>
@@ -467,15 +486,17 @@ function Typing({ step }: { step: string | null }) {
   );
 }
 
-/** A line across the thread: "New", or a day. */
-function Divider({ label, tone }: { label: string; tone: "new" | "day" }) {
+/** A line across the thread: "New", or a day (a button: Jump to date, evo-mates-team-work FR-7). */
+function Divider({ label, tone, scopeId }: { label: string; tone: "new" | "day"; scopeId?: string }) {
   if (tone === "day")
     return (
       // The label floats over a band that fades the text behind it (e2e re-run 2, #3).
       <div className="pointer-events-none sticky top-0 z-[5] -mb-1 flex justify-center bg-gradient-to-b from-background from-60% to-transparent pt-1.5 pb-4">
-        <span className="pointer-events-auto rounded-full bg-background px-3 py-1 text-[11.5px] font-medium text-foreground shadow-[0_0_0_1px_var(--border),0_2px_8px_-4px_rgb(0_0_0/0.2)]">
-          {label}
-        </span>
+        {scopeId ? (
+          <JumpToDate scopeId={scopeId} trigger={<button type="button" title="Jump to date" className="pointer-events-auto rounded-full bg-background px-3 py-1 text-[11.5px] font-medium text-foreground shadow-[0_0_0_1px_var(--border),0_2px_8px_-4px_rgb(0_0_0/0.2)] transition-colors hover:bg-accent">{label}</button>} />
+        ) : (
+          <span className="pointer-events-auto rounded-full bg-background px-3 py-1 text-[11.5px] font-medium text-foreground shadow-[0_0_0_1px_var(--border),0_2px_8px_-4px_rgb(0_0_0/0.2)]">{label}</span>
+        )}
       </div>
     );
   return (
@@ -533,6 +554,7 @@ export function MateThread({
   const shellWorking = useSessionStore((s) => s.work[mate.chatId] === "working");
   const hiddenKeys = useMatesUiStore((s) => s.hidden[mate.chatId]);
   const editedPrompts = useMatesUiStore((s) => s.edited[mate.chatId]);
+  const savedLines = savedKeys(useSavedStore((s) => s.items));
   const rows = React.useMemo(() => {
     const all = threadRows(turns, busy, shellWorking && !busy);
     // Deleted for the person (FR-9).
@@ -621,6 +643,11 @@ export function MateThread({
     forward: () => setForwarding({ from: bubble.side === "me" ? "You" : mate.name, text: bubble.text, chat: mate.chatId }),
     share: () => setSharing({ chat: mate.chatId, place: mate.name, lines: [{ id: bubble.key, author: bubble.side === "me" ? "You" : mate.name, text: bubble.text }] }),
     copyLink: () => copyMessageLink(mate.chatId, bubble.key),
+    saved: savedLines.has(savedKey(mate.chatId, bubble.key)),
+    save: bubble.turn.entryId
+      ? () =>
+          void useSavedStore.getState().toggle({ chatId: mate.chatId, line: bubble.key, text: bubble.text, author: bubble.side === "me" ? "you" : mate.id, at: bubble.at })
+      : undefined,
   });
   const scroller = React.useRef<HTMLDivElement>(null);
   const pinned = React.useRef(true);
@@ -719,8 +746,8 @@ export function MateThread({
         <div className="mx-auto flex max-w-3xl flex-col">
           {/* One section per day, so each day's label sticks only over its own messages (FR-11). */}
           {days.map((day) => (
-            <section key={day.key} className="flex flex-col">
-              {day.at !== null && <Divider label={dayLabel(day.at)} tone="day" />}
+            <section key={day.key} className="flex flex-col" data-day={day.at !== null ? startOfDay(day.at) : undefined}>
+              {day.at !== null && <Divider label={dayLabel(day.at)} tone="day" scopeId={scopeId} />}
               {day.rows.map((row) => {
             switch (row.kind) {
               case "day":

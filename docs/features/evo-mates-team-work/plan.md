@@ -64,10 +64,10 @@ time, `saved-page.tsx` and a sidebar row next to Threads (`roster.tsx`).
 
 ### 3.2 Search by message (FR-4 – FR-6, FR-8)
 
-- `search-query.ts` (window) parses the box into `{ words, phrases, from,
-  in, has, before, after, errors }` for hints and error text; the shell
-  parses the same grammar again (`mates/search.rs`, `parse_query`) so the
-  command takes the raw string. Both have tests on the same cases.
+- `search-query.ts` (window) parses the box into a `LineQuery` (`words`,
+  `phrases`, `from` and `in` as ids, `hasFile`, `hasLink`, `beforeMs`,
+  `afterMs`) and errors, with the window's mates and channels and its local
+  time; the shell takes that structure (one grammar, no second parser).
 - `mates_search_lines(query)`: resolve `from:` / `in:` against mates and
   channels (unknown → an error result), pick candidate chats (mates' and
   channels' chats, narrowed by `in:` and, when there are words, by

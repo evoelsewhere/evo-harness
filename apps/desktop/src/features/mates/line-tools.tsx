@@ -4,7 +4,7 @@
 
 import * as React from "react";
 import { listen } from "@tauri-apps/api/event";
-import { ArrowUpRightIcon, ForwardIcon, LinkIcon, MessagesSquareIcon, PinIcon, PinOffIcon, ReplyIcon, Share2Icon } from "lucide-react";
+import { ArrowUpRightIcon, BookmarkIcon, BookmarkMinusIcon, ForwardIcon, LinkIcon, MessagesSquareIcon, PinIcon, PinOffIcon, ReplyIcon, Share2Icon } from "lucide-react";
 import { firstMessageLink } from "./links-logic";
 import { reactionsFor } from "./reaction-answer";
 import type { Shared } from "./message-markup";
@@ -97,6 +97,8 @@ export function LineBar({
   onThread,
   onShare,
   onCopyLink,
+  saved = false,
+  onSave,
   question = false,
 }: {
   side: "start" | "end";
@@ -112,6 +114,9 @@ export function LineBar({
   onShare?(): void;
   /** Copy its link (FR-17). */
   onCopyLink?(): void;
+  /** Save it for later (evo-mates-team-work FR-1). */
+  saved?: boolean;
+  onSave?(): void;
   /** A question to the person: 👍 and 👎 first, "React to answer" (messaging FR-21). */
   question?: boolean;
 }) {
@@ -151,6 +156,11 @@ export function LineBar({
       <button type="button" aria-label={pinned ? "Unpin" : "Pin"} title={pinned ? "Unpin" : "Pin"} onClick={onPin} className={button}>
         {pinned ? <PinOffIcon className="size-3.5" /> : <PinIcon className="size-3.5" />}
       </button>
+      {onSave && (
+        <button type="button" aria-label={saved ? "Remove from saved" : "Save for later"} title={saved ? "Remove from saved" : "Save for later"} onClick={onSave} className={button}>
+          {saved ? <BookmarkMinusIcon className="size-3.5" /> : <BookmarkIcon className="size-3.5" />}
+        </button>
+      )}
       <button type="button" aria-label="Forward" title="Forward" onClick={onForward} className={button}>
         <ForwardIcon className="size-3.5" />
       </button>

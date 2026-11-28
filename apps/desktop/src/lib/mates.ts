@@ -1,6 +1,7 @@
 // The shell's mates commands (src-tauri/src/mates/; docs/features/evo-mates/plan.md 3.3).
 
 import { invoke } from "@tauri-apps/api/core";
+import type { LineQuery } from "@/features/mates/search-query";
 import type { MateAvatar } from "@/components/mate-face/mate-face";
 
 export type ApprovalMode = "ask" | "auto-edits" | "auto";
@@ -136,6 +137,8 @@ export const matesApi = {
     invoke<AgendaItem>("mates_agenda_add_checkin", { id, text, repeat }),
   /** Mates' conversations and channels whose words match (FR-76). */
   search: (query: string) => invoke<MessageHit[]>("mates_search", { query }),
+  /** Messages that match words and filters (evo-mates-team-work FR-4, FR-5). */
+  searchLines: (query: LineQuery) => invoke<LineHit[]>("mates_search_lines", { query }),
   /** Coming up and each mate's day so far, for Today (FR-73). */
   today: () => invoke<{ coming: AgendaItem[]; team: { mateId: string; replies: number; costUsd: number }[] }>("mates_today"),
   /** A chat's open questions and approvals (`engine_questions`): what Today's Needs you waits on (evo-mates-ui-v2 FR-26). */
@@ -179,6 +182,19 @@ export interface ChannelReaction {
 export interface KnowledgeFile {
   name: string;
   bytes: number;
+}
+
+/** A message that matches a search (evo-mates-team-work FR-4). */
+export interface LineHit {
+  chatId: string;
+  kind: "mate" | "channel";
+  /** The key it opens at: a bubble key or a channel entry id. */
+  line: string;
+  thread: string | null;
+  /** `you` or a mate's id. */
+  author: string;
+  snippet: string;
+  at: number;
 }
 
 /** A conversation whose words match a search (FR-76). */
@@ -477,6 +493,30 @@ export const linksApi = {
   set: (chat: string, root: string, change: { following?: boolean; resolved?: boolean }) =>
     invoke<void>("thread_set", { chat, root, following: change.following ?? null, resolved: change.resolved ?? null }),
   read: (chat: string, root: string) => invoke<void>("thread_read", { chat, root }),
+};
+
+// ── Saved messages (evo-mates-team-work FR-1 – FR-3) ──────────────────────
+
+/** A message the person saved for later. */
+export interface SavedItem {
+  id: string;
+  chatId: string;
+  /** The message's key in the window: a bubble key or a channel entry id. */
+  line: string;
+  /** The thread's root line, for a line in a thread. */
+  thread: string | null;
+  excerpt: string;
+  /** `you` or a mate's id. */
+  author: string;
+  saidMs: number;
+  savedMs: number;
+}
+
+export const savedApi = {
+  list: () => invoke<SavedItem[]>("saved_list"),
+  add: (item: { chatId: string; line: string; thread: string | null; excerpt: string; author: string; saidMs: number }) =>
+    invoke<SavedItem>("saved_add", { item }),
+  remove: (chat: string, line: string) => invoke<boolean>("saved_remove", { chat, line }),
 };
 
 // ── Team files (FR-20, FR-21, FR-27) ───────────────────────────────────────

@@ -18,7 +18,9 @@ import { BoardView } from "@/features/mates/board-view";
 import { CardSheet } from "@/features/mates/card-sheet";
 import { ChannelThreads } from "@/features/mates/channel-threads";
 import { ThreadsPage } from "@/features/mates/threads-page";
+import { SavedPage } from "@/features/mates/saved-page";
 import { watchThreads } from "@/stores/threads-store";
+import { watchSaved } from "@/stores/saved-store";
 import { useBoardStore, watchBoards } from "@/stores/board-store";
 import { ChannelHeader } from "@/features/mates/channel-header";
 import { MateConversation } from "@/features/mates/conversation";
@@ -77,7 +79,7 @@ function useBootstrap() {
       startChatScope();
       // Boards read again when they change (evo-mates-threads-board FR-8 – FR-15),
       // followed threads (FR-20); both stop with the window (board review #7).
-      stops.push(watchBoards(), watchThreads());
+      stops.push(watchBoards(), watchThreads(), watchSaved());
     }
     void (async () => {
       try {
@@ -192,6 +194,7 @@ function Conversation() {
   if (view.kind === "today" || view.kind === "empty") return <TodayPage />;
   if (view.kind === "files") return <FilesPage />;
   if (view.kind === "threads") return <ThreadsPage />;
+  if (view.kind === "saved") return <SavedPage />;
   if (!mate) return <MatesEmpty />;
   return (
     <div className="relative flex h-full min-h-0">

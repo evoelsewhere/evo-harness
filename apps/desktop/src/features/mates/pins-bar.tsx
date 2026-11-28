@@ -8,12 +8,34 @@ import { useMatesPrefs } from "@/stores/mates-prefs-store";
 
 const EMPTY: never[] = [];
 
-/** Scroll to the message whose element carries `data-key` or `data-entry` = `key`, and flash it. */
-export function jumpToMessage(key: string): boolean {
-  const el =
+/**
+ * Other keys a mate's reply may have now: its text split differently since
+ * the key was kept, so the turn's first reply (or heartbeat) bubble stands
+ * in (evo-mates-team-work FR-8).
+ */
+export function fallbackKeys(key: string): string[] {
+  const match = /^(.+):(reply|first):\d+$/.exec(key);
+  if (!match) return [];
+  return [`${match[1]}:reply:`, `${match[1]}:first:`];
+}
+
+/** The element of the message `key`, if it is on screen. */
+export function messageElement(key: string): Element | null {
+  const found =
     document.querySelector(`[data-key="${CSS.escape(key)}"] [data-bubble]`) ??
     document.querySelector(`[data-entry="${CSS.escape(key)}"] [data-bubble]`) ??
     document.querySelector(`[data-entry="${CSS.escape(key)}"]`);
+  if (found) return found;
+  for (const prefix of fallbackKeys(key)) {
+    const near = document.querySelector(`[data-key^="${CSS.escape(prefix)}"] [data-bubble]`);
+    if (near) return near;
+  }
+  return null;
+}
+
+/** Scroll to the message whose element carries `data-key` or `data-entry` = `key`, and flash it. */
+export function jumpToMessage(key: string): boolean {
+  const el = messageElement(key);
   if (!el) return false;
   el.scrollIntoView({ block: "center", behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
   el.classList.remove("mates-flash");

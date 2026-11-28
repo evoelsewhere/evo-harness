@@ -63,6 +63,7 @@ pub mod logs;
 pub mod mail;
 pub mod mates;
 pub mod plugin_ai;
+pub mod saved;
 pub mod settings;
 pub mod transcripts;
 pub mod usage;
@@ -177,6 +178,11 @@ pub const MIGRATIONS: &[Migration] = &[
         version: 21,
         name: "links",
         sql: include_str!("migrations/0021_links.sql"),
+    },
+    Migration {
+        version: 22,
+        name: "saved",
+        sql: include_str!("migrations/0022_saved.sql"),
     },
 ];
 

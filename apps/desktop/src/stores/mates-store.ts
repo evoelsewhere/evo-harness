@@ -36,6 +36,8 @@ export type MatesView =
   | { kind: "files" }
   /** The threads the person follows (evo-mates-threads-board FR-20). */
   | { kind: "threads" }
+  /** Messages saved for later (evo-mates-team-work FR-3). */
+  | { kind: "saved" }
   | { kind: "empty" };
 
 /** The mate panel's tabs. */
@@ -60,6 +62,7 @@ interface MatesStore {
   showToday(): void;
   showFiles(): void;
   showThreads(): void;
+  showSaved(): void;
   setPanelOpen(open: boolean): void;
   /** Open the panel at `tab`. */
   openPanel(tab: MatePanelTab): void;
@@ -220,6 +223,10 @@ export const useMatesStore = create<MatesStore>()((set, get) => ({
 
   showThreads() {
     set({ view: { kind: "threads" }, panelOpen: false });
+  },
+
+  showSaved() {
+    set({ view: { kind: "saved" }, panelOpen: false });
   },
 
   setPanelOpen(open) {

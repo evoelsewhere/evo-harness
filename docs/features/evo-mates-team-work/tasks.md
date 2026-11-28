@@ -14,13 +14,13 @@ Paths under `apps/desktop/src/` unless they start with `src-tauri/`,
 Done when: saving, Saved, search with filters and jump to date work; tests
 and shots pass.
 
-- [ ] T1 [FR-2, NFR-2] Migration 0022 `saved_items`, `crates/evo-store/src/saved.rs` with tests; `downgrade-0022.py` tested on a scratch copy
-- [ ] T2 [FR-1 – FR-3] Shell `saved_list` / `saved_add` / `saved_remove` and `mates://saved` — `src-tauri/src/mates/saved.rs`, `lib.rs`; window `stores/saved-store.ts`, ⋯ Save for later and the mark in `thread.tsx`, `channel-lines.tsx`; `saved-page.tsx`, sidebar row
-- [ ] T3 [FR-5] Tests first: query grammar in the window (`search-query.test.ts`) and the shell (`parse_query`)
-- [ ] T4 [FR-4, FR-5] Shell `mates_search_lines`: transcript reader for mates and channels, filters, snippets, cap — `src-tauri/src/mates/search.rs` with fixture tests
-- [ ] T5 [FR-4, FR-6, FR-8] Message rows, hints and keyboard in `message-hits.tsx`; `jumpToMessage` fallback
-- [ ] T6 [FR-7] `date-jump.ts` with tests; `jump-to-date.tsx` in the find bar and on the day label (conversation, channel, thread)
-- [ ] T7 [NFR-3, NFR-4] Fake IPC (saved, search lines); shots of Saved, search, hints, calendar at 1440/1000/720, light and dark, `--scan`
+- [x] T1 [FR-2, NFR-2] Migration 0022 `saved_items`, `crates/evo-store/src/saved.rs` with tests; `downgrade-0022.py` tested on a scratch copy
+- [x] T2 [FR-1 – FR-3] Shell `saved_list` / `saved_add` / `saved_remove` and `mates://saved` — `src-tauri/src/mates/saved.rs`, `lib.rs`; window `stores/saved-store.ts`, Save for later in the hover bar and the mark in `thread.tsx`, `channel-lines.tsx`; `saved-page.tsx`, sidebar row
+- [x] T3 [FR-5] Tests first: query grammar in the window (`search-query.test.ts`); the shell takes the parsed query (plan 3.2)
+- [x] T4 [FR-4, FR-5] Shell `mates_search_lines`: transcript reader for mates and channels, filters, snippets, cap — `src-tauri/src/mates/search.rs` with fixture tests
+- [x] T5 [FR-4, FR-6, FR-8] Message rows, hints and keyboard in `message-hits.tsx`; `jumpToMessage` fallback
+- [x] T6 [FR-7] `date-jump.ts` with tests; `jump-to-date.tsx` in the find bar and on the day label (conversation, channel)
+- [x] T7 [NFR-3, NFR-4] Fake IPC (saved, search lines); shots of Saved, search, hints, calendar at 1440/1000/720, light and dark, `--scan`
 
 ## Part B — who did what (merge on its own)
 
@@ -46,3 +46,9 @@ photos, files and links.
 | --- | --- | --- |
 | Gate A | spec accepted | Accepted by the product owner (owner away), 2026-11-29 |
 | Gate B | plan and tasks accepted | Accepted by the product owner (owner away), 2026-11-29 |
+| Part A store | `cargo test -p evo-store` (saved: one item per message, excerpt, cascade); `downgrade-0022.py` dry run, refusal with a `-wal`, apply, integrity on a scratch copy | passed (2026-11-29) |
+| Part A shell | `bun run test:shell` 880 pass (search: a mate's conversation as prompts and replies, a channel's lines and shares, filters, markup and snippets); clippy clean on the new files | passed (2026-11-29) |
+| Part A window | typecheck; `bun test` 567 pass (`search-query.test.ts`, `date-jump.test.ts`) | passed (2026-11-29) |
+| Part A shots | saved, search, search-hints, jump-date, saved-line, channel, mate at 1440/1000/720, light and dark, `--scan` empty; at 720 the sidebar is a rail, so search shows there through the quick switcher only | passed (2026-11-29) |
+| NFR-1 speed | search over 10,000 messages | not run (no large real data yet) |
+| Real app | saving, search and jump to date in the running app | not run |

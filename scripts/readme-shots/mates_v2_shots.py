@@ -130,6 +130,43 @@ def view_threads_page(page: Page) -> None:
     page.wait_for_timeout(800)
 
 
+def view_saved(page: Page) -> None:
+    page.get_by_role("button", name=re.compile(r"^Saved")).first.click()
+    page.wait_for_timeout(800)
+
+
+def view_search(page: Page) -> None:
+    box = page.get_by_role("textbox", name=re.compile(r"^Filter mates"))
+    if box.count() == 0:  # A narrow window keeps the sidebar a rail of faces.
+        return
+    box.click()
+    box.type("from:Kai has:link ")
+    page.wait_for_timeout(900)
+
+
+def view_search_hints(page: Page) -> None:
+    box = page.get_by_role("textbox", name=re.compile(r"^Filter mates"))
+    if box.count() == 0:  # A narrow window keeps the sidebar a rail of faces.
+        return
+    box.click()
+    box.type("from:")
+    page.wait_for_timeout(700)
+
+
+def view_saved_line(page: Page) -> None:
+    view_channel(page)
+    line = page.locator('[data-entry="k1"] [data-bubble]')
+    line.scroll_into_view_if_needed()
+    line.hover()
+    page.wait_for_timeout(500)
+
+
+def view_jump_date(page: Page) -> None:
+    view_channel(page)
+    page.locator("button[title=\"Jump to date\"]").last.click()
+    page.wait_for_timeout(700)
+
+
 def view_share(page: Page) -> None:
     view_channel(page)
     line = page.locator('[data-entry="k1"]')
@@ -236,6 +273,11 @@ VIEWS = {
     "threads-tab": view_threads_tab,
     "threads-page": view_threads_page,
     "share": view_share,
+    "saved": view_saved,
+    "search": view_search,
+    "search-hints": view_search_hints,
+    "jump-date": view_jump_date,
+    "saved-line": view_saved_line,
     "linked": view_linked,
     "question": view_question,
     "board-list": view_board_list,

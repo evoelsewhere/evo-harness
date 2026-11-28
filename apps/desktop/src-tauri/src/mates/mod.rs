@@ -18,6 +18,8 @@ pub mod board;
 pub mod computer;
 pub mod mentions;
 pub mod reactions;
+pub mod saved;
+pub mod search;
 pub mod link_preview;
 pub mod links;
 pub mod channels;

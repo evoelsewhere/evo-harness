@@ -263,6 +263,40 @@
     { chatId: "chan-research", root: "r9", rootExcerpt: "Two papers worth reading on build times.", following: true, resolved: false, replies: 3, lastMs: ago(60), lastAuthor: "rio", lastReadMs: ago(70), unread: true },
   ];
   h.threads_followed = () => THREADS;
+  // ── Saved messages and search by message (evo-mates-team-work FR-1 – FR-6) ──
+  const SAVED = [
+    { id: "sv1", chatId: "chan-launch", line: "k1", thread: null, excerpt: "Build is green on all three platforms. CHANGELOG.md has 14 entries under 4.14.", author: "kai", saidMs: ago(9), savedMs: ago(8) },
+    { id: "sv2", chatId: "chan-launch", line: "t2", thread: "k1", excerpt: "Added `linux-arm64` to the matrix. It builds in 6 min; the artifact is in the release draft.", author: "kai", saidMs: ago(6), savedMs: ago(5) },
+    { id: "sv3", chatId: "chat-rio", line: "r-old:reply:0", thread: null, excerpt: "Market sizes for the three regions are in market-sizes.csv; APAC grew fastest at 14%.", author: "rio", saidMs: day(2, 10, 12), savedMs: day(1, 9) },
+    { id: "sv4", chatId: "chat-ava", line: "a-plan:prompt", thread: null, excerpt: "Plan the 4.14 launch with the team: build, notes, screenshots, then the announcement.", author: "you", saidMs: day(3, 16, 40), savedMs: day(3, 16, 41) },
+  ];
+  h.saved_list = () => [...SAVED].sort((a, b) => b.savedMs - a.savedMs);
+  h.saved_add = ({ item }) => {
+    const row = { id: `sv${SAVED.length + 1}`, ...item, savedMs: Date.now() };
+    SAVED.push(row);
+    return row;
+  };
+  h.saved_remove = ({ chat, line }) => {
+    const at = SAVED.findIndex((s) => s.chatId === chat && s.line === line);
+    if (at >= 0) SAVED.splice(at, 1);
+    return at >= 0;
+  };
+  const LINES = [
+    { chatId: "chan-launch", kind: "channel", line: "k2", thread: null, author: "kai", snippet: "@you can you confirm the two beta links before Friday? The release docs are at https://example.com/docs/release", at: ago(3), file: false, link: true },
+    { chatId: "chan-launch", kind: "channel", line: "t2", thread: "k1", author: "kai", snippet: "Added `linux-arm64` to the matrix. It builds in 6 min; the artifact is in the release draft.", at: ago(6), file: true, link: false },
+    { chatId: "chan-launch", kind: "channel", line: "k1", thread: null, author: "kai", snippet: "Build is green on all three platforms. CHANGELOG.md has 14 entries under 4.14.", at: ago(9), file: true, link: false },
+    { chatId: "chat-rio", kind: "mate", line: "r-old:reply:0", thread: null, author: "rio", snippet: "Market sizes for the three regions are in market-sizes.csv; APAC grew fastest at 14%. Sources: https://example.org/apac", at: day(2, 10, 12), file: true, link: true },
+    { chatId: "chat-ava", kind: "mate", line: "a-plan:prompt", thread: null, author: "you", snippet: "Plan the 4.14 launch with the team: build, notes, screenshots, then the announcement.", at: day(3, 16, 40), file: false, link: false },
+  ];
+  h.mates_search_lines = ({ query }) =>
+    LINES.filter(
+      (l) =>
+        (!query.from.length || query.from.includes(l.author)) &&
+        (!query.in.length || query.in.includes(l.chatId)) &&
+        (!query.hasFile || l.file) &&
+        (!query.hasLink || l.link) &&
+        [...query.words, ...query.phrases].every((w) => l.snippet.toLowerCase().includes(w)),
+    ).map(({ file, link, ...hit }) => hit);
   h.threads_of = ({ chat }) => THREADS.filter((t) => t.chatId === chat);
   h.linked_of = ({ chat }) =>
     chat === "chan-launch" || chat === "chat-ava"

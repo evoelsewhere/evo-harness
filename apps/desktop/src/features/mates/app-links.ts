@@ -7,13 +7,13 @@ import { notify } from "@/features/notifications/notify";
 import { useBoardStore } from "@/stores/board-store";
 import { useChannelStore } from "@/stores/channel-store";
 import { useMatesStore } from "@/stores/mates-store";
-import { jumpToMessage } from "./pins-bar";
+import { jumpToMessage, messageElement } from "./pins-bar";
 import { messageLink } from "./links-logic";
 
 async function waitFor(line: string, ms = 4000): Promise<boolean> {
   const until = Date.now() + ms;
   while (Date.now() < until) {
-    if (document.querySelector(`[data-entry="${CSS.escape(line)}"], [data-key="${CSS.escape(line)}"]`)) return jumpToMessage(line);
+    if (messageElement(line)) return jumpToMessage(line);
     await new Promise((resolve) => setTimeout(resolve, 150));
   }
   return false;

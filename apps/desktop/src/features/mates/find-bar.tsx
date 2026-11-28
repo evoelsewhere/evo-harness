@@ -4,7 +4,8 @@
 // Shift+Enter step through the matches. Esc closes it and clears the marks.
 
 import * as React from "react";
-import { ChevronDownIcon, ChevronUpIcon, SearchIcon, XIcon } from "lucide-react";
+import { CalendarIcon, ChevronDownIcon, ChevronUpIcon, SearchIcon, XIcon } from "lucide-react";
+import { JumpToDate } from "./jump-to-date";
 import { useMatesUiStore } from "@/stores/mates-ui-store";
 import { findLabel, matchOffsets, stepMatch } from "./find";
 
@@ -143,6 +144,15 @@ export function FindBar({ scopeId, version }: { scopeId: string; version: unknow
       >
         <ChevronDownIcon className="size-4" />
       </button>
+      {/* Jump to date (evo-mates-team-work FR-7). */}
+      <JumpToDate
+        scopeId={scopeId}
+        trigger={
+          <button type="button" aria-label="Jump to date" title="Jump to date" className="flex size-7 items-center justify-center rounded-full text-muted-foreground hover:bg-muted hover:text-foreground">
+            <CalendarIcon className="size-3.5" />
+          </button>
+        }
+      />
       <button
         type="button"
         aria-label="Close find"

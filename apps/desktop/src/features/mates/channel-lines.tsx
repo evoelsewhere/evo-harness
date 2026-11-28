@@ -4,7 +4,7 @@
 // the channel's feed and its thread panel (evo-mates-threads-board FR-1).
 
 import * as React from "react";
-import { ArrowRightIcon, CheckIcon, ChevronRightIcon, Columns3Icon, Share2Icon } from "lucide-react";
+import { ArrowRightIcon, BookmarkIcon, CheckIcon, ChevronRightIcon, Columns3Icon, Share2Icon } from "lucide-react";
 import { openAppLink, openLinkPath } from "./app-links";
 import { answerDisplay } from "./reaction-answer";
 import { linkPlaces, splitLinks, type Place } from "./links-logic";
@@ -155,6 +155,9 @@ export interface LineActions {
   /** `#channel` and `@mate` as links, and a chat's place name (FR-17). */
   places?: Place[];
   placeOfChat?(chat: string): string | null;
+  /** Lines saved for later, and saving one (evo-mates-team-work FR-1). */
+  saved?: Set<string>;
+  save?(key: string, text: string, author: string): void;
 }
 export const LineContext = React.createContext<LineActions | null>(null);
 
@@ -387,6 +390,12 @@ function BubbleLine({ row, faceOf, names, folder }: { row: Extract<ChannelRow, {
             {!row.me && <NamedFiles text={row.text} root={root} />}
             {!row.me && <LinkCard text={row.text} />}
             <MessageLinkCard text={plain} placeOfChat={placeOfChat} onOpen={(path) => void openAppLink(path)} />
+            {actions?.saved?.has(row.key) && (
+              <span className={cn("mt-0.5 flex items-center gap-1 text-[11px] text-brand", row.me ? "mr-2" : "ml-2")}>
+                <BookmarkIcon aria-hidden className="size-3 fill-current" />
+                Saved
+              </span>
+            )}
             {actions?.answered?.has(row.key) && (
               <span className="mt-0.5 ml-2 rounded-full bg-muted px-2 py-px text-[11px] text-muted-foreground">Answered by reaction</span>
             )}
@@ -416,6 +425,8 @@ function BubbleLine({ row, faceOf, names, folder }: { row: Extract<ChannelRow, {
                 onThread={actions.openThread ? () => actions.openThread?.(row.alsoThread ?? row.key) : undefined}
                 onShare={actions.share ? () => actions.share?.(row.key) : undefined}
                 onCopyLink={actions.copyLink ? () => actions.copyLink?.(row.key) : undefined}
+                saved={Boolean(actions.saved?.has(row.key))}
+                onSave={actions.save ? () => actions.save?.(row.key, plain, row.author) : undefined}
                 question={Boolean(actions.questions?.has(row.key))}
               />
             )}

@@ -74,9 +74,11 @@ FR-13 – FR-16). Each part merges on its own.
 ### Part A — find and keep
 
 **FR-1 Save a message.** Every message bubble in a mate's conversation and
-every line in a channel or thread has **Save for later** in its hover bar's
-⋯ menu (and **Remove from saved** once saved). A saved message shows a small
-bookmark mark beside its time. Saving needs no other step.
+every line in a channel or thread has **Save for later** in its hover bar
+(and, in a mate's conversation, its right-click menu); **Remove from saved**
+once saved. A saved message shows a bookmark mark (beside the bubble in a
+conversation, "Saved" under a channel line). Saving needs no other step. A
+reply still being written can be saved once its turn is saved.
 
 **FR-2 What a saved item keeps.** The conversation (its chat), the
 message's key in the window (the bubble key or the channel entry id), an
@@ -91,8 +93,9 @@ name, the place (`#channel`, a mate's name, "Thread in #channel"), the
 excerpt, when it was said. A box filters by the excerpt's words; ✕ on a row
 removes it; a click opens the message (FR-8 behaviour: the conversation or
 thread opens scrolled to it and the message flashes). A message no longer
-there says so ("That message is not here any more") and offers Remove. The
-empty page says how to save.
+there says so ("That message is not here any more"); the person removes it
+from Saved. The empty page says how to save. A mate's conversation shows as
+"with Rio".
 
 **FR-4 Search by message.** The roster's search lists **messages** under the
 conversations it already finds: each with the author's face, the author, the
@@ -101,6 +104,10 @@ first. Up/Down move, Enter opens the selected one at the message. Searched:
 the person's and the mates' words in mates' conversations; channel and
 thread lines (members', the person's, shares). Not searched: tool output,
 hidden markup, heartbeat prompts, Evo Harness's chats, incognito chats.
+Message results replace the earlier one-row-per-conversation hits; with a
+filter in the box, only messages show (no mate or channel lists). The box
+lives in the full sidebar: a window narrow enough to fold the sidebar to a
+rail has the quick switcher instead (Later: filters there).
 
 **FR-5 Filters.** Typed into the same box, any order, combined with AND:
 
@@ -124,10 +131,10 @@ keyboard reachable (Tab completes the first).
 
 **FR-7 Jump to date.** A conversation's and a channel's find bar has a
 **Jump to date** button (calendar icon); the sticky day label is a button
-too. It opens a month calendar where days with messages are marked; picking
-a day scrolls to that day's first message, or the next day that has one
-(saying "Nothing on 12 Nov; showing 13 Nov"). Days after the last message
-are disabled. In a thread panel it applies to the thread.
+too. It opens a month calendar (Monday first) where days with messages are
+marked; picking a day scrolls to that day's first message, or the next day
+that has one (saying "Nothing on 12 Nov; showing 13 Nov."). Days after the
+last message are disabled. A thread panel has no day labels: not there.
 
 **FR-8 Opening a message.** Saved items and search results open with
 `message/<chat>/<key>` (threads-board FR-17): the conversation opens (or

@@ -29,6 +29,8 @@ import { useSessionStore } from "@/stores/session-store";
 import { channelRows, insertMention, mentionAt, openJob, type ChannelRow } from "./channel-rows";
 import { useMembers } from "./channel-header";
 import { FindBar } from "./find-bar";
+import { JumpToDate } from "./jump-to-date";
+import { startOfDay } from "./date-jump";
 import { MatePresenceFace } from "./presence-face";
 import { dayLabel } from "./thread-rows";
 import { useMatesUiStore } from "@/stores/mates-ui-store";
@@ -45,6 +47,7 @@ import { PinsBar } from "./pins-bar";
 import { useBoardStore } from "@/stores/board-store";
 import { channelsApi, matesApi } from "@/lib/mates";
 import { useMatesPrefs } from "@/stores/mates-prefs-store";
+import { savedKeys, useSavedStore } from "@/stores/saved-store";
 
 const EMPTY: never[] = [];
 
@@ -567,6 +570,7 @@ function QueuedBubble({ text, onUnsend }: { text: string; onUnsend(): void }) {
 export function ChannelView({ channel }: { channel: Channel }) {
   const members = useMembers(channel);
   const entries = useChannelStore((s) => s.entries[channel.chatId] ?? EMPTY);
+  const savedLines = savedKeys(useSavedStore((s) => s.items));
   const queued = useChannelStore((s) => s.queued[channel.chatId] ?? EMPTY);
   const shown = useEngineStore((s) => s.activeId === channel.chatId);
   const working = useSeats(channel, members, "working");
@@ -705,8 +709,16 @@ export function ChannelView({ channel }: { channel: Channel }) {
       placeOfChat,
       questions,
       answered,
+      // Saved for later (evo-mates-team-work FR-1): the line's time and thread from its entry.
+      saved: new Set([...savedLines].filter((k) => k.startsWith(`${channel.chatId} `)).map((k) => k.slice(channel.chatId.length + 1))),
+      save: (key, text, author) => {
+        const entry = useChannelStore.getState().entries[channel.chatId]?.find((e) => "id" in e && e.id === key);
+        const at = entry && "at" in entry && typeof entry.at === "number" ? entry.at : Date.now();
+        const thread = entry && "thread" in entry && typeof entry.thread === "string" ? entry.thread : null;
+        void useSavedStore.getState().toggle({ chatId: channel.chatId, line: key, thread, text, author: author === "person" ? "you" : author, at });
+      },
     }),
-    [reactions, pins, channel.id, channel.chatId, members, selecting, resolved, places, placeOfChat, questions, answered, answerByReaction],
+    [reactions, pins, channel.id, channel.chatId, members, selecting, resolved, places, placeOfChat, questions, answered, answerByReaction, savedLines],
   );
 
   React.useEffect(() => {
@@ -753,12 +765,14 @@ export function ChannelView({ channel }: { channel: Channel }) {
           </div>
         ) : (
           days.map((day) => (
-            <section key={day.key} className="flex flex-col">
+            <section key={day.key} className="flex flex-col" data-day={day.at !== null ? startOfDay(day.at) : undefined}>
               {day.at !== null && (
                 <div className="pointer-events-none sticky top-0 z-[5] -mb-1 flex justify-center bg-gradient-to-b from-background from-60% to-transparent pt-1.5 pb-4">
-                  <span className="rounded-full bg-background px-3 py-1 text-[11.5px] font-medium text-foreground shadow-[0_0_0_1px_var(--border),0_2px_8px_-4px_rgb(0_0_0/0.2)]">
-                    {dayLabel(day.at)}
-                  </span>
+                  {/* The day is a button: Jump to date (evo-mates-team-work FR-7). */}
+                  <JumpToDate
+                    scopeId={`channel-${channel.chatId}`}
+                    trigger={<button type="button" title="Jump to date" className="pointer-events-auto rounded-full bg-background px-3 py-1 text-[11.5px] font-medium text-foreground shadow-[0_0_0_1px_var(--border),0_2px_8px_-4px_rgb(0_0_0/0.2)] transition-colors hover:bg-accent">{dayLabel(day.at)}</button>}
+                  />
                 </div>
               )}
               {day.rows.map((row) => (
