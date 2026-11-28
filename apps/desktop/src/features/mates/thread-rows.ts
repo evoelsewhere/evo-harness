@@ -8,6 +8,7 @@ import { GREETING_PROMPT, type ReactionKind } from "@/lib/mates";
 import { picturesOf, sentFilesOf, splitMessage, type SentFile } from "./attachments";
 import { parsePrompt, type ReplyTo, type Shared } from "./message-markup";
 import { answerDisplay } from "./reaction-answer";
+import { HIDDEN_PROMPT_TAGS, isSilent } from "./hidden-prompts";
 
 export { GREETING_PROMPT };
 
@@ -256,18 +257,16 @@ const baseKey = (turn: Turn) => turn.entryId ?? turn.id;
 
 /** A turn the heartbeat started: the mate decides whether to write first (FR-64). */
 export function isHeartbeat(prompt: string): boolean {
-  return prompt.trimStart().startsWith("<evo-mates-heartbeat");
+  return prompt.trimStart().startsWith(HIDDEN_PROMPT_TAGS[0]);
 }
 
 /** A turn that woke a new mate to greet the person (FR-34). */
 export function isGreeting(prompt: string): boolean {
-  return prompt.trimStart().startsWith("<evo-mates-hello>");
+  return prompt.trimStart().startsWith(HIDDEN_PROMPT_TAGS[1]);
 }
 
 /** A reply that says nothing is worth saying (`NOTHING_TO_SAY`): never shown. */
-export function isSilent(text: string): boolean {
-  return text.trim().replace(/^[.`*]+|[.`*]+$/g, "").toUpperCase() === "NOTHING_TO_SAY";
-}
+export { isSilent };
 
 export function threadRows(turns: readonly Turn[], busy: boolean, retrying = false): Row[] {
   const rows: Row[] = [];

@@ -279,6 +279,8 @@
     { id: "sv4", chatId: "chat-ava", line: "a-plan:prompt", thread: null, excerpt: "Plan the 4.14 launch with the team: build, notes, screenshots, then the announcement.", author: "you", saidMs: day(3, 16, 40), savedMs: day(3, 16, 41) },
   ];
   // Cost on hover (evo-mates-team-work FR-9, FR-10).
+  h.mates_search_warm = () => null;
+  h.saved_rekey = () => 0;
   h.channels_from_chat = ({ input }) => h.channels_list()[0];
   h.mates_line_meta = ({ mate }) => ({ model: mate === "kai" ? "fast-coder-2" : "general-3", costUsd: 0.0042, durationMs: 12_400 });
   h.mates_cost_today = ({ place }) => (place === "chan-launch" || place === "c-launch" ? 0.31 : 0.0874);

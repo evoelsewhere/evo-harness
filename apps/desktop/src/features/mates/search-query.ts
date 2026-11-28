@@ -98,9 +98,12 @@ export function parseSearch(text: string, mates: Named[], channels: Named[], now
         else errors.push(`No mate called ${value}`);
       }
     } else if (key === "in") {
+      // An exact name wins over the start of one: `in:design` is the
+      // channel "design", not the mate "Designer Dan" (review of part A, #10).
       const channelWord = value.startsWith("#") ? value.slice(1) : null;
       const channel = channelNamed(channelWord ?? value, channels);
-      const mate = channelWord === null ? mateNamed(value, mates) : null;
+      const exactMate = channelWord === null ? mates.find((m) => m.name.toLowerCase() === value.toLowerCase()) : undefined;
+      const mate = exactMate ?? (channelWord === null && !channel ? mateNamed(value, mates) : null);
       if (mate) query.in.push(mate.chatId);
       else if (channel) query.in.push(channel.chatId);
       else errors.push(channelWord !== null ? `No channel called #${channelWord}` : `No mate or channel called ${value}`);

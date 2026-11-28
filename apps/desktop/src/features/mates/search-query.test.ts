@@ -42,6 +42,11 @@ describe("search filters", () => {
     expect(parseSearch("in:#launch", mates, channels).query.in).toEqual(["chat-c"]);
     expect(parseSearch("in:launch", mates, channels).query.in).toEqual(["chat-c"]);
     expect(parseSearch("in:#nope", mates, channels).errors).toEqual(["No channel called #nope"]);
+    // Review of part A, #10: an exact channel name wins over a mate's prefix.
+    const design = [{ id: "d", chatId: "chat-d", name: "Designer Dan" }];
+    const designChannel = [{ id: "cd", chatId: "chat-cd", name: "design" }];
+    expect(parseSearch("in:design", design, designChannel).query.in).toEqual(["chat-cd"]);
+    expect(parseSearch("in:desig", design, designChannel).query.in).toEqual(["chat-d"]);
   });
 
   test("dates: local midnight; before and after; bad dates", () => {

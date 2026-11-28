@@ -139,6 +139,10 @@ export const matesApi = {
   search: (query: string) => invoke<MessageHit[]>("mates_search", { query }),
   /** Messages that match words and filters (evo-mates-team-work FR-4, FR-5). */
   searchLines: (query: LineQuery) => invoke<LineHit[]>("mates_search_lines", { query }),
+  /** Read every conversation ahead of a search (the box got the focus; NFR-1). */
+  searchWarm: () => invoke<void>("mates_search_warm"),
+  /** Move a turn's saved lines to its new turn after Edit or Try again (review of part A, #9). */
+  savedRekey: (chat: string, from: string, to: string) => invoke<number>("saved_rekey", { chat, from, to }),
   /** A member's channel line: its seat turn's model, cost and time (evo-mates-team-work FR-9). */
   lineMeta: (channel: string, mate: string, at: number) =>
     invoke<{ model: string | null; costUsd: number; durationMs: number } | null>("mates_line_meta", { channel, mate, at }),

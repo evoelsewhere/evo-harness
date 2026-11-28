@@ -7,6 +7,7 @@ import type { Turn } from "@/features/chat";
 import type { ChannelEntry } from "@/lib/mates";
 import { isPicture, picturesOf, sentFilesOf, splitMessage } from "./attachments";
 import { parsePrompt } from "./message-markup";
+import { isHiddenPrompt, isSilent } from "./hidden-prompts";
 
 export interface SharedItem {
   /** A path, a data URL (a picture without a file) or a web address. */
@@ -61,14 +62,12 @@ function newestFirst(out: SharedMedia): SharedMedia {
   return { photos: sort(out.photos), files: sort(out.files), links: sort(out.links) };
 }
 
-const HIDDEN = /^\s*<evo-mates-(heartbeat|greet)/;
-
 /** A mate's conversation (FR-15): the person's attachments and links, the mate's files, pictures and links. */
 export function sharedOfTurns(turns: Turn[], mate: string): SharedMedia {
   const out = empty();
   for (const turn of turns) {
     const base = turn.entryId ?? turn.id;
-    if (!HIDDEN.test(turn.prompt)) {
+    if (!isHiddenPrompt(turn.prompt)) {
       const mine = { who: "you", at: turn.startedAt, key: `${base}:prompt` };
       const { text, files } = splitMessage(parsePrompt(turn.prompt).text);
       for (const image of turn.images ?? []) out.photos.push({ ...mine, src: image, name: "Picture" });
@@ -78,7 +77,7 @@ export function sharedOfTurns(turns: Turn[], mate: string): SharedMedia {
     const theirs = { who: mate, at: turn.endedAt ?? turn.startedAt, key: `${base}:reply:0` };
     for (const file of sentFilesOf(turn)) (isPicture(file.path) ? out.photos : out.files).push({ ...theirs, src: file.path, name: file.name || fileName(file.path), size: file.size });
     for (const picture of picturesOf(turn)) out.photos.push({ ...theirs, src: picture, name: "Picture" });
-    const said = turn.parts.flatMap((part) => (part.kind === "text" ? [part.text] : [])).join("\n");
+    const said = turn.parts.flatMap((part) => (part.kind === "text" && !isSilent(part.text) ? [part.text] : [])).join("\n");
     addLinks(out, said, theirs);
   }
   return newestFirst(out);

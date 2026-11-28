@@ -50,7 +50,7 @@ photos, files and links.
 | Part A shell | `bun run test:shell` 880 pass (search: a mate's conversation as prompts and replies, a channel's lines and shares, filters, markup and snippets); clippy clean on the new files | passed (2026-11-29) |
 | Part A window | typecheck; `bun test` 567 pass (`search-query.test.ts`, `date-jump.test.ts`) | passed (2026-11-29) |
 | Part A shots | saved, search, search-hints, jump-date, saved-line, channel, mate at 1440/1000/720, light and dark, `--scan` empty; at 720 the sidebar is a rail, so search shows there through the quick switcher only | passed (2026-11-29) |
-| NFR-1 speed | search over 10,000 messages | not run (no large real data yet) |
+| NFR-1 speed | `search_speed` (ignored test): 50 conversations, 10,000 messages, 3 tool calls of 2 KB each per turn; debug build: first search 1.30 s (reads and folds every transcript), next search 71 ms; the box warms the reading on focus, so a person's first search is the next one | passed for later searches (2026-11-29); the first, cold read is over 300 ms in a debug build, release not measured |
 | Real app | saving, search and jump to date in the running app | not run |
 | Part B window | typecheck; `bun test` 567 pass (`bubble-style.test.ts`: cost first, `<$0.001`, the day's cost; `channel-rows.test.ts`: a membership line starts its day) | passed (2026-11-29) |
 | Part B shell | `bun run test:shell` 882 pass (`costs.rs`: a line gets the piece of work that wrote it; `membership.rs`: each change is one line in order); clippy clean on the changed files | passed (2026-11-29) |
@@ -61,3 +61,7 @@ photos, files and links.
 | Part C shell | `bun run test:shell` 884 pass (`from_chat.rs`: names join and stay free, context oldest first and cut at a message); clippy clean on the new file | passed (2026-11-29) |
 | Part C shots | add-mate, shared-profile, shared-links, shared-channel at 1440/1000/720, light and dark, `--scan` empty; the new channel's "Started from" card is not shot (the fake shell does not make a channel) | passed (2026-11-29) |
 | Part C real app | Add a mate making the channel and its first line; Shared over a real conversation | not run |
+| Review A #1 – #6 | Shell `search::tests` 6 pass, from transcript files through the whole search (channel line by word, `đã GỬI` finds "Đã gửi", greeting and `NOTHING_TO_SAY` left out, `@Writer` no file, an older search stopped), `hidden_prompts_match_the_window` reads `hidden-prompts.ts`; store `an_edited_turn_carries_its_saved_lines`; saved commands async | passed (2026-11-29) |
+| Review A #7 – #10 | `loadEarlier` (all saved messages) when a hit, a saved message or a date is older than the 2,000 loaded; Enter waits for the current results; saved lines follow Edit and Try again (`saved_rekey`); deleted-for-me no results; thread lines open their thread; Tab, hint focus and exact `in:` names (`search-query.test.ts`); `hidden-prompts.test.ts` | passed (2026-11-29); `loadEarlier` and Enter not run in the real app |
+| Review A minor | the NUL character in `channel-view.tsx` is `\u0000`; `downgrade-0022.py` refuses a path that is not a file | passed (2026-11-29) |
+| Checks after review A | typecheck; `bun test` 572 pass; `bun run test:shell` 886 pass; clippy clean on the changed files; fmt | passed (2026-11-29) |

@@ -12,7 +12,8 @@ import { MateFace } from "@/components/mate-face/mate-face";
 import { formatRelative } from "@/lib/format";
 import { matesApi, type LineHit } from "@/lib/mates";
 import { useMatesStore } from "@/stores/mates-store";
-import { openAppLink } from "./app-links";
+import { openMessage } from "./app-links";
+import { useMatesUiStore } from "@/stores/mates-ui-store";
 import { isEmptyQuery, parseSearch, searchHints, type Hint } from "./search-query";
 
 /** Wait this long after the last key before searching. */
@@ -32,8 +33,19 @@ export function moveInHits(from: Element | null, delta: 1 | -1, box: HTMLInputEl
   return true;
 }
 
-/** Open the first result (Enter in the box). */
+/** Whether the shown results are the box's current query's (review of part A, #8). */
+let current = false;
+/** A search for the box's query is on its way. */
+let pending = false;
+/** Enter came before the current results: open the first when they land. */
+let openWhenReady = false;
+
+/** Open the first result (Enter in the box); before the results land, once they do. */
 export function openFirstHit(): boolean {
+  if (!current) {
+    openWhenReady = pending;
+    return pending;
+  }
   const first = document.querySelector<HTMLElement>(`#${HITS_ID} [data-search-hit]`);
   first?.click();
   return Boolean(first);
@@ -66,14 +78,17 @@ export function SearchHints({ query, onPick }: { query: string; onPick(value: st
   const hints = searchHints(query, mates.filter((m) => !m.hidden), channels.filter((c) => !c.hidden));
   if (!hints.length) return null;
   return (
-    <div className="flex flex-wrap gap-1 px-3 pt-1 pb-1.5" aria-label="Search filters">
+    <div data-search-hints className="flex flex-wrap gap-1 px-3 pt-1 pb-1.5" role="group" aria-label="Search filters">
       {hints.map((hint) => (
         <button
           key={hint.label}
           type="button"
-          // Keep the box focused: the hint completes it.
+          // A click keeps the box focused; Tab reaches the hints too (review of part A, #10).
           onMouseDown={(event) => event.preventDefault()}
-          onClick={() => onPick(hint.value)}
+          onClick={() => {
+            onPick(hint.value);
+            document.querySelector<HTMLInputElement>("[data-mates-search]")?.focus();
+          }}
           className="no-drag rounded-full bg-sidebar-accent/70 px-2 py-0.5 font-mono text-[11.5px] text-sidebar-foreground transition-colors hover:bg-sidebar-accent"
         >
           {hint.label}
@@ -93,24 +108,39 @@ export function MessageHits({ query }: { query: string }) {
   const mates = useMatesStore((s) => s.mates);
   const channels = useMatesStore((s) => s.channels);
   const [hits, setHits] = React.useState<LineHit[] | null>(null);
+  const hiddenKeys = useMatesUiStore((s) => s.hidden);
+  // Enter before the results: open the first as they land.
+  React.useEffect(() => {
+    if (hits === null || !openWhenReady) return;
+    openWhenReady = false;
+    requestAnimationFrame(() => document.querySelector<HTMLElement>(`#${HITS_ID} [data-search-hit]`)?.click());
+  }, [hits]);
   const parsed = React.useMemo(() => parseSearch(query, mates, channels), [query, mates, channels]);
   const asked = !isEmptyQuery(parsed.query) && (parsed.filtered || query.trim().length >= 2);
   const key = JSON.stringify(parsed.query);
 
   React.useEffect(() => {
-    if (!asked || parsed.errors.length) {
-      setHits(null);
-      return;
-    }
+    // The last query's results never answer this one (review of part A, #8).
+    setHits(null);
+    current = false;
+    openWhenReady = false;
+    pending = asked && !parsed.errors.length;
+    if (!pending) return;
     let gone = false;
     const timer = window.setTimeout(() => {
       void matesApi
         .searchLines(JSON.parse(key))
-        .then((found) => !gone && setHits(found))
-        .catch(() => !gone && setHits([]));
+        .catch((): LineHit[] => [])
+        .then((found) => {
+          if (gone) return;
+          setHits(found);
+          current = true;
+          pending = false;
+        });
     }, DEBOUNCE_MS);
     return () => {
       gone = true;
+      pending = false;
       window.clearTimeout(timer);
     };
     // `key` stands for the query.
@@ -130,7 +160,9 @@ export function MessageHits({ query }: { query: string }) {
     );
   if (!asked || hits === null) return null;
   const needles = [...parsed.query.phrases, ...parsed.query.words];
-  const rows = hits.flatMap((hit) => {
+  // Deleted for the person (messaging FR-9): never a result (review of part A, #9).
+  const shown = hits.filter((hit) => !hiddenKeys[hit.chatId]?.includes(hit.line));
+  const rows = shown.flatMap((hit) => {
     const mate = hit.kind === "mate" ? mates.find((m) => m.chatId === hit.chatId) : undefined;
     const channel = hit.kind === "channel" ? channels.find((c) => c.chatId === hit.chatId) : undefined;
     if (!mate && !channel) return [];
@@ -151,7 +183,7 @@ export function MessageHits({ query }: { query: string }) {
               <button
                 type="button"
                 data-search-hit
-                onClick={() => void openAppLink(`message/${hit.chatId}/${hit.line}`)}
+                onClick={() => void openMessage(hit.chatId, hit.line, hit.thread)}
                 onKeyDown={(event) => {
                   if (event.key === "ArrowDown" || event.key === "ArrowUp") {
                     event.preventDefault();

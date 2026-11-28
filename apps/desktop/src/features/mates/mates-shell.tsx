@@ -414,8 +414,15 @@ export function MatesSidebar({ titleBar, form, forced }: { titleBar: React.React
               ref={search}
               value={query}
               onChange={(event) => setQuery(event.target.value)}
-              onFocus={() => setSearching(true)}
-              onBlur={() => setSearching(false)}
+              onFocus={() => {
+                setSearching(true);
+                // Read the conversations ahead of the first search (NFR-1).
+                void matesApi.searchWarm().catch(() => undefined);
+              }}
+              onBlur={(event) => {
+                // Tab may go on to the hints: they stay while the focus is on them.
+                if (!(event.relatedTarget as Element | null)?.closest?.("[data-search-hints]")) setSearching(false);
+              }}
               data-mates-search
               onKeyDown={(event) => {
                 if (event.key === "Escape") {
@@ -426,8 +433,8 @@ export function MatesSidebar({ titleBar, form, forced }: { titleBar: React.React
                   if (moveInHits(null, 1, search.current)) event.preventDefault();
                 } else if (event.key === "Enter") {
                   if (openFirstHit()) event.preventDefault();
-                } else if (event.key === "Tab" && !event.shiftKey) {
-                  // Tab completes the first hint (FR-6).
+                } else if (event.key === "Tab" && !event.shiftKey && query.trim()) {
+                  // Tab completes the first hint (FR-6); in an empty box it moves on (NFR-3).
                   const hint = firstHint(query);
                   if (hint) {
                     event.preventDefault();
@@ -467,7 +474,16 @@ export function MatesSidebar({ titleBar, form, forced }: { titleBar: React.React
           <RailLists />
         ) : (
           <>
-            {searching && <SearchHints query={query} onPick={setQuery} />}
+            {searching && (
+              <div
+                onBlur={(event) => {
+                  const next = event.relatedTarget as Element | null;
+                  if (!next?.closest?.("[data-search-hints]") && !next?.matches?.("[data-mates-search]")) setSearching(false);
+                }}
+              >
+                <SearchHints query={query} onPick={setQuery} />
+              </div>
+            )}
             {!query && <HomeRows />}
             {filtered ? <MessageHits query={query} /> : <FullLists query={query} />}
           </>

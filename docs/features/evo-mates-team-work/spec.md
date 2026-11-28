@@ -119,8 +119,10 @@ rail has the quick switcher instead (Later: filters there).
 | `has:link` | with a web link (`http://` or `https://`) |
 | `before:2026-11-20` / `after:2026-11-01` | said before that day / on or after that day (local time); also `before:today`, `after:yesterday` |
 
-Remaining words must all appear (case-insensitive; a quoted phrase must
-appear as written). A filter with an unknown name or value ("from:Nobody")
+Remaining words must all appear, matched without case or accents
+(`da gui` and `đã` find "Đã gửi"); a quoted phrase must appear as written,
+case and accents aside. An exact mate or channel name wins over the start
+of another's (`in:design` is the channel "design", not "Designer Dan"). A filter with an unknown name or value ("from:Nobody")
 says so under the box ("No mate called Nobody") and returns nothing rather
 than ignoring it. Filters alone (no words) list the newest matching messages.
 
@@ -279,6 +281,15 @@ docs.
 
 - 2026-11-29 — Written from the backlog's Train 4 (T3 – T8) on the product
   owner's instruction; Gate A accepted by the product owner (owner away).
+- 2026-11-29 — Product owner review of part A: channel lines found by
+  words (the per-chat body skipped them); words fold case and accents in
+  Rust; greeting prompts and silent replies never results; `has:file`
+  counts attachments, never `@mentions`; each chat read once until it
+  changes, a newer search stops an older one, the box warms the reading on
+  focus; a hit or date older than the 2,000 loaded messages loads the rest;
+  Enter waits for the current results; saved lines follow Edit and Try
+  again; deleted-for-me messages are no results; a thread line opens its
+  thread at once; Tab in an empty box moves on, hints take the focus.
 - 2026-11-29 — Built in three parts (A 14175934, B 03b30ae1, C); the
   deviations found while building are written into FR-1, FR-3, FR-4, FR-7,
   FR-9, FR-11, FR-13 and FR-15.

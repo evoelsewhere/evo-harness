@@ -1,12 +1,14 @@
 // Jump to a date (docs/features/evo-mates-team-work/spec.md, FR-7): a month
 // calendar over a conversation or a channel. Days with messages carry a
 // dot; days after the last message are off. Picking a day scrolls to its
-// first message, or to the next day that has one, and says so.
+// first message, or to the next day that has one, and says so. In a mate's
+// conversation, a day older than what is loaded loads the older messages.
 
 import * as React from "react";
 import { ChevronLeftIcon, ChevronRightIcon } from "lucide-react";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { notify } from "@/features/notifications/notify";
+import { useEngineStore } from "@/stores/engine-store";
 import { cn } from "@/lib/utils";
 import { monthCells, movedNote, startOfDay, targetDay } from "./date-jump";
 
@@ -123,10 +125,20 @@ export function JumpToDate({ scopeId, trigger }: { scopeId: string; trigger: Rea
           days={days}
           onPick={(picked) => {
             setOpen(false);
-            const target = targetDay(days, picked);
-            if (!target) return;
-            scrollToDay(scopeId, target.day);
-            if (target.moved) notify({ source: "mates", title: movedNote(picked, target.day), body: "", system: false });
+            void (async () => {
+              let known = days;
+              // Older than what the window loaded: load the rest first (review of part A, #7).
+              const chat = scopeId.startsWith("thread-") ? scopeId.slice("thread-".length) : null;
+              const earliest = known.length ? Math.min(...known) : null;
+              if (chat && (earliest === null || startOfDay(picked) < earliest) && (await useEngineStore.getState().loadEarlier(chat))) {
+                await new Promise((resolve) => setTimeout(resolve, 400));
+                known = daysIn(scopeId);
+              }
+              const target = targetDay(known, picked);
+              if (!target) return;
+              scrollToDay(scopeId, target.day);
+              if (target.moved) notify({ source: "mates", title: movedNote(picked, target.day), body: "", system: false });
+            })();
           }}
         />
       </PopoverContent>

@@ -6,11 +6,18 @@
 //!
 //! A mate's conversation gives the person's messages (`<entry>:prompt`) and
 //! the mate's reply to each (`<prompt entry>:reply:0`, all its words of that
-//! turn); heartbeat and greeting prompts, tool output and our markup are
-//! left out. A channel gives its `message` and `share` lines (the entry's
-//! id), in threads too.
+//! turn); heartbeat and greeting prompts, silent replies, tool output and
+//! our markup are left out. A channel gives its `message` and `share` lines
+//! (the entry's id), in threads too.
+//!
+//! Words match in Rust on a folded text (Unicode lower case, accents off, so
+//! `da gui` finds "Đã gửi"); each chat's messages are read once and kept
+//! until its transcript changes (NFR-1); a newer search stops an older one.
 
-use std::collections::HashSet;
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -20,6 +27,10 @@ use crate::db::Db;
 
 /// The most messages one search returns.
 pub const LIMIT: usize = 50;
+
+/// Prompts the person did not type; the window's `hidden-prompts.ts` has the
+/// same list (a test below reads it).
+pub const HIDDEN_PROMPTS: [&str; 2] = ["<evo-mates-heartbeat", "<evo-mates-hello>"];
 
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
@@ -60,6 +71,37 @@ pub struct Unit {
     pub text: String,
     pub at: i64,
     pub has_file: bool,
+    /// `text` folded for matching.
+    pub folded: String,
+}
+
+impl Unit {
+    fn new(line: String, thread: Option<String>, author: String, text: String, at: i64, has_file: bool) -> Self {
+        let folded = fold(&text);
+        Unit { line, thread, author, text, at, has_file, folded }
+    }
+}
+
+/// `text` for matching: Unicode lower case with Latin accents taken off
+/// (Vietnamese included: `Đã gửi` → `da gui`).
+pub fn fold(text: &str) -> String {
+    text.chars().flat_map(char::to_lowercase).map(unaccent).collect()
+}
+
+fn unaccent(c: char) -> char {
+    const GROUPS: [(&str, char); 7] = [
+        ("àáạảãâầấậẩẫăằắặẳẵäåāą", 'a'),
+        ("èéẹẻẽêềếệểễëēęě", 'e'),
+        ("ìíịỉĩïîī", 'i'),
+        ("òóọỏõôồốộổỗơờớợởỡöøō", 'o'),
+        ("ùúụủũưừứựửữüûū", 'u'),
+        ("ỳýỵỷỹÿ", 'y'),
+        ("đ", 'd'),
+    ];
+    if c.is_ascii() {
+        return c;
+    }
+    GROUPS.iter().find(|(set, _)| set.contains(c)).map_or(c, |(_, base)| *base)
 }
 
 fn str_of<'a>(value: &'a Value, key: &str) -> Option<&'a str> {
@@ -71,7 +113,7 @@ fn main_chain(state: &Value) -> Vec<&Value> {
     let Some(entries) = state.get("entries").and_then(Value::as_array) else {
         return Vec::new();
     };
-    let by_id: std::collections::HashMap<&str, &Value> = entries.iter().filter_map(|e| Some((str_of(e, "id")?, e))).collect();
+    let by_id: HashMap<&str, &Value> = entries.iter().filter_map(|e| Some((str_of(e, "id")?, e))).collect();
     let mut chain = Vec::new();
     let mut next = state.pointer("/lanes/main").and_then(Value::as_str);
     while let Some(id) = next {
@@ -146,29 +188,50 @@ pub fn plain_prompt(text: &str) -> String {
 }
 
 /// A prompt the person did not type (FR-64 heartbeats, FR-34 greetings).
-fn is_hidden_prompt(text: &str) -> bool {
+pub fn is_hidden_prompt(text: &str) -> bool {
     let start = text.trim_start();
-    start.starts_with("<evo-mates-heartbeat") || start.starts_with("<evo-mates-greet")
+    HIDDEN_PROMPTS.iter().any(|tag| start.starts_with(tag))
 }
 
-/// Whether the person's message names files (`@path` lines).
-fn names_files(text: &str) -> bool {
-    text.lines().any(|line| {
-        let line = line.trim();
-        line.len() > 1 && line.starts_with('@') && (line.contains('/') || line.contains('\\') || line.contains('.'))
-    })
+/// A reply that says nothing (`NOTHING_TO_SAY`, FR-66).
+pub fn is_silent(text: &str) -> bool {
+    text.trim().trim_matches(|c| matches!(c, '.' | '`' | '*')).eq_ignore_ascii_case("NOTHING_TO_SAY")
+}
+
+/// Whether a `@ref` names a file: a folder in it, or one word with an
+/// extension (`attachments.ts`, `looksLikePath`).
+fn looks_like_path(reference: &str) -> bool {
+    reference.contains('/') || reference.contains('\\') || (!reference.contains(char::is_whitespace) && reference.rsplit_once('.').is_some_and(|(stem, ext)| !stem.is_empty() && (1..=8).contains(&ext.len()) && ext.chars().all(|c| c.is_ascii_alphanumeric())))
+}
+
+/// The person's message split as the window splits it (`splitMessage`):
+/// its words and the files attached as trailing `@path` lines. `@Writer …`
+/// is a mention, never a file.
+pub fn split_attachments(text: &str) -> (String, Vec<String>) {
+    let mut lines: Vec<&str> = text.trim_end().lines().collect();
+    let mut files = Vec::new();
+    while let Some(last) = lines.last().map(|l| l.trim()) {
+        let Some(reference) = last.strip_prefix('@').filter(|r| !r.is_empty() && looks_like_path(r)) else { break };
+        files.insert(0, reference.to_string());
+        lines.pop();
+    }
+    (lines.join("\n").trim().to_string(), files)
 }
 
 /// A mate's conversation as messages (FR-4).
 pub fn units_of_mate(state: &Value, mate: &str) -> Vec<Unit> {
     let mut units: Vec<Unit> = Vec::new();
-    // The open turn: its prompt's key, and the reply gathered so far.
+    // The open turn: its prompt's key and whether the prompt was hidden; the
+    // reply gathered so far (text, has_file, at).
     let mut turn: Option<(String, bool)> = None;
-    let mut reply: Option<Unit> = None;
-    let flush = |reply: &mut Option<Unit>, units: &mut Vec<Unit>| {
-        if let Some(unit) = reply.take().filter(|u| !u.text.trim().is_empty() || u.has_file) {
-            units.push(unit);
+    let mut reply: Option<(String, bool, i64)> = None;
+    let flush = |turn: &Option<(String, bool)>, reply: &mut Option<(String, bool, i64)>, units: &mut Vec<Unit>| {
+        let (Some((base, hidden)), Some((text, has_file, at))) = (turn, reply.take()) else { return };
+        if text.trim().is_empty() && !has_file {
+            return;
         }
+        let line = format!("{base}:{}:0", if *hidden { "first" } else { "reply" });
+        units.push(Unit::new(line, None, mate.to_string(), text, at, has_file));
     };
     for entry in main_chain(state) {
         if str_of(entry, "type") != Some("message") {
@@ -179,51 +242,45 @@ pub fn units_of_mate(state: &Value, mate: &str) -> Vec<Unit> {
         let id = str_of(entry, "id").unwrap_or_default().to_string();
         match str_of(message, "role") {
             Some("user") => {
-                flush(&mut reply, &mut units);
+                flush(&turn, &mut reply, &mut units);
                 let (raw, picture) = content_text(message.get("content").unwrap_or(&Value::Null));
                 if is_hidden_prompt(&raw) {
                     turn = Some((id, true));
                     continue;
                 }
-                let text = plain_prompt(&raw);
-                let has_file = picture || names_files(&text);
-                turn = Some((id.clone(), false));
+                let (text, files) = split_attachments(&plain_prompt(&raw));
+                let has_file = picture || !files.is_empty();
                 if !text.is_empty() || has_file {
-                    units.push(Unit { line: format!("{id}:prompt"), thread: None, author: "you".into(), text, at, has_file });
+                    units.push(Unit::new(format!("{id}:prompt"), None, "you".into(), text, at, has_file));
                 }
+                turn = Some((id, false));
             }
             Some("assistant") => {
-                let Some((base, hidden)) = &turn else { continue };
-                let (text, picture) = content_text(message.get("content").unwrap_or(&Value::Null));
-                let unit = reply.get_or_insert_with(|| Unit {
-                    line: format!("{base}:{}:0", if *hidden { "first" } else { "reply" }),
-                    thread: None,
-                    author: mate.to_string(),
-                    text: String::new(),
-                    at,
-                    has_file: false,
-                });
-                if !text.trim().is_empty() {
-                    if !unit.text.is_empty() {
-                        unit.text.push('\n');
-                    }
-                    unit.text.push_str(text.trim());
+                if turn.is_none() {
+                    continue;
                 }
-                unit.has_file |= picture;
-                unit.at = unit.at.max(at);
+                let (text, picture) = content_text(message.get("content").unwrap_or(&Value::Null));
+                let open = reply.get_or_insert_with(|| (String::new(), false, at));
+                let words = text.trim();
+                if !words.is_empty() && !is_silent(words) {
+                    if !open.0.is_empty() {
+                        open.0.push('\n');
+                    }
+                    open.0.push_str(words);
+                }
+                open.1 |= picture;
+                open.2 = open.2.max(at);
             }
             Some("toolResult") => {
                 let sent = str_of(message, "toolName") == Some("send_file") && message.get("isError").and_then(Value::as_bool) != Some(true);
-                if sent {
-                    if let Some(unit) = reply.as_mut() {
-                        unit.has_file = true;
-                    }
+                if let (true, Some(open)) = (sent, reply.as_mut()) {
+                    open.1 = true;
                 }
             }
             _ => {}
         }
     }
-    flush(&mut reply, &mut units);
+    flush(&turn, &mut reply, &mut units);
     units
 }
 
@@ -240,31 +297,33 @@ pub fn units_of_channel(state: &Value) -> Vec<Unit> {
         .filter_map(|data| {
             let kind = str_of(data, "kind")?;
             let id = str_of(data, "id")?.to_string();
-            let files = data.get("files").and_then(Value::as_array).is_some_and(|f| !f.is_empty());
+            let given = data.get("files").and_then(Value::as_array).is_some_and(|f| !f.is_empty());
             let thread = str_of(data, "thread").map(str::to_string);
             let at = data.get("at").and_then(Value::as_i64).unwrap_or(0);
-            let (author, text) = match kind {
-                "message" => (str_of(data, "author")?, str_of(data, "text").unwrap_or_default()),
-                "share" => (str_of(data, "by")?, str_of(data, "text").unwrap_or_default()),
+            let raw = str_of(data, "text").unwrap_or_default();
+            let author = match kind {
+                "message" => str_of(data, "author")?,
+                "share" => str_of(data, "by")?,
                 _ => return None,
             };
             let author = if author == "person" || author == "you" { "you" } else { author };
-            let text = if author == "you" { plain_prompt(text) } else { text.to_string() };
-            Some(Unit { line: id, thread, author: author.to_string(), text, at, has_file: files || names_files(text_lines(data)) })
+            let (text, attached) = if author == "you" && kind == "message" { split_attachments(&plain_prompt(raw)) } else { (raw.to_string(), Vec::new()) };
+            Some(Unit::new(id, thread, author.to_string(), text, at, given || !attached.is_empty()))
         })
         .collect()
-}
-
-fn text_lines(data: &Value) -> &str {
-    str_of(data, "text").unwrap_or_default()
 }
 
 fn has_link(text: &str) -> bool {
     text.contains("http://") || text.contains("https://")
 }
 
-/// Whether `unit` is one the query wants.
-pub fn matches(unit: &Unit, query: &LineQuery) -> bool {
+/// The words and phrases of a query, folded.
+fn needles(query: &LineQuery) -> Vec<String> {
+    query.phrases.iter().chain(query.words.iter()).map(|n| fold(n.trim())).filter(|n| !n.is_empty()).collect()
+}
+
+/// Whether `unit` is one the query wants (`needles` folded).
+pub fn matches(unit: &Unit, query: &LineQuery, needles: &[String]) -> bool {
     if !query.from.is_empty() && !query.from.iter().any(|f| f == &unit.author) {
         return false;
     }
@@ -277,20 +336,21 @@ pub fn matches(unit: &Unit, query: &LineQuery) -> bool {
     if query.before_ms.is_some_and(|before| unit.at >= before) || query.after_ms.is_some_and(|after| unit.at < after) {
         return false;
     }
-    let lower = unit.text.to_lowercase();
-    query.words.iter().all(|w| lower.contains(&w.to_lowercase())) && query.phrases.iter().all(|p| lower.contains(&p.to_lowercase()))
+    needles.iter().all(|n| unit.folded.contains(n.as_str()))
 }
 
-/// About 140 characters of `text` on one line, around the first of `needles`.
+/// About 140 characters of `text` on one line, around the first of `needles` (folded).
 pub fn snippet(text: &str, needles: &[String]) -> String {
     let flat: Vec<char> = text.split_whitespace().collect::<Vec<_>>().join(" ").chars().collect();
-    let lower: String = flat.iter().collect::<String>().to_lowercase();
+    // Folding keeps one char per char, so positions line up.
+    let folded: Vec<char> = flat.iter().map(|c| c.to_lowercase().next().map_or(*c, unaccent)).collect();
     let at = needles
         .iter()
-        .filter(|n| !n.is_empty())
-        .filter_map(|n| lower.find(&n.to_lowercase()))
+        .filter_map(|n| {
+            let n: Vec<char> = n.chars().collect();
+            (!n.is_empty()).then(|| folded.windows(n.len()).position(|w| w == n.as_slice())).flatten()
+        })
         .min()
-        .map(|byte| lower[..byte].chars().count())
         .unwrap_or(0);
     let start = at.saturating_sub(50);
     let end = (start + 140).min(flat.len());
@@ -304,94 +364,115 @@ pub fn snippet(text: &str, needles: &[String]) -> String {
     out
 }
 
-/// A conversation to search: its chat, `mate` or `channel`, the mate whose
-/// conversation it is, and its transcript.
+/// A conversation to search: its chat, `mate` or `channel`, and the mate
+/// whose conversation it is.
+#[derive(Debug, Clone)]
 pub struct Place {
     pub chat: String,
     pub kind: String,
     pub mate: Option<String>,
-    pub state: Value,
 }
 
-/// The newest [`LIMIT`] matches across `places`.
-pub fn search(places: &[Place], query: &LineQuery) -> Vec<LineHit> {
-    let needles: Vec<String> = query.phrases.iter().chain(query.words.iter()).cloned().collect();
+/// Each chat's messages, kept until its transcript's stamp changes (NFR-1).
+/// Per chat: its transcript's stamp and its messages.
+type Kept = HashMap<String, (String, Arc<Vec<Unit>>)>;
+static CACHE: Mutex<Option<Kept>> = Mutex::new(None);
+/// The newest search: an older one stops at its next conversation.
+static GENERATION: AtomicU64 = AtomicU64::new(0);
+
+/// `place`'s messages, read from `dir` once per transcript change.
+fn units_of(dir: &Path, place: &Place) -> Arc<Vec<Unit>> {
+    let Ok(path) = evo_store::transcripts::path_in(dir, &place.chat) else {
+        return Arc::default();
+    };
+    let Some(stamp) = evo_store::transcripts::stamp(&path) else {
+        return Arc::default();
+    };
+    if let Some((kept, units)) = CACHE.lock().ok().and_then(|c| c.as_ref().and_then(|m| m.get(&place.chat).cloned())) {
+        if kept == stamp {
+            return units;
+        }
+    }
+    let state: Option<Value> = evo_store::transcripts::read_state(&path, &place.chat).ok().flatten().and_then(|text| serde_json::from_str(&text).ok());
+    let units = Arc::new(match (state, &place.mate) {
+        (Some(state), Some(mate)) => units_of_mate(&state, mate),
+        (Some(state), None) => units_of_channel(&state),
+        (None, _) => Vec::new(),
+    });
+    if let Ok(mut cache) = CACHE.lock() {
+        cache.get_or_insert_with(HashMap::new).insert(place.chat.clone(), (stamp, units.clone()));
+    }
+    units
+}
+
+/// The newest [`LIMIT`] matches across `places`, read from `dir`; `None`
+/// when a newer search (`generation`) started meanwhile.
+pub fn search_in(dir: &Path, places: &[Place], query: &LineQuery, generation: u64) -> Option<Vec<LineHit>> {
+    let needles = needles(query);
     let mut hits: Vec<LineHit> = Vec::new();
-    for Place { chat, kind, mate, state } in places {
-        let units = match mate {
-            Some(mate) => units_of_mate(state, mate),
-            None => units_of_channel(state),
-        };
-        for unit in units.into_iter().filter(|u| matches(u, query)) {
+    for place in places.iter().filter(|p| query.within.is_empty() || query.within.contains(&p.chat)) {
+        if GENERATION.load(Ordering::SeqCst) != generation {
+            return None;
+        }
+        for unit in units_of(dir, place).iter().filter(|u| matches(u, query, &needles)) {
             hits.push(LineHit {
-                chat_id: chat.clone(),
-                kind: kind.clone(),
+                chat_id: place.chat.clone(),
+                kind: place.kind.clone(),
                 snippet: snippet(&unit.text, &needles),
-                line: unit.line,
-                thread: unit.thread,
-                author: unit.author,
+                line: unit.line.clone(),
+                thread: unit.thread.clone(),
+                author: unit.author.clone(),
                 at: unit.at,
             });
         }
     }
     hits.sort_by_key(|hit| std::cmp::Reverse(hit.at));
     hits.truncate(LIMIT);
-    hits
+    Some(hits)
 }
 
-/// Chats whose searchable words hold every word and phrase (a first filter).
-fn chats_with_words(conn: &evo_store::rusqlite::Connection, needles: &[String]) -> Result<HashSet<String>, evo_store::DbError> {
-    let mut sql = "SELECT chat_id FROM chat_search WHERE 1 = 1".to_string();
-    for i in 1..=needles.len() {
-        sql.push_str(&format!(" AND body LIKE ?{i} ESCAPE '\\'"));
-    }
-    let mut stmt = conn.prepare(&sql)?;
-    let patterns: Vec<String> = needles
+/// Start a search: its generation, which stops every older one.
+pub fn next_generation() -> u64 {
+    GENERATION.fetch_add(1, Ordering::SeqCst) + 1
+}
+
+/// Every place's mates and channels, for a search.
+fn places_of(app: &AppHandle) -> Result<Vec<Place>, String> {
+    let (mates, channels) = app.state::<Db>().with(|conn| Ok((evo_store::mates::list_mates(conn)?, evo_store::channels::list_channels(conn)?)))?;
+    Ok(mates
         .iter()
-        .map(|n| format!("%{}%", n.replace('\\', "\\\\").replace('%', "\\%").replace('_', "\\_")))
-        .collect();
-    let rows = stmt.query_map(evo_store::rusqlite::params_from_iter(patterns.iter()), |row| row.get::<_, String>(0))?;
-    Ok(rows.collect::<Result<_, _>>()?)
+        .map(|m| Place { chat: m.chat_id.clone(), kind: "mate".into(), mate: Some(m.id.clone()) })
+        .chain(channels.iter().map(|c| Place { chat: c.chat_id.clone(), kind: "channel".into(), mate: None }))
+        .collect())
+}
+
+/// Read every conversation's messages ahead of a search (the box got the
+/// focus), so the first search does not wait for them (NFR-1).
+#[tauri::command]
+pub async fn mates_search_warm(app: AppHandle) -> Result<(), String> {
+    let places = places_of(&app)?;
+    let dir: PathBuf = app.state::<Db>().transcripts.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        for place in &places {
+            units_of(&dir, place);
+        }
+    })
+    .await
+    .map_err(|e| e.to_string())
 }
 
 /// Messages in mates' conversations and channels that match (FR-4, FR-5).
+/// The database is held only to list mates and channels; transcripts are
+/// read off the window's thread. A search a newer one replaced returns
+/// nothing.
 #[tauri::command]
 pub async fn mates_search_lines(app: AppHandle, query: LineQuery) -> Result<Vec<LineHit>, String> {
-    tauri::async_runtime::spawn_blocking(move || {
-        let db = app.state::<Db>();
-        let needles: Vec<String> = query.phrases.iter().chain(query.words.iter()).filter(|n| !n.trim().is_empty()).cloned().collect();
-        let (mates, channels, narrowed) = db.with(|conn| {
-            let mates = evo_store::mates::list_mates(conn)?;
-            let channels = evo_store::channels::list_channels(conn)?;
-            let narrowed = if needles.is_empty() {
-                None
-            } else {
-                evo_store::chats::refresh_search(conn, &db.transcripts)?;
-                Some(chats_with_words(conn, &needles)?)
-            };
-            Ok((mates, channels, narrowed))
-        })?;
-        let wanted = |chat: &str| (query.within.is_empty() || query.within.iter().any(|c| c == chat)) && narrowed.as_ref().is_none_or(|n| n.contains(chat));
-        let mut places: Vec<Place> = Vec::new();
-        let read = |chat: &str| -> Option<Value> {
-            let path = evo_store::transcripts::path_in(&db.transcripts, chat).ok()?;
-            let text = evo_store::transcripts::read_state(&path, chat).ok().flatten()?;
-            serde_json::from_str(&text).ok()
-        };
-        for mate in mates.iter().filter(|m| wanted(&m.chat_id)) {
-            if let Some(state) = read(&mate.chat_id) {
-                places.push(Place { chat: mate.chat_id.clone(), kind: "mate".into(), mate: Some(mate.id.clone()), state });
-            }
-        }
-        for channel in channels.iter().filter(|c| wanted(&c.chat_id)) {
-            if let Some(state) = read(&channel.chat_id) {
-                places.push(Place { chat: channel.chat_id.clone(), kind: "channel".into(), mate: None, state });
-            }
-        }
-        Ok(search(&places, &query))
-    })
-    .await
-    .map_err(|e| e.to_string())?
+    let generation = next_generation();
+    let places = places_of(&app)?;
+    let dir: PathBuf = app.state::<Db>().transcripts.clone();
+    tauri::async_runtime::spawn_blocking(move || Ok(search_in(&dir, &places, &query, generation).unwrap_or_default()))
+        .await
+        .map_err(|e| e.to_string())?
 }
 
 #[cfg(test)]
@@ -405,14 +486,16 @@ mod tests {
 
     fn mate_state() -> Value {
         json!({
-            "lanes": { "main": "e6" },
+            "lanes": { "main": "e8" },
             "entries": [
                 entry("e1", None, 10, json!({ "role": "user", "content": "<evo-mates-reply from=\"Writer\">old words</evo-mates-reply>\nDraft the budget note\n@C:/work/budget.xlsx" })),
                 entry("e2", Some("e1"), 11, json!({ "role": "assistant", "content": [{ "type": "text", "text": "Sending the draft." }] })),
                 entry("e3", Some("e2"), 12, json!({ "role": "toolResult", "toolName": "send_file", "isError": false, "content": [] })),
                 entry("e4", Some("e3"), 13, json!({ "role": "assistant", "content": [{ "type": "text", "text": "See https://example.com/budget too." }] })),
                 entry("e5", Some("e4"), 20, json!({ "role": "user", "content": "<evo-mates-heartbeat/>\nCheck in" })),
-                entry("e6", Some("e5"), 21, json!({ "role": "assistant", "content": [{ "type": "text", "text": "Morning! Budget is on track." }] })),
+                entry("e6", Some("e5"), 21, json!({ "role": "assistant", "content": [{ "type": "text", "text": "NOTHING_TO_SAY" }] })),
+                entry("e7", Some("e6"), 30, json!({ "role": "user", "content": "<evo-mates-hello>\nGreet them\n</evo-mates-hello>" })),
+                entry("e8", Some("e7"), 31, json!({ "role": "assistant", "content": [{ "type": "text", "text": "Xin chào! Đã gửi bản nháp." }] })),
             ]
         })
     }
@@ -421,7 +504,7 @@ mod tests {
         let custom = |data: Value| json!({ "type": "custom", "customType": "channel", "data": data });
         json!({
             "entries": [
-                custom(json!({ "kind": "message", "id": "l1", "author": "person", "text": "Plan the launch", "at": 30 })),
+                custom(json!({ "kind": "message", "id": "l1", "author": "person", "text": "Plan the launch\n@Writer can you start", "at": 30 })),
                 custom(json!({ "kind": "route", "text": "Writer answers", "at": 31 })),
                 custom(json!({ "kind": "message", "id": "l2", "author": "k", "text": "Chart attached", "files": ["C:/c.png"], "thread": "l1", "at": 32 })),
                 custom(json!({ "kind": "share", "id": "s1", "by": "w", "text": "Budget from my chat", "at": 33 })),
@@ -432,16 +515,16 @@ mod tests {
     #[test]
     fn a_mates_conversation_reads_as_prompts_and_replies() {
         let units = units_of_mate(&mate_state(), "w");
-        assert_eq!(units.len(), 3);
-        assert_eq!(units[0].line, "e1:prompt");
+        let lines: Vec<&str> = units.iter().map(|u| u.line.as_str()).collect();
+        // Review #3, #4: no greeting prompt as "you", no silent heartbeat reply.
+        assert_eq!(lines, ["e1:prompt", "e1:reply:0", "e7:first:0"]);
         assert_eq!(units[0].author, "you");
         assert!(!units[0].text.contains("old words"), "a quote is not the person's words");
+        assert!(!units[0].text.contains("budget.xlsx"), "the attachment is not words");
         assert!(units[0].has_file);
-        assert_eq!(units[1].line, "e1:reply:0");
         assert_eq!(units[1].text, "Sending the draft.\nSee https://example.com/budget too.");
         assert!(units[1].has_file, "send_file");
         assert_eq!(units[1].at, 13);
-        assert_eq!(units[2].line, "e5:first:0", "a heartbeat's answer, never its prompt");
     }
 
     #[test]
@@ -450,39 +533,78 @@ mod tests {
         let lines: Vec<&str> = units.iter().map(|u| u.line.as_str()).collect();
         assert_eq!(lines, ["l1", "l2", "s1"]);
         assert_eq!(units[0].author, "you");
+        // Review #5: a mention is not a file.
+        assert!(!units[0].has_file);
         assert_eq!(units[1].thread.as_deref(), Some("l1"));
         assert!(units[1].has_file);
         assert_eq!(units[2].author, "w");
     }
 
     #[test]
-    fn filters_narrow_and_the_newest_come_first() {
-        let places = vec![
-            Place { chat: "chat-w".into(), kind: "mate".into(), mate: Some("w".into()), state: mate_state() },
-            Place { chat: "chat-c".into(), kind: "channel".into(), mate: None, state: channel_state() },
-        ];
-        let q = |f: fn(&mut LineQuery)| {
+    fn folding_takes_case_and_accents_off() {
+        assert_eq!(fold("Đã GỬI Bản Nháp"), "da gui ban nhap");
+        assert_eq!(fold("Café ÉTÉ"), "cafe ete");
+        let (text, files) = split_attachments("Look\n@Writer please\n@C:/a b/c.png\n@notes.md");
+        assert_eq!(text, "Look\n@Writer please");
+        assert_eq!(files, ["C:/a b/c.png", "notes.md"]);
+    }
+
+    fn write_transcript(dir: &Path, id: &str, state: &Value) {
+        let path = evo_store::transcripts::path_in(dir, id).unwrap();
+        evo_store::transcripts::prepare(&path).unwrap();
+        let conn = evo_store::rusqlite::Connection::open(&path).unwrap();
+        conn.execute_batch(evo_store::transcripts::SESSION_SCHEMA).unwrap();
+        conn.execute(
+            "INSERT INTO sessions (id, created_at, parent_session_id, state_json) VALUES (?1, 0, NULL, ?2)
+             ON CONFLICT (id) DO UPDATE SET state_json = excluded.state_json",
+            evo_store::rusqlite::params![id, state.to_string()],
+        )
+        .unwrap();
+    }
+
+    fn places() -> Vec<Place> {
+        vec![
+            Place { chat: "chat-w".into(), kind: "mate".into(), mate: Some("w".into()) },
+            Place { chat: "chat-c".into(), kind: "channel".into(), mate: None },
+        ]
+    }
+
+    // Review #1, #2: the whole path from transcript files, words and filters.
+    #[test]
+    fn words_find_channel_lines_and_accents_fold() {
+        let dir = tempfile::tempdir().unwrap();
+        write_transcript(dir.path(), "chat-w", &mate_state());
+        write_transcript(dir.path(), "chat-c", &channel_state());
+        let run = |f: fn(&mut LineQuery)| {
             let mut query = LineQuery::default();
             f(&mut query);
-            search(&places, &query)
+            search_in(dir.path(), &places(), &query, next_generation()).unwrap()
         };
-        let from_writer_files = q(|q| {
+        let chart = run(|q| {
+            q.words = vec!["chart".into()];
+            q.within = vec!["chat-c".into()];
+        });
+        assert_eq!(chart.iter().map(|h| h.line.as_str()).collect::<Vec<_>>(), ["l2"]);
+        assert_eq!(chart[0].thread.as_deref(), Some("l1"));
+        let vietnamese = run(|q| q.words = vec!["đã".into(), "GỬI".into()]);
+        assert_eq!(vietnamese.iter().map(|h| h.line.as_str()).collect::<Vec<_>>(), ["e7:first:0"]);
+        assert!(vietnamese[0].snippet.contains("Đã gửi"));
+        let budget = run(|q| q.words = vec!["budget".into()]);
+        assert_eq!(budget.iter().map(|h| h.line.as_str()).collect::<Vec<_>>(), ["s1", "e1:reply:0", "e1:prompt"]);
+        let files = run(|q| {
             q.from = vec!["w".into()];
             q.has_file = true;
         });
-        assert_eq!(from_writer_files.iter().map(|h| h.line.as_str()).collect::<Vec<_>>(), ["e1:reply:0"]);
-        let budget = q(|q| q.words = vec!["budget".into()]);
-        assert_eq!(budget.iter().map(|h| h.line.as_str()).collect::<Vec<_>>(), ["s1", "e5:first:0", "e1:reply:0", "e1:prompt"]);
-        let links = q(|q| q.has_link = true);
-        assert_eq!(links.len(), 1);
-        let window = q(|q| {
+        assert_eq!(files.iter().map(|h| h.line.as_str()).collect::<Vec<_>>(), ["e1:reply:0"]);
+        let window = run(|q| {
             q.after_ms = Some(20);
             q.before_ms = Some(32);
         });
-        assert_eq!(window.iter().map(|h| h.line.as_str()).collect::<Vec<_>>(), ["l1", "e5:first:0"]);
-        let phrase = q(|q| q.phrases = vec!["plan the launch".into()]);
-        assert_eq!(phrase[0].chat_id, "chat-c");
-        assert_eq!(phrase[0].kind, "channel");
+        assert_eq!(window.iter().map(|h| h.line.as_str()).collect::<Vec<_>>(), ["e7:first:0", "l1"]);
+        // A newer search stops this one.
+        let old = next_generation();
+        next_generation();
+        assert!(search_in(dir.path(), &places(), &LineQuery::default(), old).is_none());
     }
 
     #[test]
@@ -493,5 +615,54 @@ mod tests {
         assert!(cut.starts_with('…') && cut.ends_with('…') && cut.contains("budget"));
         assert!(cut.chars().count() <= 142);
         assert_eq!(snippet("short", &[]), "short");
+    }
+
+    // The window hides the same prompts (`hidden-prompts.ts`).
+    #[test]
+    fn hidden_prompts_match_the_window() {
+        let window = include_str!("../../../src/features/mates/hidden-prompts.ts");
+        for tag in HIDDEN_PROMPTS {
+            assert!(window.contains(&format!("\"{tag}\"")), "{tag} is not in hidden-prompts.ts");
+        }
+        assert!(is_silent("**NOTHING_TO_SAY**") && is_silent(" nothing_to_say. ") && !is_silent("Nothing to say about it"));
+    }
+
+    // NFR-1: 10,000 messages in 50 conversations, tool-heavy turns.
+    // Run: cargo test --lib -p evo-desktop search_speed -- --ignored --nocapture
+    #[test]
+    #[ignore]
+    fn search_speed() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut list = Vec::new();
+        for c in 0..50 {
+            let chat = format!("chat-{c}");
+            let mut entries = Vec::new();
+            let mut parent: Option<String> = None;
+            for i in 0..100 {
+                let base = format!("m{c}-{i}");
+                let mut push = |suffix: &str, message: Value| {
+                    let id = format!("{base}-{suffix}");
+                    entries.push(entry(&id, parent.as_deref(), (c * 1000 + i) as i64, message));
+                    parent = Some(id);
+                };
+                push("u", json!({ "role": "user", "content": format!("Question {i} about the budget for region {c}") }));
+                for t in 0..3 {
+                    push(&format!("c{t}"), json!({ "role": "assistant", "content": [{ "type": "toolCall", "id": "x", "name": "read", "arguments": { "path": "a.md" } }] }));
+                    push(&format!("r{t}"), json!({ "role": "toolResult", "toolName": "read", "content": [{ "type": "text", "text": "x".repeat(2000) }] }));
+                }
+                push("a", json!({ "role": "assistant", "content": [{ "type": "text", "text": format!("Answer {i}: the numbers for region {c} look fine, see https://example.com/{i}") }] }));
+            }
+            let state = json!({ "lanes": { "main": parent }, "entries": entries });
+            write_transcript(dir.path(), &chat, &state);
+            list.push(Place { chat, kind: "mate".into(), mate: Some("w".into()) });
+        }
+        let query = LineQuery { words: vec!["region".into(), "49".into()], ..LineQuery::default() };
+        let cold = std::time::Instant::now();
+        let hits = search_in(dir.path(), &list, &query, next_generation()).unwrap();
+        let cold = cold.elapsed();
+        let warm = std::time::Instant::now();
+        search_in(dir.path(), &list, &LineQuery { has_link: true, ..LineQuery::default() }, next_generation()).unwrap();
+        let warm = warm.elapsed();
+        println!("10,000 messages: first search {cold:?} ({} hits), next search {warm:?}", hits.len());
     }
 }

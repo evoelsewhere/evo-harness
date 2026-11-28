@@ -104,6 +104,30 @@ pub fn remove(conn: &Connection, chat_id: &str, line: &str) -> Result<bool, DbEr
     Ok(gone > 0)
 }
 
+/// Move the saved messages of a turn that was edited or tried again to its
+/// new turn: every line of `chat_id` that starts with `from` gets `to`
+/// instead (review of part A, #9). A line already saved at the new key
+/// stays as it is. How many moved.
+pub fn rekey(conn: &Connection, chat_id: &str, from: &str, to: &str) -> Result<usize, DbError> {
+    if from.is_empty() || from == to {
+        return Ok(0);
+    }
+    let lines: Vec<(String, String)> = {
+        let mut stmt = conn.prepare("SELECT id, line FROM saved_items WHERE chat_id = ?1")?;
+        let rows = stmt.query_map([chat_id], |row| Ok((row.get(0)?, row.get(1)?)))?;
+        rows.collect::<Result<_, _>>()?
+    };
+    let mut moved = 0;
+    for (id, line) in lines.into_iter().filter(|(_, line)| line.starts_with(from)) {
+        let next = format!("{to}{}", &line[from.len()..]);
+        moved += conn.execute(
+            "UPDATE OR IGNORE saved_items SET line = ?1 WHERE id = ?2",
+            params![next, id],
+        )?;
+    }
+    Ok(moved)
+}
+
 /// Every saved message, newest saved first (FR-3).
 pub fn list(conn: &Connection) -> Result<Vec<SavedItem>, DbError> {
     let mut stmt = conn.prepare(&format!(
@@ -169,6 +193,18 @@ mod tests {
         assert!(!item.excerpt.contains('\n'));
         assert!(item.excerpt.chars().count() <= EXCERPT_MAX);
         assert!(item.excerpt.ends_with('…'));
+    }
+
+    #[test]
+    fn an_edited_turn_carries_its_saved_lines() {
+        let (_dir, conn) = db();
+        save(&conn, &new("c1", "e1:prompt", "Q")).unwrap();
+        save(&conn, &new("c1", "e1:reply:0", "A")).unwrap();
+        save(&conn, &new("c1", "e10:prompt", "other")).unwrap();
+        assert_eq!(rekey(&conn, "c1", "e1:", "e2:").unwrap(), 2);
+        let mut lines: Vec<String> = list(&conn).unwrap().into_iter().map(|i| i.line).collect();
+        lines.sort();
+        assert_eq!(lines, ["e10:prompt", "e2:prompt", "e2:reply:0"]);
     }
 
     #[test]

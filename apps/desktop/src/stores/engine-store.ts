@@ -122,7 +122,14 @@ export interface ChatRuntime {
   pick?: { model?: ModelDescriptor; thinkingLevel?: string };
   /** The first message waits for the engine to start ("Starting the chat engine…"). */
   waking?: boolean;
+  /** The saved messages loaded are the newest only: older ones wait for `loadEarlier`. */
+  truncated?: boolean;
+  /** How many saved messages to load (2000 until `loadEarlier`). */
+  loadLimit?: number;
 }
+
+/** How many saved messages `loadEarlier` reads: all a chat has, in practice. */
+const EVERY_MESSAGE = 1_000_000;
 
 type Mirrored = Pick<ChatRuntime, "status" | "error" | "cwd" | "state" | "transcript" | "contextBreakdown" | "contextBreakdownAt">;
 
@@ -177,6 +184,12 @@ interface EngineStore extends Mirrored {
    * (FR-11; NFR-2).
    */
   showChat(id: string): Promise<void>;
+  /**
+   * Load every saved message of a chat whose loaded messages are the newest
+   * only (a search hit, a saved message or a date further back;
+   * evo-mates-team-work FR-8). Whether there was more to load.
+   */
+  loadEarlier(id: string): Promise<boolean>;
   /** Archive or delete a chat, stopping its engine; the active one is replaced by a new chat. */
   closeChat(id: string, how: "archive" | "delete"): Promise<void>;
   /** Stop engines of chats removed elsewhere (a removed workspace). */
@@ -719,7 +732,7 @@ export const useEngineStore = create<EngineStore>((set, get) => {
     if (!client) return;
     try {
       const [data, state, questions] = await Promise.all([
-        client.request<{ messages: AgentMessage[] }>(chat, "get_messages", { limit: 2000 }),
+        client.request<{ messages: AgentMessage[]; truncated?: boolean }>(chat, "get_messages", { limit: runtime(chat)?.loadLimit ?? 2000 }),
         client.request<{ activeOperation?: unknown }>(chat, "get_state").catch(() => undefined),
         // The engine does not ask again: the shell keeps what waits (FR-9).
         client.questions(chat).catch((): OpenQuestion[] => []),
@@ -735,6 +748,7 @@ export const useEngineStore = create<EngineStore>((set, get) => {
         transcript,
         restore: false,
         error: undefined,
+        truncated: Boolean(data?.truncated),
         recordedTurn: state?.activeOperation ? rt.recordedTurn : (transcript.turns.at(-1)?.id ?? rt.recordedTurn),
       }));
       // The questions it waits on, after a reload or from another window too.
@@ -1632,6 +1646,14 @@ export const useEngineStore = create<EngineStore>((set, get) => {
       set((store) => ({ activeId: id, ...mirror(store.runtimes[id]) }));
       useSessionStore.getState().select(id);
       update(id, () => ({ lastActive: Date.now() }));
+    },
+
+    async loadEarlier(id) {
+      const rt = runtime(id);
+      if (!rt?.truncated) return false;
+      update(id, () => ({ loadLimit: EVERY_MESSAGE }));
+      await restoreTranscript(id);
+      return true;
     },
 
     async showChat(id) {

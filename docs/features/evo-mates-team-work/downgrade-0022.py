@@ -42,6 +42,10 @@ def state(conn: sqlite3.Connection) -> tuple[int, int, dict[str, int]]:
 
 
 def downgrade(path: str, apply: bool, backup: bool) -> int:
+    # sqlite3.connect would make an empty database at a mistyped path.
+    if not os.path.isfile(path):
+        print(f"refused: {path} is not a file")
+        return 1
     wal = f"{path}-wal"
     if os.path.exists(wal) and os.path.getsize(wal) > 0:
         print(f"refused: {wal} has data; close Evo first")

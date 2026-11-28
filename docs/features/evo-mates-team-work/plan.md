@@ -68,11 +68,14 @@ time, `saved-page.tsx` and a sidebar row next to Threads (`roster.tsx`).
   `phrases`, `from` and `in` as ids, `hasFile`, `hasLink`, `beforeMs`,
   `afterMs`) and errors, with the window's mates and channels and its local
   time; the shell takes that structure (one grammar, no second parser).
-- `mates_search_lines(query)`: resolve `from:` / `in:` against mates and
-  channels (unknown → an error result), pick candidate chats (mates' and
-  channels' chats, narrowed by `in:` and, when there are words, by
-  `chat_search LIKE` on each word), then read each candidate's transcript
-  off the window's thread:
+- `mates_search_lines(query)`: the database is held only to list mates and
+  channels; each chat's messages (`Unit`s with a folded text: Unicode lower
+  case, Latin and Vietnamese accents off) are read off the window's thread
+  once and kept until the transcript's stamp changes; a generation counter
+  stops an older search; `mates_search_warm` reads them when the box gets
+  the focus. As built, there is no `chat_search` pre-filter: its body skips
+  channel lines (`data`) and `LIKE` folds ASCII only (review of part A,
+  #1, #2). The units:
   - a mate chat: walk the main chain; a `user` message (not a heartbeat
     prompt, markup removed) is one unit keyed `<entry>:prompt`, author
     `you`; the assistant texts until the next user message are one unit

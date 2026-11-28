@@ -10,7 +10,7 @@ import { formatRelative } from "@/lib/format";
 import type { SavedItem } from "@/lib/mates";
 import { useMatesStore } from "@/stores/mates-store";
 import { useSavedStore } from "@/stores/saved-store";
-import { openAppLink } from "./app-links";
+import { openMessage } from "./app-links";
 import { EmptyState } from "./empty-state";
 
 /** Where a saved message is: "#launch", "Thread in #launch" or "with Rio". */
@@ -37,7 +37,7 @@ function SavedRow({ item }: { item: SavedItem }) {
     <li className="group/saved relative border-b border-border/50 last:border-b-0">
       <button
         type="button"
-        onClick={() => void openAppLink(`message/${item.chatId}/${item.line}`)}
+        onClick={() => void openMessage(item.chatId, item.line, item.thread)}
         className="flex w-full items-start gap-3 py-2.5 pr-10 pl-3.5 text-left transition-colors hover:bg-accent/60"
       >
         {author ? (

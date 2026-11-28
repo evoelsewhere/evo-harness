@@ -21,7 +21,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip
 import { TurnError, type Turn } from "@/features/chat";
 import { notify } from "@/features/notifications/notify";
 import { formatDuration } from "@/lib/format";
-import type { Mate, ReactionKind } from "@/lib/mates";
+import { matesApi, type Mate, type ReactionKind } from "@/lib/mates";
 import { cn } from "@/lib/utils";
 import { SentByMate, SentByMe } from "./attachment-views";
 import { BUBBLE_TEXT, detailsParts } from "./bubble-style";
@@ -607,9 +607,24 @@ export function MateThread({
     void runEdit(bubble.turn.id, prompt, true);
   };
   // No wake may start a turn between the branch and the new prompt (review 1a #10).
+  // Edit and Try again make a new turn: its saved lines follow it (review of part A, #9).
+  const carry = React.useRef<string | null>(null);
+  React.useEffect(() => {
+    const from = carry.current;
+    const last = turns.at(-1);
+    if (!from || !last?.entryId || `${last.entryId}:` === from) return;
+    carry.current = null;
+    if (!useSavedStore.getState().items.some((i) => i.chatId === mate.chatId && i.line.startsWith(from))) return;
+    void matesApi
+      .savedRekey(mate.chatId, from, `${last.entryId}:`)
+      .then(() => useSavedStore.getState().load())
+      .catch(() => undefined);
+  }, [turns, mate.chatId]);
   const runEdit = async (turn: string, prompt: string, mark: boolean) => {
     const engine = useEngineStore.getState();
     engine.setComposing(mate.chatId, true);
+    const old = turns.find((t) => t.id === turn);
+    if (old?.entryId) carry.current = `${old.entryId}:`;
     try {
       await engine.editMessage(turn, prompt);
       const sent = useEngineStore.getState().transcript.turns.at(-1);
