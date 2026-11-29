@@ -1,5 +1,5 @@
 import type * as React from "react";
-import { AppWindowIcon, BrainIcon, CpuIcon, FlaskConicalIcon, GlobeIcon, InfoIcon, KeyRoundIcon, PaletteIcon, ScrollTextIcon, ShieldCheckIcon, SlidersHorizontalIcon, UsersRoundIcon, type LucideIcon } from "lucide-react";
+import { AppWindowIcon, BellIcon, BrainIcon, CpuIcon, FlaskConicalIcon, GlobeIcon, InfoIcon, KeyRoundIcon, PaletteIcon, ScrollTextIcon, ShieldCheckIcon, SlidersHorizontalIcon, UsersRoundIcon, type LucideIcon } from "lucide-react";
 import type { SettingsSection } from "@/stores/ui-store";
 import { AppearanceSettings } from "./sections/appearance-settings";
 import { ComputerAppsSettings } from "./sections/computer-apps-settings";
@@ -9,6 +9,7 @@ import { ProviderSettings } from "./sections/provider-settings";
 import { LogsSettings } from "./sections/logs-settings";
 import { MatesSettings } from "./sections/mates-settings";
 import { MemorySettings } from "./sections/memory-settings";
+import { NotificationSettings } from "./sections/notification-settings";
 import { SandboxSettings } from "./sections/sandbox-settings";
 import { AboutSettings, EngineSettings } from "./sections/system-settings";
 import { BrowserSettings } from "./sections/browser-settings";
@@ -39,6 +40,14 @@ export const settingsPages: SettingsPage[] = [
     group: "Application",
     keywords: ["theme", "dark", "light", "color", "accent", "font", "typography", "size", "zoom", "motion", "animation", "width", "workspace", "rail", "names", "sidebar"],
     component: AppearanceSettings,
+  },
+  {
+    id: "notifications",
+    title: "Notifications",
+    icon: BellIcon,
+    group: "Application",
+    keywords: ["notification", "notifications", "toast", "desktop", "sound", "chime", "do not disturb", "dnd", "quiet", "quiet hours", "mute", "badge", "remind", "reminder", "bundle", "approval", "alert", "test"],
+    component: NotificationSettings,
   },
   {
     id: "providers",

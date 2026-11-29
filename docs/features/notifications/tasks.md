@@ -54,7 +54,7 @@ waits, and Settings → Notifications sets everything above.
 
 - [x] T13 [FR-14] Allow / Deny / Answer on approval and question notifications; prefixed commands with `available`; `answerPermission` for any chat — `apps/desktop/src/features/notifications/open-target.ts`, `notify.ts`, `apps/desktop/src/stores/engine-store.ts` — check: manual: Allow on a toast continues the run
 - [x] T14 [FR-15] Badge of chats waiting, overlay drawing shared with Evo Mates — `apps/desktop/src/lib/taskbar-badge.ts`, `apps/desktop/src/features/notifications/badge.ts`, `apps/desktop/src/features/mates/badge.ts` — check: manual on Windows
-- [ ] T15 [FR-13, FR-15, FR-20, FR-21, FR-25] Settings → Notifications and the bell's Do not disturb durations — `apps/desktop/src/features/settings/sections/notification-settings.tsx`, `settings-registry.ts`, `apps/desktop/src/features/notifications/notification-center.tsx` — check: screenshots light and dark; `bun run build`
+- [x] T15 [FR-13, FR-15, FR-20, FR-21, FR-25] Settings → Notifications and the bell's Do not disturb durations — `apps/desktop/src/features/settings/sections/notification-settings.tsx`, `settings-registry.ts`, `apps/desktop/src/features/notifications/notification-center.tsx` — check: screenshots light and dark; `bun run build`
 - [ ] T16 [FR-13 – FR-25] Verification rows, plan as-built notes, `apps/desktop/README.md` UI map — check: rows filled
 
 ## 2. Verification
