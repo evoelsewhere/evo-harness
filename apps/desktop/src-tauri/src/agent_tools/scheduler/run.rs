@@ -308,6 +308,8 @@ impl RunHost for AppRun {
             chat: notice.chat.clone().unwrap_or_default(),
             key: format!("scheduler:{}", notice.task),
             at: crate::supervisor::now_ms(),
+            kind: if notice.error { "problem" } else { "scheduled" }.to_string(),
+            ..Default::default()
         };
         notices::deliver(&self.0, entry, notice.chat);
     }

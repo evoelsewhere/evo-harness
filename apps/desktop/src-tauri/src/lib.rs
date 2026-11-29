@@ -25,6 +25,7 @@ mod mates;
 mod mcp;
 mod memory_index;
 mod mesh;
+mod notification_prefs;
 mod plugin_ai;
 mod plugin_auth;
 mod plugin_host;
@@ -101,6 +102,7 @@ pub fn run() {
         .manage(system::SystemState::default())
         .manage(quick_entry::QuickEntryState::default())
         .manage(mates::MatesState::default())
+        .manage(notification_prefs::PrefsState::default())
         .manage(terminal::TerminalState::default())
         .manage(agent_tools::AgentTools::default())
         .manage(memory_index::IndexWorker::default())
@@ -167,6 +169,7 @@ pub fn run() {
             // their engines now, with or without a window (FR-4).
             supervisor::setup(app.handle());
             // A click on the shell's notice of a chat opens it (FR-9).
+            notification_prefs::load(app.handle());
             supervisor::notices::setup(app.handle());
             // The Scheduler: missed runs now, then due tasks every 20 s, with
             // or without a window (shell-hosted-engines FR-7).
@@ -345,6 +348,8 @@ pub fn run() {
             agent_tools::scheduler::run::scheduler_delete,
             agent_tools::scheduler::run::scheduler_run_now,
             supervisor::notices::notifications_take,
+            notification_prefs::notification_prefs_get,
+            notification_prefs::notification_prefs_set,
             engine::engine_send,
             engine::engine_stop,
             engine::engine_info,
@@ -359,7 +364,6 @@ pub fn run() {
             agent_tools::agent_window_chat,
             agent_tools::mcp::agent_mcp_chat_config,
             agent_tools::app::panel::agent_panels_report,
-            agent_tools::user::agent_notify_muted,
             mesh::mesh_start_session,
             mesh::mesh_dismiss_proposal,
             db::db_info,

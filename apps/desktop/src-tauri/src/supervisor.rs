@@ -900,6 +900,8 @@ impl EngineSupervisor {
             }
             Some("agent_start") => {
                 self.follow(chat, |follow| follow.run = true);
+                // Whether the person watched it start (notifications FR-17).
+                notices::run_started(chat, !notices::wanted(&self.viewers_of(chat), |label| host.focused(label)));
                 if let Some(folder) = self.hosted_folder(chat) {
                     self.runs().start(chat, &folder, line.get("runId").and_then(Value::as_str), at);
                 }
@@ -923,6 +925,9 @@ impl EngineSupervisor {
                 }
                 // A compaction is not a turn; a stopped run is the person's doing.
                 if line.get("compact") != Some(&Value::Bool(true)) && !silent {
+                    if let Some(text) = line.get("finalText").and_then(Value::as_str) {
+                        notices::reply_text(chat, text);
+                    }
                     match line.get("outcome").and_then(Value::as_str) {
                         Some("completed") => host.notice(chat, notices::Event::ReplyReady),
                         Some("failed") => host.notice(chat, notices::Event::RunFailed),

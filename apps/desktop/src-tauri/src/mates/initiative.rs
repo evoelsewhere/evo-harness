@@ -150,7 +150,9 @@ pub async fn tick(app: &AppHandle) {
     let Ok(mates) = db.with(|conn| agenda::mates_with_due(conn, now)) else {
         return;
     };
-    let dnd = crate::agent_tools::user::muted();
+    // Do not disturb or quiet hours keep mates from writing first (notifications FR-20, FR-21).
+    let settings = crate::notification_prefs::current(app);
+    let dnd = crate::notification_prefs::held(crate::notification_prefs::Kind::Mates, &settings, crate::supervisor::now_ms(), crate::notification_prefs::local_minute());
     for id in mates {
         let Ok(Some(mate)) = db.with(|conn| evo_store::mates::get_mate(conn, &id)) else {
             continue;

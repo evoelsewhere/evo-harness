@@ -8,8 +8,8 @@
 //!
 //! * `agent://notify { chat, title, body, window }` — the in-app notification
 //!   entry (and toast); the OS notification is sent from here, so it works with
-//!   the window hidden. The webview reports whether notifications are muted
-//!   ([`agent_notify_muted`]: Do not disturb, or the `agent` source muted).
+//!   the window hidden, as the person's notification preferences allow for
+//!   agent messages (`notification_prefs`; notifications FR-13).
 //! * `agent://show-file { chat, path, line, window }` — open `path` in Files.
 //! * `agent://file-sent { chat, paths, window }` — files `send_file` delivered: an
 //!   Office document opens in Files for a live look.
@@ -22,7 +22,6 @@
 
 use std::collections::HashMap;
 use std::path::Path;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, OnceLock};
 use std::time::Instant;
 
@@ -279,36 +278,15 @@ fn take_slot(last: &mut HashMap<String, u64>, chat: &str, now_ms: u64, every_ms:
     true
 }
 
-/// The OS gets a notification when the person is not looking at the app and has not muted it.
-fn system_wanted(window_focused: bool, muted: bool) -> bool {
-    !window_focused && !muted
-}
 
 /// `agent://notify`: the bell entry the webview adds (its title and body as the OS shows them).
 fn notify_event(chat: &str, window: &str, notice: &Notice) -> Value {
     json!({ "chat": chat, "title": notice.title, "body": notice.body, "window": window })
 }
 
-/// Do not disturb, or the agent's notifications muted: the webview reports it on every change.
-static MUTED: AtomicBool = AtomicBool::new(false);
-
-/// The webview reports whether `notify` is muted (Do not disturb, or the `agent` source
-/// muted), so the OS notification the shell sends follows it (`stores/agent-events.ts`).
-#[tauri::command]
-pub fn agent_notify_muted(muted: bool) {
-    MUTED.store(muted, Ordering::Relaxed);
-}
-
 fn now_ms() -> u64 {
     static START: OnceLock<Instant> = OnceLock::new();
     START.get_or_init(Instant::now).elapsed().as_millis() as u64
-}
-
-/// Whether the person muted the shell's OS notifications (Do not disturb, or
-/// the agent muted); the shell's run notices follow it too
-/// (docs/features/shell-hosted-engines/spec.md, plan 3.7).
-pub(crate) fn muted() -> bool {
-    MUTED.load(Ordering::Relaxed)
 }
 
 /// Whether a window is visible and in front of the person.
@@ -337,10 +315,6 @@ pub(crate) fn send_os(app: &AppHandle, title: &str, body: Option<&str>, chat: Op
     let _ = builder.show();
 }
 
-fn send_system(app: &AppHandle, notice: &Notice) {
-    send_os(app, &notice.title, notice.body.as_deref(), None);
-}
-
 async fn run_notify(ctx: ToolCtx, args: Value) -> ToolOutput {
     let notice = match notice(&args) {
         Ok(notice) => notice,
@@ -353,8 +327,13 @@ async fn run_notify(ctx: ToolCtx, args: Value) -> ToolOutput {
     }
     // The bell entry exists whether or not the OS shows anything.
     ctx.emit("agent://notify", notify_event(&ctx.chat, &ctx.window(), &notice));
-    if system_wanted(any_window_focused(&ctx.app), MUTED.load(Ordering::Relaxed)) {
-        send_system(&ctx.app, &notice);
+    let settings = crate::notification_prefs::current(&ctx.app);
+    let kind = crate::notification_prefs::Kind::Agent;
+    let now = crate::supervisor::now_ms();
+    let ways = crate::notification_prefs::channels(kind, "agent", &settings, now, crate::notification_prefs::local_minute(), any_window_focused(&ctx.app));
+    if ways.desktop {
+        let body = if settings.hide_content { String::new() } else { notice.body.clone().unwrap_or_default() };
+        crate::supervisor::notices::desktop(&ctx.app, kind, &notice.title, &body, Some(&ctx.chat), settings.bundle);
     }
     ToolOutput::text("Notified.")
 }
@@ -570,14 +549,6 @@ mod tests {
         assert!(take_slot(&mut last, "a", 30_000, NOTIFY_EVERY_MS));
         assert!(!take_slot(&mut last, "a", 59_999, NOTIFY_EVERY_MS), "a refused call does not restart the window");
         assert!(take_slot(&mut last, "a", 60_000, NOTIFY_EVERY_MS));
-    }
-
-    #[test]
-    fn the_os_is_told_only_when_nobody_is_looking_and_nothing_is_muted() {
-        assert!(system_wanted(false, false));
-        assert!(!system_wanted(true, false));
-        assert!(!system_wanted(false, true));
-        assert!(!system_wanted(true, true));
     }
 
     #[test]

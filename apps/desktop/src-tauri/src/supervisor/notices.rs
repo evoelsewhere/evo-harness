@@ -10,14 +10,24 @@
 //! - a bell entry: `notify://entry` to one window (the main one first), or,
 //!   with no window open, kept in the `notifications.inbox` app setting (at
 //!   most [`INBOX_MAX`]) until a window takes them (`notifications_take`);
-//! - an OS notification when no window is focused, unless the person muted
-//!   it (Do not disturb or the agent muted: `agent_tools::user`'s flag).
-//!   Clicking it opens the chat (`app://open-chat`).
+//! - an OS notification when no window is focused, as the person's
+//!   notification preferences allow (`notification_prefs`: the kind's
+//!   Desktop switch, Do not disturb, quiet hours, muted sources), bundled
+//!   with others that come within a minute. Clicking it opens the chat
+//!   (`app://open-chat`).
 //!
-//! Notices carry titles only, never what a chat says; an incognito chat is
-//! "A chat".
+//! Smart notifications (docs/features/notifications/spec.md, FR-16 – FR-22):
+//! every notice has a kind; a reply after a short run the person did not
+//! leave goes to the bell only; a notice shows the reply's first line or the
+//! approval's title after the chat's name, except on the desktop with
+//! "Hide content" on; an approval or question still open after the set time
+//! is announced once more ("Still waiting"). An incognito chat is "A chat"
+//! and shows no content.
 
+use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{LazyLock, Mutex};
+use std::time::Instant;
 
 use evo_store::logs::NewLog;
 use serde::{Deserialize, Serialize};
@@ -25,6 +35,7 @@ use serde_json::{json, Value};
 use tauri::{AppHandle, Emitter, Manager, State};
 
 use crate::db::Db;
+use crate::notification_prefs::{self as prefs, Kind};
 
 /// The app setting that keeps bell entries recorded with no window open.
 pub const INBOX_KEY: &str = "notifications.inbox";
@@ -54,6 +65,8 @@ pub enum Event {
     /// A mate's channel line mentioned the person (`@you`;
     /// docs/features/evo-mates-messaging/spec.md, FR-18).
     Mention,
+    /// An approval or question still waits after the set time (notifications FR-19).
+    Reminder,
 }
 
 impl Event {
@@ -70,6 +83,17 @@ impl Event {
             Event::KeepsStopping => ("The engine keeps stopping", "error", "engine"),
             Event::Retro => ("A retro of your channel's job", "warning", "agent"),
             Event::Mention => ("A mate mentioned you", "info", "agent"),
+            Event::Reminder => ("Still waiting", "warning", "agent"),
+        }
+    }
+
+    /// What the notice is about (notifications FR-16).
+    pub fn kind(self) -> Kind {
+        match self {
+            Event::Approval | Event::Question | Event::Reminder => Kind::NeedsYou,
+            Event::ReplyReady => Kind::Reply,
+            Event::RunFailed | Event::EngineStopped | Event::CouldNotStart | Event::KeepsStopping => Kind::Problem,
+            Event::Retro | Event::Mention => Kind::Mates,
         }
     }
 
@@ -84,13 +108,14 @@ impl Event {
             Event::KeepsStopping => "keeps-stopping",
             Event::Retro => "retro",
             Event::Mention => "mention",
+            Event::Reminder => "reminder",
         }
     }
 }
 
 /// One bell entry, as a window adds it (`notification-store.ts`): clicking
 /// it opens `chat`.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct BellEntry {
     pub id: String,
@@ -104,6 +129,39 @@ pub struct BellEntry {
     pub key: String,
     /// ms since the epoch.
     pub at: u64,
+    /// What it is about: `needs-you`, `reply`, … (notifications FR-16); an
+    /// entry kept by an older version reads as `app`.
+    #[serde(default)]
+    pub kind: String,
+    /// Whether a focused window shows it as a toast (FR-13, FR-17).
+    #[serde(default = "shown")]
+    pub toast: bool,
+    /// Whether the window plays the chime (FR-23).
+    #[serde(default)]
+    pub sound: bool,
+    /// The approval's or question's request, for its buttons (FR-14).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub request_id: String,
+}
+
+fn shown() -> bool {
+    true
+}
+
+/// The kind an entry names; an unknown one is `app`.
+pub fn kind_of(name: &str) -> Kind {
+    serde_json::from_value(Value::String(name.to_string())).unwrap_or(Kind::App)
+}
+
+/// What a notice says after the event: the chat's name (or "A chat"), then
+/// the preview unless the chat is incognito or the content is hidden (FR-22).
+pub fn body_of(name: Option<&str>, preview: Option<&str>, hide: bool) -> String {
+    let name = name.filter(|name| !name.trim().is_empty());
+    let shown = name.unwrap_or(INCOGNITO_NAME);
+    match preview.filter(|preview| !preview.trim().is_empty()) {
+        Some(preview) if name.is_some() && !hide => format!("{shown} — {preview}"),
+        _ => shown.to_string(),
+    }
 }
 
 /// The entry for `event` in `chat`, called `name` (`None`: incognito, or no title).
@@ -118,6 +176,10 @@ pub fn entry(event: Event, chat: &str, name: Option<&str>, id: String, at: u64) 
         chat: chat.to_string(),
         key: format!("{source}:{chat}"),
         at,
+        kind: event.kind().as_str().to_string(),
+        toast: true,
+        sound: false,
+        request_id: String::new(),
     }
 }
 
@@ -149,9 +211,54 @@ pub fn is_failure(event: Event) -> bool {
     matches!(event, Event::RunFailed | Event::EngineStopped | Event::CouldNotStart | Event::KeepsStopping)
 }
 
-/// The OS notification goes out when no window is focused and it is not muted.
-pub fn system_wanted(any_window_focused: bool, muted: bool) -> bool {
-    !any_window_focused && !muted
+// ── Runs, previews and bundles (notifications FR-17, FR-18, FR-22) ─────────
+
+/// When each chat's run started, and whether a focused window showed the chat then.
+static RUNS: LazyLock<Mutex<HashMap<String, (Instant, bool)>>> = LazyLock::new(Default::default);
+/// The first line of each chat's last reply, for its notice.
+static PREVIEWS: LazyLock<Mutex<HashMap<String, String>>> = LazyLock::new(Default::default);
+/// Desktop notifications held back for the minute's bundle.
+static BUNDLER: LazyLock<Mutex<prefs::Bundler>> = LazyLock::new(Default::default);
+
+fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// A run of `chat` started; `watched`: a focused window showed the chat.
+pub(crate) fn run_started(chat: &str, watched: bool) {
+    lock(&RUNS).insert(chat.to_string(), (Instant::now(), watched));
+}
+
+/// The reply a run of `chat` ended with, for its notice's preview.
+pub(crate) fn reply_text(chat: &str, text: &str) {
+    let preview = prefs::preview(text);
+    let mut previews = lock(&PREVIEWS);
+    if preview.is_empty() {
+        previews.remove(chat);
+    } else {
+        previews.insert(chat.to_string(), preview);
+    }
+}
+
+/// Send a desktop notification, or hold it for the minute's bundle (FR-18).
+pub(crate) fn desktop(app: &AppHandle, kind: Kind, title: &str, body: &str, chat: Option<&str>, bundle: bool) {
+    let held = prefs::Held { kind, title: title.to_string(), body: body.to_string(), chat: chat.map(str::to_string) };
+    let offer = lock(&BUNDLER).offer(held, super::now_ms(), bundle);
+    match offer {
+        prefs::Offer::Send => crate::agent_tools::user::send_os(app, title, Some(body), chat),
+        prefs::Offer::Hold { flush_at, first: true } => {
+            let app = app.clone();
+            tauri::async_runtime::spawn(async move {
+                tokio::time::sleep(std::time::Duration::from_millis(flush_at.saturating_sub(super::now_ms()))).await;
+                let bundled = lock(&BUNDLER).flush();
+                // Back in the app by now: the bell has them all.
+                if let Some(bundled) = bundled.filter(|_| !crate::agent_tools::user::any_window_focused(&app)) {
+                    crate::agent_tools::user::send_os(&app, &bundled.title, Some(&bundled.body), bundled.chat.as_deref());
+                }
+            });
+        }
+        prefs::Offer::Hold { .. } => {}
+    }
 }
 
 /// The window that adds the bell entry: the main one, else any but the
@@ -238,25 +345,71 @@ pub(crate) fn announce(app: &AppHandle, chat: String, event: Event) {
             }
         }
         db.log(NewLog::new("info", "shell", format!("notice: {}", event.as_str())).chat(Some(&chat)));
+        let settings = prefs::current(&app);
+        // What it is about: the reply's first line, or the question waiting (FR-22).
+        let waiting = matches!(event, Event::Approval | Event::Question | Event::Reminder)
+            .then(|| app.state::<super::EngineSupervisor>().questions.of(&chat).pop())
+            .flatten();
+        let preview = match event {
+            Event::ReplyReady | Event::RunFailed => lock(&PREVIEWS).remove(&chat),
+            _ => waiting.as_ref().map(|question| question.title.clone()),
+        };
+        // Only long runs, or runs the person left, ping (FR-17).
+        let run = matches!(event, Event::ReplyReady | Event::RunFailed).then(|| lock(&RUNS).remove(&chat)).flatten();
+        let interrupt = match (event, run) {
+            (Event::ReplyReady, Some((started, watched))) => prefs::long_enough(started.elapsed().as_secs(), watched, false, &settings),
+            _ => true,
+        };
         // Nothing an incognito chat says is kept, its title included.
         let name = row.filter(|row| !row.incognito).map(|row| row.title);
         static NEXT: AtomicU64 = AtomicU64::new(0);
         let at = super::now_ms();
         let id = format!("shell-{at:x}-{}", NEXT.fetch_add(1, Ordering::Relaxed));
-        let entry = entry(event, &chat, name.as_deref(), id, at);
-        deliver_with(&app, entry, Some(chat), os);
+        let mut entry = entry(event, &chat, name.as_deref(), id, at);
+        entry.body = body_of(name.as_deref(), preview.as_deref(), false);
+        entry.request_id = waiting.as_ref().map(|question| question.request_id.clone()).unwrap_or_default();
+        let desktop_body = body_of(name.as_deref(), preview.as_deref(), settings.hide_content);
+        // Remind once about a question still open later (FR-19).
+        if matches!(event, Event::Approval | Event::Question) && settings.remind_minutes > 0 && !entry.request_id.is_empty() {
+            remind_later(&app, &chat, &entry.request_id, settings.remind_minutes);
+        }
+        deliver_with(&app, entry, Some(chat), os && interrupt, Some(desktop_body));
+    });
+}
+
+/// Announce [`Event::Reminder`] for `request_id` in `chat` if it is still open after `minutes`.
+fn remind_later(app: &AppHandle, chat: &str, request_id: &str, minutes: u64) {
+    let (app, chat, request_id) = (app.clone(), chat.to_string(), request_id.to_string());
+    tauri::async_runtime::spawn(async move {
+        tokio::time::sleep(std::time::Duration::from_secs(minutes * 60)).await;
+        let open = app.state::<super::EngineSupervisor>().questions.of(&chat).iter().any(|question| question.request_id == request_id);
+        if open {
+            announce(&app, chat, Event::Reminder);
+        }
     });
 }
 
 /// Hand `entry` to one window's bell, or keep it in the inbox with no window
-/// open; with no window focused and not muted, an OS notification that opens
-/// `chat` (FR-10; the Scheduler's run notices too, FR-7).
+/// open; the toast, the chime and an OS notification that opens `chat` as the
+/// person's preferences allow for its kind (FR-10; the Scheduler's run notices
+/// too, FR-7; notifications FR-13).
 pub(crate) fn deliver(app: &AppHandle, entry: BellEntry, chat: Option<String>) {
-    deliver_with(app, entry, chat, true);
+    deliver_with(app, entry, chat, true, None);
 }
 
-/// [`deliver`], with `os: false` for a notice that goes to the bell only.
-pub(crate) fn deliver_with(app: &AppHandle, entry: BellEntry, chat: Option<String>, os: bool) {
+/// [`deliver`]; `interrupt: false` for a notice that goes to the bell only
+/// (no toast, sound or OS notification), `desktop_body` for what the OS
+/// notification says when it differs from the bell (hidden content).
+pub(crate) fn deliver_with(app: &AppHandle, mut entry: BellEntry, chat: Option<String>, interrupt: bool, desktop_body: Option<String>) {
+    let settings = prefs::current(app);
+    let kind = kind_of(&entry.kind);
+    let ways = if interrupt {
+        prefs::channels(kind, &entry.source, &settings, super::now_ms(), prefs::local_minute(), crate::agent_tools::user::any_window_focused(app))
+    } else {
+        prefs::Channels::NONE
+    };
+    entry.toast = ways.toast;
+    entry.sound = ways.sound;
     let db = app.state::<Db>();
     let windows: Vec<String> = app.webview_windows().into_keys().collect();
     match route(&windows) {
@@ -272,8 +425,9 @@ pub(crate) fn deliver_with(app: &AppHandle, entry: BellEntry, chat: Option<Strin
             }
         }
     }
-    if os && system_wanted(crate::agent_tools::user::any_window_focused(app), crate::agent_tools::user::muted()) {
-        crate::agent_tools::user::send_os(app, &entry.title, Some(&entry.body), chat.as_deref());
+    if ways.desktop {
+        let body = desktop_body.unwrap_or_else(|| entry.body.clone());
+        desktop(app, kind, &entry.title, &body, chat.as_deref(), settings.bundle);
     }
 }
 
@@ -410,10 +564,25 @@ mod tests {
         assert!(wanted(&[], |_| true), "no window shows it");
         assert!(wanted(&viewers, |_| false), "shown, but nobody looks");
         assert!(!wanted(&viewers, |label| label == "chat-c"), "a focused window shows it");
-        // The OS notification: only with no window in front and not muted.
-        assert!(system_wanted(false, false));
-        assert!(!system_wanted(true, false));
-        assert!(!system_wanted(false, true));
+    }
+
+    // notifications FR-16, FR-22.
+    #[test]
+    fn a_notice_has_a_kind_and_says_what_happened_unless_hidden() {
+        assert_eq!(entry(Event::Approval, "c", Some("t"), "n".into(), 0).kind, "needs-you");
+        assert_eq!(entry(Event::Reminder, "c", Some("t"), "n".into(), 0).title, "Still waiting");
+        assert_eq!(Event::ReplyReady.kind(), Kind::Reply);
+        assert_eq!(Event::KeepsStopping.kind(), Kind::Problem);
+        assert_eq!(Event::Mention.kind(), Kind::Mates);
+        assert_eq!(kind_of("scheduled"), Kind::Scheduled);
+        assert_eq!(kind_of(""), Kind::App);
+        assert_eq!(body_of(Some("Fix the build"), Some("All 5 tests pass"), false), "Fix the build — All 5 tests pass");
+        assert_eq!(body_of(Some("Fix the build"), Some("All 5 tests pass"), true), "Fix the build");
+        assert_eq!(body_of(None, Some("secret"), false), "A chat");
+        assert_eq!(body_of(Some("Fix the build"), None, false), "Fix the build");
+        // An entry an older version kept reads with a toast and no sound.
+        let old: BellEntry = serde_json::from_value(json!({ "id": "n", "title": "t", "body": "b", "level": "info", "source": "agent", "chat": "c", "key": "k", "at": 1 })).unwrap();
+        assert!(old.toast && !old.sound && old.kind.is_empty());
     }
 
     #[test]

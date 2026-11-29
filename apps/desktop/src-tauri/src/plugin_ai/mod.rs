@@ -248,7 +248,11 @@ fn question_opened(value: Value) -> bool {
     state().questions.lock().unwrap_or_else(|e| e.into_inner()).push(question.clone());
     if let Some(app) = APP.get() {
         let _ = app.emit_to("main", "plugin-ai://question", question);
-        if !crate::agent_tools::user::any_window_focused(app) && !crate::agent_tools::user::muted() {
+        // A plugin's question needs the person (notifications FR-16).
+        let settings = crate::notification_prefs::current(app);
+        let focused = crate::agent_tools::user::any_window_focused(app);
+        let kind = crate::notification_prefs::Kind::NeedsYou;
+        if crate::notification_prefs::channels(kind, "plugins", &settings, crate::supervisor::now_ms(), crate::notification_prefs::local_minute(), focused).desktop {
             let detail = value["detail"].as_str().unwrap_or_default().lines().last().unwrap_or_default().to_string();
             crate::agent_tools::user::send_os(app, value["title"].as_str().unwrap_or("A plugin asks"), Some(&detail), None);
         }

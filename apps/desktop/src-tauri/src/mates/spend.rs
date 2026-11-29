@@ -119,6 +119,8 @@ pub fn check(app: &AppHandle) {
                 chat: mate.chat_id.clone(),
                 key: format!("spend:{}", mate.chat_id),
                 at,
+                kind: "mates".into(),
+                ..Default::default()
             };
             crate::supervisor::notices::deliver(app, entry, Some(mate.chat_id.clone()));
         }

@@ -445,10 +445,14 @@ records.
   `--sandbox-config`, `--approval-mode` and `ChatFlags` as `engine_start`.
   Project trust checks stay in the engine.
 - **Notification contents.**
-  - Titles only, never message text.
-  - Incognito chats show "A chat".
-  - The mute flag (`MUTED`, Do not disturb) is respected for every notice the
-    shell sends.
+  - Since 2026-11-30 a notice shows the chat's name and the reply's first
+    line or the approval's title ([notifications](../notifications/spec.md)
+    FR-22); "Hide content in desktop notifications" keeps the desktop to the
+    event and the chat's name.
+  - Incognito chats show "A chat" and no content.
+  - The person's notification preferences (`notification_prefs`: Do not
+    disturb, quiet hours, kinds, muted sources) are respected for every
+    notice the shell sends; they replaced the `MUTED` flag.
 - **Automated prompts.** The shell sends only the fixed wake texts and the
   Scheduler's stored prompt, both as mail the person can see in the
   transcript (event chips, not user bubbles: mesh FR-28).
