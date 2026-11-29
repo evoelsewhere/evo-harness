@@ -276,7 +276,8 @@ export function shownBackground(state: BackgroundState, mode: SchemeMode): strin
 }
 
 function apply(state: AppearanceStore) {
-  if (typeof document === "undefined") return;
+  // No page to style (tests give a bare `document`).
+  if (typeof document === "undefined" || !document.documentElement?.style) return;
   const root = document.documentElement;
   const { light, dark } = accentColors(state);
   root.style.setProperty("--brand-light", light);
