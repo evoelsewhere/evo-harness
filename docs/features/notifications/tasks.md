@@ -55,7 +55,7 @@ waits, and Settings → Notifications sets everything above.
 - [x] T13 [FR-14] Allow / Deny / Answer on approval and question notifications; prefixed commands with `available`; `answerPermission` for any chat — `apps/desktop/src/features/notifications/open-target.ts`, `notify.ts`, `apps/desktop/src/stores/engine-store.ts` — check: manual: Allow on a toast continues the run
 - [x] T14 [FR-15] Badge of chats waiting, overlay drawing shared with Evo Mates — `apps/desktop/src/lib/taskbar-badge.ts`, `apps/desktop/src/features/notifications/badge.ts`, `apps/desktop/src/features/mates/badge.ts` — check: manual on Windows
 - [x] T15 [FR-13, FR-15, FR-20, FR-21, FR-25] Settings → Notifications and the bell's Do not disturb durations — `apps/desktop/src/features/settings/sections/notification-settings.tsx`, `settings-registry.ts`, `apps/desktop/src/features/notifications/notification-center.tsx` — check: screenshots light and dark; `bun run build`
-- [ ] T16 [FR-13 – FR-25] Verification rows, plan as-built notes, `apps/desktop/README.md` UI map — check: rows filled
+- [x] T16 [FR-13 – FR-25] Verification rows, plan as-built notes, `apps/desktop/README.md` UI map — check: rows filled
 
 ## 2. Verification
 
@@ -73,17 +73,17 @@ waits, and Settings → Notifications sets everything above.
 | FR-10 | Manual check: at most 3 toasts, hover pauses | not run |
 | FR-11 | Manual check: finished run and approval while unfocused; engine stop and start failure | not run |
 | FR-12 | Manual check: no permission prompt at startup; prompt on the first OS notification (macOS) | not run |
-| FR-13 | see T15 | not run |
-| FR-14 | see T13 | not run |
-| FR-15 | see T14 | not run |
-| FR-16 | see tasks | not run |
-| FR-17 | see tasks | not run |
-| FR-18 | see tasks | not run |
-| FR-19 | see tasks | not run |
-| FR-20 | see tasks | not run |
-| FR-21 | see tasks | not run |
-| FR-22 | see tasks | not run |
-| FR-23 | see tasks | not run |
-| FR-24 | see tasks | not run |
-| FR-25 | see tasks | not run |
+| FR-13 | see tasks T9 – T16 | passed (2026-11-30, sample data in Playwright, light and dark): Settings → Notifications shows the grid of seven kinds by Toast / Desktop / Sound, the smart options, Do not disturb, quiet hours, content, badge, sources and the test; a change saves the shared record. In the real app: not run |
+| FR-14 | see tasks T9 – T16 | passed (2026-11-30, sample data): an approval announced by the shell shows Allow / Deny on its toast and bell row; Allow answered it (no request left, the approval panel gone). In the real app: not run |
+| FR-15 | see tasks T9 – T16 | `waitingCount` in `features/notifications/badge.ts`; the call to the shell's badge command is the one Evo Mates uses. Taskbar overlay on Windows: not run |
+| FR-16 | see tasks T9 – T16 | passed (2026-11-30): `bun test policy` (defaults, kinds from sources), `bun run test:shell notification_prefs` (`defaults_follow_the_spec`), `notices` (`a_notice_has_a_kind_…`) |
+| FR-17 | see tasks T9 – T16 | passed (2026-11-30): `only_long_runs_or_runs_left_behind_ping`; the supervisor notes the run's start and whether it was watched. In the real app: not run |
+| FR-18 | see tasks T9 – T16 | passed (2026-11-30): `a_burst_goes_out_as_the_first_and_one_summary`, `one_held_notice_goes_out_as_itself_…`; merged toast "2 replies ready" seen on sample data |
+| FR-19 | see tasks T9 – T16 | Code review: `remind_later` in `notices.rs` announces `Event::Reminder` once if the request is still open; the 5-minute wait was not run |
+| FR-20 | see tasks T9 – T16 | passed (2026-11-30): `dndUntilFor` tests (an hour, 8:00 today or tomorrow, forever), `held` tests on both sides; the bell's menu and its "until …" line seen on sample data |
+| FR-21 | see tasks T9 – T16 | passed (2026-11-30): `quiet_hours_wrap_past_midnight`, `quiet_hours_and_do_not_disturb_hold_all_but_what_needs_you` and their TS twins |
+| FR-22 | see tasks T9 – T16 | passed (2026-11-30): `body_of` and `preview` tests (reply's first line, 120 characters, hidden content, incognito) |
+| FR-23 | see tasks T9 – T16 | Code review: `chime.ts` plays when a delivered notification has Sound; not heard on a device |
+| FR-24 | see tasks T9 – T16 | passed (2026-11-30, sample data): a change in the page saved through `notification_prefs_set` and came back with `notifications://prefs`; `a_partial_or_broken_record_reads_with_defaults`. Two windows at once in the real app: not run |
+| FR-25 | see tasks T9 – T16 | passed (2026-11-30, sample data): the Send button raises a toast; the delayed desktop notification: not run |
 | NFR-1 | Manual check on Windows, macOS, Linux and the browser preview | not run |

@@ -222,3 +222,4 @@ n/a — no open questions.
 - 2026-11-07 — Moved to the spec / plan / tasks format.
 - 2026-11-30 — Smart notifications (owner's request): kinds with Toast / Desktop / Sound per kind, only long runs ping, bundles, reminders, timed Do not disturb and quiet hours, content previews, Allow / Deny on toasts, a badge for what waits; FR-13 – FR-15 changed, FR-16 – FR-25 added; status Draft.
 - 2026-11-30 — Gates A and B: the owner accepted the spec and the plan; status In progress.
+- 2026-11-30 — Smart notifications built (T9 – T16); checks on sample data and unit tests passed; the real app, the taskbar badge, the reminder's wait and the chime on a device are not run yet, so the status stays In progress.

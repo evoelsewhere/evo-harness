@@ -179,8 +179,7 @@ this pipeline, with its own rate limit (see
 
 | Setting | Type | Default | Stored | Edited in |
 | --- | --- | --- | --- | --- |
-| Do not disturb | boolean | off | notification store (`evo.notifications`) | the bell's menu |
-| Muted sources | list of source ids | empty | notification store (`mutedSources`, `setSourceMuted()`) | no UI yet (planned: Settings › Notifications) |
+| Notification preferences (`NotificationPrefs`: kinds × Toast / Desktop / Sound, long runs, bundle, reminders, Do not disturb until, quiet hours, urgent through, hide content, badge, muted sources) | JSON record | see 3.9 | app database, `notifications.prefs` (shell), shared with every window | Settings → Notifications; Do not disturb also from the bell |
 
 Both apply at once.
 
@@ -306,12 +305,23 @@ not disturb button opens the same durations and shows until when.
 
 - Clicking an OS notification does not yet run the target (no click
   callback in the plugin on desktop).
-- Per-source mutes exist in the store (`mutedSources`, `setSourceMuted()`)
-  but have no UI yet.
+- Per-source mutes, once only in the window's store, now live in the shared
+  preferences with a UI in Settings → Notifications (2026-11-30).
 - 2026-11-10: notification buttons (`actions`, `registerNotificationCommand`,
   `features/notifications/notification-actions.tsx`) were added for
-  [app updates](../app-updates/plan.md) (**Restart to update**). **Approve**
-  on approval notifications is not wired yet (tasks T10).
+  [app updates](../app-updates/plan.md) (**Restart to update**). Allow / Deny
+  on approval notifications came with smart notifications (2026-11-30).
+- 2026-11-30, smart notifications (3.9) as built: the shell's
+  `agent_notify_muted` command and its `MUTED` flag are gone; the Evo Mates
+  heartbeat (`mates/initiative.rs`) and plugin-AI questions (`plugin_ai`)
+  read the preferences instead (Do not disturb or quiet hours hold a mate's
+  first message; a plugin's question is Needs you). Commands with an
+  argument are registered as families (`registerNotificationFamily`, e.g.
+  `approval.answer:<chat>:<request>:<index>`, `chat.open:<chat>`). The bell
+  gained a **Needs you** filter and a settings button. Window-raised desktop
+  notifications bundle with their own timer in `notify.ts`, apart from the
+  shell's bundle. The appearance store skips styling when tests give a bare
+  `document` (the Evo face pulls it into component tests).
 - Checked against the code on 2026-11-07: `engine-store.ts` has no function
   named `notifyFromEngine`; the agent and engine notifications are `notify()`
   calls in its event handling, `onExit` and `start`. The "engine stopped"
