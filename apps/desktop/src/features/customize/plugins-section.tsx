@@ -62,10 +62,11 @@ function Discover({ state, query, onGoToMarketplaces }: { state: PluginsState; q
   }
   return (
     <div className="scrollbar-slim min-h-0 flex-1 overflow-y-auto">
-      <div className="mx-auto flex max-w-4xl flex-col gap-3 px-6 py-5">
+      {/* Full width: as many card columns as fit, so a big window shows more plugins at once. */}
+      <div className="flex flex-col gap-3 px-8 py-6">
         <ErrorNote error={error} />
         {entries.length === 0 && <EmptyNote title="No matching plugins">Try another search.</EmptyNote>}
-        <div className="grid grid-cols-1 gap-2.5 @xl:grid-cols-2">
+        <div className="grid grid-cols-[repeat(auto-fill,minmax(min(20rem,100%),1fr))] gap-2.5">
           {entries.map((entry) =>
             entry.error ? (
               <div key={entry.marketplace} className="rounded-xl border border-destructive/30 p-3 text-xs">
@@ -126,38 +127,41 @@ function Marketplaces({ state }: { state: PluginsState }) {
     });
   return (
     <div className="scrollbar-slim min-h-0 flex-1 overflow-y-auto">
-      <div className="mx-auto flex max-w-3xl flex-col gap-5 px-6 py-5">
-        <section className="flex flex-col gap-2">
-          <h3 className="text-xs font-medium text-muted-foreground">Add a marketplace</h3>
-          <div className="flex items-center gap-2">
-            <Input
-              value={source}
-              onChange={(e) => setSource(e.target.value)}
-              onKeyDown={(e) => e.key === "Enter" && source.trim() && add(source)}
-              placeholder="owner/repo, a git URL (add #branch for a branch or tag), or a folder"
-              className="font-mono"
-            />
-            <Button disabled={!source.trim() || busy !== null} onClick={() => add(source)}>
-              {busy === "add" ? "Adding…" : "Add"}
-            </Button>
-            <IconAction
-              label="Choose a folder"
-              onClick={async () => {
-                const folder = await open({ directory: true, title: "Marketplace folder" });
-                if (typeof folder === "string") add(folder);
-              }}
-            >
-              <FolderOpenIcon />
-            </IconAction>
-          </div>
-          <p className="text-[11px] text-muted-foreground">
-            Examples: <code>acme/evo-plugins</code>, <code>acme/evo-plugins#v2</code>,{" "}
-            <code>https://gitlab.example.com/team/plugins.git#main</code>, <code>git@github.com:acme/plugins.git</code>. The
-            repository needs a <code>marketplace.json</code> (or <code>.evo-plugin/marketplace.json</code>,{" "}
-            <code>.claude-plugin/marketplace.json</code>).
-          </p>
-          <ErrorNote error={error} />
-        </section>
+      {/* Full width: on a wide window "Add a marketplace" stays in a sticky left column and the list fills the rest. */}
+      <div className="grid gap-6 px-8 py-6 @5xl:grid-cols-[26rem_minmax(0,1fr)] @5xl:gap-10">
+        <div className="@5xl:sticky @5xl:top-6 @5xl:self-start">
+          <section className="flex flex-col gap-2">
+            <h3 className="text-xs font-medium text-muted-foreground">Add a marketplace</h3>
+            <div className="flex items-center gap-2">
+              <Input
+                value={source}
+                onChange={(e) => setSource(e.target.value)}
+                onKeyDown={(e) => e.key === "Enter" && source.trim() && add(source)}
+                placeholder="owner/repo, git URL or folder"
+                className="font-mono"
+              />
+              <Button disabled={!source.trim() || busy !== null} onClick={() => add(source)}>
+                {busy === "add" ? "Adding…" : "Add"}
+              </Button>
+              <IconAction
+                label="Choose a folder"
+                onClick={async () => {
+                  const folder = await open({ directory: true, title: "Marketplace folder" });
+                  if (typeof folder === "string") add(folder);
+                }}
+              >
+                <FolderOpenIcon />
+              </IconAction>
+            </div>
+            <p className="text-[11px] text-muted-foreground">
+              Examples: <code>acme/evo-plugins</code>, <code>acme/evo-plugins#v2</code>,{" "}
+              <code>https://gitlab.example.com/team/plugins.git#main</code>, <code>git@github.com:acme/plugins.git</code>. The
+              repository needs a <code>marketplace.json</code> (or <code>.evo-plugin/marketplace.json</code>,{" "}
+              <code>.claude-plugin/marketplace.json</code>).
+            </p>
+            <ErrorNote error={error} />
+          </section>
+        </div>
         <section className="flex flex-col gap-2">
           <h3 className="text-xs font-medium text-muted-foreground">Added</h3>
           {state.marketplaces.length === 0 ? (
