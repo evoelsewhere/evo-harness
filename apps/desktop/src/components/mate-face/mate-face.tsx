@@ -1,8 +1,11 @@
 // A mate's face (docs/features/evo-mates/spec.md, FR-33; ux.md 6): an
 // open-bot-avatar character from Evo's own definitions on a round plate in
-// the mate's hue. Still at rest; it moves only while the mate works or under
-// the pointer, and never with reduced motion. Lists draw a static SVG; a
-// `live` face mounts the animated avatar.
+// the mate's hue. A small face (lists, rows) is a static SVG at rest and
+// mounts the animated avatar only while the mate works or the face is
+// hovered. A large `live` face (56 px and up: the greeting, the mate panel)
+// idles all the time — breathing, blinking, eyes on the pointer — wears the
+// fluffy finish unless the person chose flat, and reacts when clicked.
+// Reduced motion keeps every face still.
 
 import * as React from "react";
 import { renderAvatarSvg, type AvatarState } from "open-bot-avatar";
@@ -38,6 +41,16 @@ export function faceStateOf(mood: MateMood | undefined): AvatarState {
     default:
       return "idle";
   }
+}
+
+/** From this size a live face idles, follows the pointer, wears fur and reacts to a click. */
+export const LARGE_FACE = 56;
+
+/** How long a click's reaction (the engine's `done`, happy) lasts. */
+const REACTION_MS = 1600;
+
+function reducedMotion(): boolean {
+  return typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
 }
 
 function hslToHex(h: number, s: number, l: number): string {
@@ -82,20 +95,34 @@ export function MateFace({
   const { resolved } = useTheme();
   const { body, plate } = faceColors(avatar?.hue ?? 210, resolved === "dark");
   const definition = faceById(avatar?.definition);
-  const state = faceStateOf(mood);
-  const material = avatar?.material ?? "flat";
+  const large = size >= LARGE_FACE;
   const host = React.useRef<HTMLDivElement>(null);
   const mounted = React.useRef<MountedAvatar | null>(null);
   const [hovered, setHovered] = React.useState(false);
-  // Moves only while it has a reason to (ux.md 4): working or hovered.
-  const moving = live && (mood === "working" || mood === "thinking" || mood === "done" || hovered);
+  const [reacting, setReacting] = React.useState(false);
+  // A small face mounts the engine only while hovered; a picture never does.
+  const animated = !avatar?.picture && (live || (hovered && !reducedMotion()));
+  const busy = mood === "working" || mood === "thinking" || mood === "done";
+  // A large face idles all the time; a small one moves while it has a reason to (ux.md 4).
+  const moving = animated && (large || busy || hovered);
+  const state = reacting ? "done" : faceStateOf(mood);
+  const feeling = reacting ? "happy" : "neutral";
+  // Fur only shows on a large live face; small ones stay flat.
+  const material = large && live ? (avatar?.material ?? "fluffy") : "flat";
 
   React.useEffect(() => {
-    if (!live || !host.current) return;
+    if (!reacting) return;
+    const timer = setTimeout(() => setReacting(false), REACTION_MS);
+    return () => clearTimeout(timer);
+  }, [reacting]);
+
+  React.useEffect(() => {
+    if (!animated || !host.current) return;
     mounted.current = mountAvatar(host.current, {
       definition,
       color: body,
       state,
+      mood: feeling,
       material,
       still: !moving,
       followPointer: moving,
@@ -107,22 +134,22 @@ export function MateFace({
     };
     // Mounted once per face; options follow below.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [live, definition.id]);
+  }, [animated, definition.id]);
 
   React.useEffect(() => {
-    mounted.current?.update({ color: body, state, material, still: !moving, followPointer: moving });
-  }, [body, state, material, moving]);
+    mounted.current?.update({ color: body, state, mood: feeling, material, still: !moving, followPointer: moving });
+  }, [body, state, feeling, material, moving]);
 
   const svg = React.useMemo(
     () =>
-      live
+      animated
         ? ""
         : // The face's own name is not the mate's: the plate carries the label.
           renderAvatarSvg(definition, { color: body, state, size: withPlate ? Math.round(size * 0.78) : size }).replace(
             /<title>[\s\S]*?<\/title>/g,
             "",
           ),
-    [live, definition, body, state, size, withPlate],
+    [animated, definition, body, state, size, withPlate],
   );
 
   const inner = withPlate ? Math.round(size * 0.78) : size;
@@ -134,14 +161,18 @@ export function MateFace({
       style={{ width: size, height: size, background: withPlate ? plate : undefined }}
       onPointerEnter={() => setHovered(true)}
       onPointerLeave={() => setHovered(false)}
+      // A large face reacts to a click (ux.md 6); the click still reaches whatever holds it.
+      onClick={large && live && !avatar?.picture ? () => setReacting(true) : undefined}
     >
       {avatar?.picture ? (
         <img src={avatar.picture} alt="" className="size-full object-cover" draggable={false} />
-      ) : live ? (
-        <div ref={host} style={{ width: inner, height: inner }} />
+      ) : animated ? (
+        // Keys keep the two apart: the engine's destroy() empties its own host,
+        // which must not be the element that now holds the SVG.
+        <div key="live" ref={host} style={{ width: inner, height: inner }} />
       ) : (
         // A static SVG drawn by the avatar engine from Evo's own definition.
-        <div style={{ width: inner, height: inner }} dangerouslySetInnerHTML={{ __html: svg }} />
+        <div key="still" style={{ width: inner, height: inner }} dangerouslySetInnerHTML={{ __html: svg }} />
       )}
     </div>
   );

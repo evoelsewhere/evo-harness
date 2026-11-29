@@ -18,8 +18,9 @@ own (see 7).
 
 ## 1. Principles
 
-1. **Calm by default.** Nothing moves, counts or blinks unless a mate is
-   working or the person must act.
+1. **Calm by default.** Lists and rows do not move, count or blink unless a
+   mate is working, the person must act or points at it; the one large face
+   on screen (greeting, mate panel) is alive.
 2. **Mates are people in a messaging app.** Faces, names, roles, bubbles
    and short status words; no developer vocabulary (no "session", "engine",
    "agent type", "tokens") in Evo Mates.
@@ -114,7 +115,7 @@ that appears with text.
 
 | State | Roster row | Header pill | Avatar |
 | --- | --- | --- | --- |
-| Idle | last message | role | still |
+| Idle | last message | role | still in lists (moves while hovered); a large face breathes, blinks and follows the pointer |
 | Thinking | "Thinking…" | **Thinking** | eyes glance, slow breathe |
 | Working | "Working…" or the current step | **Working** | breathes, glances, blinks; eyes follow the pointer on hover |
 | Queued | "Queued" | **Queued** | still, dimmed |
@@ -122,7 +123,7 @@ that appears with text.
 | Unread | last message + dot | — | still |
 | Error | "Couldn't reply" | **Couldn't reply** | still, eyes down |
 
-Motion: avatars hold still at rest. Menus pop in 200 ms, panels 240 ms,
+Motion: small avatars hold still at rest; large ones idle (6). Menus pop in 200 ms, panels 240 ms,
 messages 180 ms, easing `cubic-bezier(0.22, 1, 0.36, 1)`, 300 ms ceiling
 (600 ms for a streaming block's fade). Reduced motion turns every loop off.
 
@@ -168,20 +169,25 @@ messages 180 ms, easing `cubic-bezier(0.22, 1, 0.36, 1)`, 300 ms ceiling
   `thinking`, Working → `working`, Needs you → `waiting`, Couldn't reply →
   `blocked`, a finished task → `done` for a moment, then `idle`. Mood is
   `happy` right after a finished task, otherwise `neutral`.
-- **Gaze**: eyes follow the pointer while the mate is hovered or working
-  (`followPointer`); a waiting mate looks at the composer (`lookAt`).
-- **Motion**: the engine's idle breathing and blinking run only while the
-  mate works or is hovered; at rest faces are drawn still (`still`).
-  Reduced motion stops every loop.
+- **Gaze**: eyes follow the pointer while the mate is hovered or working,
+  and always on a large face (`followPointer`); a waiting mate looks at the
+  composer (`lookAt`).
+- **Motion**: small faces (under 56 px: lists, rows, mentions) are drawn
+  still at rest (`still`) and run the engine's idle breathing and blinking
+  while the mate works or the face is hovered. Large faces (56 px and up:
+  the greeting, the mate panel) idle all the time, follow the pointer, and
+  react when clicked (the engine's `done` state with a `happy` mood for a
+  moment). Reduced motion stops every loop.
 - **Choice**: the gallery's roles each have a face; the person can pick
-  another face, colour and material (`flat` or `fluffy`), or a picture of
-  their own, in the mate panel.
+  another face, colour and finish (**Fluffy**, the default, or **Flat**), or
+  a picture of their own, in the mate panel. Fur shows on large live faces
+  only; small and static faces are drawn flat.
 - **Colour**: one hue per mate from a fixed palette, at one lightness and
   chroma per theme, as `agentHue` does for agents; used only on the face,
   its plate, the bubble tint and the mate's mention chip.
-- **Rendering**: live faces (header, panel, working rows) mount the engine
-  in the page; lists and small sizes use its static SVG so a long roster
-  stays light.
+- **Rendering**: live faces (greeting, header, panel, working rows) mount
+  the engine in the page; lists and small sizes use its static SVG so a long
+  roster stays light, and mount the engine only while hovered.
 - Sizes: 24 (mentions, hand-off lines), 36 (rows), 60 (tiles), 72 (panel),
   96 (gallery hero).
 - Evo Harness's agents and subagents use the same faces, in each agent's

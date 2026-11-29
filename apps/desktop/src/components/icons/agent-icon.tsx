@@ -9,8 +9,9 @@ import { cn } from "@/lib/utils";
 // FR-25; docs/features/evo-mates/ux.md 6), so both apps look alike. The
 // built-in agents have a face each; any other agent gets one from its name,
 // the same every time. A face is drawn by the avatar engine in the agent's
-// hue, still at rest; a running agent's face moves (reduced motion keeps it
-// still). Where an icon takes the text colour, the face's silhouette is drawn
+// hue, still at rest; a running agent's face moves, a hovered one moves too,
+// and an `interactive` face (an agent's Customize page) idles and follows the
+// pointer (reduced motion keeps every face still). Where an icon takes the text colour, the face's silhouette is drawn
 // in that colour with the eyes cut out.
 
 type Builtin = "general" | "explore" | "plan" | "background";
@@ -171,14 +172,14 @@ function Silhouette({ face, className, style }: { face: AvatarDefinition; classN
   );
 }
 
-/** A running face: the engine mounted in the page, in its `working` state. */
-function LiveFace({ face, color }: { face: AvatarDefinition; color: string }) {
+/** A moving face: the engine mounted in the page, working or idling, maybe following the pointer. */
+function LiveFace({ face, color, state, follow }: { face: AvatarDefinition; color: string; state: "working" | "idle"; follow: boolean }) {
   const host = React.useRef<HTMLDivElement>(null);
   const mounted = React.useRef<MountedAvatar | null>(null);
 
   React.useEffect(() => {
     if (!host.current) return;
-    mounted.current = mountAvatar(host.current, { definition: face, color, state: "working", label: "" });
+    mounted.current = mountAvatar(host.current, { definition: face, color, state, followPointer: follow, label: "" });
     return () => {
       mounted.current?.destroy();
       mounted.current = null;
@@ -188,8 +189,8 @@ function LiveFace({ face, color }: { face: AvatarDefinition; color: string }) {
   }, [face]);
 
   React.useEffect(() => {
-    mounted.current?.update({ color });
-  }, [color]);
+    mounted.current?.update({ color, state, followPointer: follow });
+  }, [color, state, follow]);
 
   return <div ref={host} className="absolute -inset-[12%]" />;
 }
@@ -198,6 +199,7 @@ export function AgentIcon({
   agentType,
   background,
   live,
+  interactive,
   tinted,
   className,
   style,
@@ -212,10 +214,15 @@ export function AgentIcon({
   background?: boolean;
   /** Running: the face moves. */
   live?: boolean;
+  /** Idles all the time and follows the pointer (the face at the top of an agent's page). */
+  interactive?: boolean;
 }) {
   const { resolved } = useTheme();
+  const [hovered, setHovered] = React.useState(false);
   const face = agentFace(agentType, background);
   if (!tinted) return <Silhouette face={face} className={className} style={style} />;
+  const reduced = typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const moving = live || interactive || (hovered && !reduced);
   const color = agentColor(agentType, background, resolved === "dark");
   return (
     <span
@@ -223,11 +230,13 @@ export function AgentIcon({
       data-agent-face={face.id}
       className={cn("relative inline-block size-4 shrink-0", className)}
       style={{ ...agentHueStyle(agentType, background), ...style }}
+      onPointerEnter={() => setHovered(true)}
+      onPointerLeave={() => setHovered(false)}
     >
-      {live ? (
-        <LiveFace face={face} color={color} />
+      {moving ? (
+        <LiveFace key="live" face={face} color={color} state={live ? "working" : "idle"} follow={Boolean(interactive || hovered)} />
       ) : (
-        <span className="absolute -inset-[12%]" dangerouslySetInnerHTML={{ __html: staticSvg(face, color) }} />
+        <span key="still" className="absolute -inset-[12%]" dangerouslySetInnerHTML={{ __html: staticSvg(face, color) }} />
       )}
     </span>
   );

@@ -710,7 +710,7 @@ function AgentDetail({ agent }: { agent: AgentInfo }) {
             className={cn("flex size-10 shrink-0 items-center justify-center rounded-full", agentTint.bg)}
             style={agentHueStyle(agent.name)}
           >
-            <AgentIcon agentType={agent.name} tinted className="size-5" />
+            <AgentIcon agentType={agent.name} tinted interactive className="size-6" />
           </span>
         }
         title={agent.name}

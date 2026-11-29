@@ -142,6 +142,8 @@ plan 3.10).
 - [x] T86 [FR-84] Tests, then code: `files::collect` (newest first, depth, hidden and build folders left out, at most N); `mates_files`; the Files page with search and a mate filter — `src-tauri/src/mates/files.rs`, `src/features/mates/files-page.tsx` — check: `bun run test:shell mates::files`; manual
 - [x] T87 [FR-85] Tests, then code: `checkin:` lines parse; a mate made from a role gets its check-ins paused; four roles — `src-tauri/src/mates/template.rs`, `mates/mod.rs`, `templates/` — check: `bun run test:shell mates::template`; manual
 
+- [x] T88 [FR-33] Livelier faces: large faces (56 px and up) idle, follow the pointer, react to a click and default to fluffy; small faces move while hovered; a Fluffy / Flat choice in the mate panel; agent faces move while hovered and idle on the Customize page (subagents FR-25) — `src/components/mate-face/mate-face.tsx`, `src/components/icons/agent-icon.tsx`, `src/features/mates/mate-panel.tsx`, `src/features/customize/customize-page.tsx` — check: `bun run typecheck`, `bun run build`; screenshots light and dark; reduced motion keeps all still
+
 ### Phase 5 — Verify
 
 Done when: every row below is `passed` with its date.
@@ -184,7 +186,7 @@ Done when: every row below is `passed` with its date.
 | FR-30 | Manual T37 | not run |
 | FR-31 | Manual T37 | not run |
 | FR-32 | Manual T36 | not run |
-| FR-33 | Visual review T35 | not run |
+| FR-33 | Visual review T35, T88 | T88 checked (2026-11-30) on sample data in Playwright, light and dark: the mate panel's idle face is fluffy, its eyes follow the pointer and a click shows the happy `done` pose; a small roster face mounts the engine while hovered and goes back to its SVG after; with reduced motion a hover mounts nothing; the Finish choice shows Fluffy / Flat. In the real app: not run |
 | FR-34 | Shell test and manual T38 | passed (2026-11-25): shell tests; in the app a mate saved four answers and they show in its profile |
 | FR-35 | Manual T37 | not run |
 | FR-36 | Manual T28 | not run |

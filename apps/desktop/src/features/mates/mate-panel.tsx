@@ -323,6 +323,30 @@ function About({ mate }: { mate: Mate }) {
           ))}
         </div>
       </section>
+      <section className="flex flex-col gap-2">
+        <span className="text-xs font-medium text-muted-foreground">Finish</span>
+        {/* Fur shows on the large faces (greeting, this panel); lists stay flat (ux.md 6). */}
+        <div className="flex gap-1 rounded-full bg-muted/50 p-1" role="radiogroup" aria-label="Finish">
+          {(["fluffy", "flat"] as const).map((material) => {
+            const on = (mate.avatar.material ?? "fluffy") === material;
+            return (
+              <button
+                key={material}
+                type="button"
+                role="radio"
+                aria-checked={on}
+                onClick={() => void update(mate.id, { avatar: { ...mate.avatar, material } })}
+                className={cn(
+                  "h-7 flex-1 rounded-full text-xs transition-colors",
+                  on ? "bg-background text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground",
+                )}
+              >
+                {material === "fluffy" ? "Fluffy" : "Flat"}
+              </button>
+            );
+          })}
+        </div>
+      </section>
     </div>
   );
 }
