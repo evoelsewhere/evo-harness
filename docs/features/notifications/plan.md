@@ -4,7 +4,7 @@
 | --- | --- |
 | Spec | [spec.md](spec.md) |
 | Tasks | [tasks.md](tasks.md) |
-| Updated | 2026-11-10 |
+| Updated | 2026-11-30 |
 | ADD sections | [9. Cross-cutting concepts](../../architecture/README.md#9-cross-cutting-concepts) |
 | ADRs | none |
 
@@ -36,7 +36,7 @@ Platform constraints:
 | Protocol changes update `evo-protocol`, the engine and the desktop together | n/a | No protocol change. |
 | Models come from models.dev; no hardcoded model facts | n/a | No model data. |
 | Real engine in the app; settings and credentials reload live | n/a | No engine settings; the store's state applies at once. |
-| Untrusted input stays untrusted; permissions, sandbox and project trust stay in the path | ok | Bodies are plain text (no markdown); notifications only point at places in the app or a link. See 3.7. |
+| Untrusted input stays untrusted; permissions, sandbox and project trust stay in the path | ok | Bodies are plain text (no markdown); notifications only point at places in the app or a link. See 3.7. Allow / Deny on a toast (FR-14) answer through the same `ui_dialog_response` the approval panel sends, for the request the engine raised; the button carries no permission of its own. |
 | Desktop UI structure and `DESIGN.md` | ok | Features call `notify()`; components read the notification store through selectors. |
 
 ## 3. Design
@@ -184,11 +184,123 @@ this pipeline, with its own rate limit (see
 
 Both apply at once.
 
+### 3.9 Smart notifications (2026-11-30; FR-13 – FR-25)
+
+Where each decision is made:
+
+```text
+engine line ─► shell supervisor ─► notices::announce(kind, facts) ─► prefs + policy ─┬─► bell entry (+ toast, sound flags) ─► window
+                                                                                      ├─► desktop now, or into the bundler (60 s)
+                                                                                      └─► reminder timer (Needs you)
+feature ─► notify({ kind }) ─► prefs + policy (TS) ─► bell, toast, desktop (bundled), chime
+```
+
+**Preferences** (FR-24): one `NotificationPrefs` record in the app database
+(`evo_store::settings`, key `notifications.prefs`, JSON; no schema change).
+The shell owns it: `notification_prefs_get` / `notification_prefs_set`
+read and save it, keep a copy in memory for the shell's own decisions, and
+emit `notifications://prefs` to every window. The window keeps it in
+`stores/notification-prefs-store.ts` (loaded on start, updated by the
+event); in the browser preview it lives in `localStorage`. On the first load
+with nothing saved, the window's old `doNotDisturb` and `mutedSources`
+(`evo.notifications`) are carried over. `agent_notify_muted` and its
+`MUTED` flag go: the shell reads the preferences instead.
+
+```ts
+interface NotificationPrefs {
+  kinds: Record<NotificationKind, { toast: boolean; desktop: boolean; sound: boolean }>;
+  longRunSeconds: number;        // 0 = every reply pings; default 30
+  bundle: boolean;               // default true
+  remindMinutes: number;         // 0 = off; default 5
+  dndUntil: number | null;       // ms; Number.MAX_SAFE_INTEGER = until turned off; null = off
+  quiet: { on: boolean; from: string; to: string }; // "22:00", "08:00"
+  urgentThrough: boolean;        // default true
+  hideContent: boolean;          // default false
+  badge: boolean;                // default true
+  mutedSources: string[];
+}
+type NotificationKind = "needs-you" | "reply" | "problem" | "mates" | "agent" | "scheduled" | "app";
+```
+
+**Policy** (pure, the same rules on both sides, each with its tests):
+`features/notifications/policy.ts` and `src-tauri/src/notification_prefs.rs`.
+`held(kind, prefs, now)` — Do not disturb or quiet hours, unless the kind is
+Needs you and `urgentThrough`; `channels(kind, source, prefs, now, focused)`
+→ `{ toast, desktop, sound }`: toast when focused and the kind's toast is
+on, desktop when not focused and the kind's desktop is on, sound with
+either when the kind's sound is on; nothing when held or the source is
+muted. `longEnough(seconds, watchedAtStart, watchingNow, prefs)` for FR-17.
+Quiet hours compare minutes of the local day and wrap past midnight.
+
+**Shell notices** (`supervisor/notices.rs`): each `Event` has a kind
+(Approval, Question → needs-you; ReplyReady → reply; RunFailed and the
+engine events → problem; Mention, Retro → mates; the scheduler's →
+scheduled; spending limits → mates). The supervisor notes when a run starts
+and whether a focused window showed the chat then (`notices::run_started`),
+and hands the reply's first line (`finalText` of `agent_settled`) and an
+approval's title to the notice. A short run that does not pass
+`longEnough` goes to the bell only (unread, no toast, no desktop, no
+sound). The bell entry gains `kind`, `toast`, `sound`, `requestId` (an
+approval's or question's) and a preview line in `body` ("<chat> — <first
+line>"; the chat's name alone with `hideContent` for the desktop, always
+for an incognito chat).
+
+**Bundler** (FR-18, `notices::Bundler`, and a twin in `notify.ts` for the
+few desktop notifications a window raises): a desktop notification of a
+kind other than Needs you opens a 60 s window; the next ones in it are
+counted by kind and go out once when it closes ("3 more updates: 2 replies
+ready, 1 run failed"), or as themselves when only one was held. Toasts of
+one kind on screen at once merge (the store counts the merged toast:
+"2 replies ready").
+
+**Reminders** (FR-19): when an approval or question opens, the supervisor
+starts a timer of `remindMinutes`; if the same request is still open then,
+it announces `Event::Reminder` ("Still waiting", needs-you) once.
+
+**Buttons** (FR-14): the window builds an approval's buttons from the
+request in its own transcript (`runtimes[chat].transcript.permissions`):
+the first allow option and the deny option, as commands
+`approval.answer:<chat>:<requestId>:<index>`; a question gets **Answer**
+(opens the chat). `registerNotificationCommand` takes a prefix and an
+`available(argument)` check, so a button disappears once its request is
+answered anywhere. `answerPermission` takes the chat (it used the active
+chat only).
+
+**Badge** (FR-15): the main window counts chats waiting for the person (an
+open approval or question in a runtime, or the shell's `waiting` work) and
+sets it with the shell's badge command (`mates/badge.rs`, now also used for
+`main`); the overlay drawing moves from `features/mates/badge.ts` to
+`lib/taskbar-badge.ts` so both windows share it.
+
+**Sound** (FR-23): `features/notifications/chime.ts` plays a short two-note
+chime with Web Audio when a delivered notification has `sound`; one at most
+every 2 s.
+
+**UI**: Settings → **Notifications**
+(`features/settings/sections/notification-settings.tsx`, registry id
+`notifications`): the kinds grid (Toast, Desktop, Sound), Smart (only long
+runs ping, bundle bursts, remind after), Do not disturb (now: 1 hour, until
+8:00, until turned off) and Quiet hours (from, to, let approvals and
+questions through), Content (hide content), Badge, Muted sources (the
+sources seen in the bell) and **Send a test notification**. The bell's Do
+not disturb button opens the same durations and shows until when.
+
+| Layer | Path | Responsibility | Requirements |
+| --- | --- | --- | --- |
+| desktop shell | `src-tauri/src/notification_prefs.rs` (new) | prefs record, commands, policy, bundler, tests | FR-16 – FR-18, FR-20, FR-21, FR-24 |
+| desktop shell | `src-tauri/src/supervisor/notices.rs`, `supervisor.rs`, `agent_tools/user.rs`, `agent_tools/scheduler/run.rs`, `mates/spend.rs` | kinds, long runs, previews, reminders, prefs instead of `MUTED` | FR-17 – FR-19, FR-22 |
+| desktop UI | `src/stores/notification-prefs-store.ts` (new), `features/notifications/policy.ts` (new), `chime.ts` (new), `notify.ts`, `open-target.ts`, `toaster.tsx`, `notification-center.tsx` | prefs, policy, delivery, toast merge, buttons, Do not disturb durations | FR-13, FR-14, FR-16 – FR-23 |
+| desktop UI | `src/features/settings/sections/notification-settings.tsx` (new), `settings-registry.ts` | the settings page | FR-13, FR-15, FR-25 |
+| desktop UI | `src/lib/taskbar-badge.ts` (moved), `features/notifications/badge.ts` (new), `stores/engine-store.ts` | badge, `answerPermission(…, chat)` | FR-14, FR-15 |
+
 ## 4. Alternatives considered
 
 | Option | Why not |
 | --- | --- |
 | Each feature builds its own toasts, badges or OS notifications | There is one pipeline; features should not build their own. |
+| Keep the preferences in each window's `localStorage` | The shell sends most desktop notifications (runs, approvals) without a window; it must read the same record, and Evo Mates must agree with Evo Harness. |
+| Let the window decide every shell notice | The shell notifies with no window open (tray), so its own decisions must follow the preferences; the policy is small enough to keep twice, with mirrored tests. |
+| Buttons on desktop notifications | `tauri-plugin-notification` has no actions or click callback on desktop; toasts and the bell carry them. |
 
 ## 5. As-built notes
 

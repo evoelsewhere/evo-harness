@@ -4,7 +4,7 @@
 | --- | --- |
 | Spec | [spec.md](spec.md) |
 | Plan | [plan.md](plan.md) |
-| Updated | 2026-11-10 |
+| Updated | 2026-11-30 |
 
 ## 1. Phases
 
@@ -29,14 +29,33 @@ unfocused, and engine stops and start failures notify with a target.
 
 - [x] T8 [FR-11] Agent and engine notifications (`notifyFromEngine`, `onExit`, `start`) — `apps/desktop/src/stores/engine-store.ts` — check: manual check in the running app with the window unfocused
 
-### Phase 3 — Not built yet
+### Phase 3 — Preferences and policy
 
-Done when: mutes have a settings UI, toasts can carry actions, and the dock
-or taskbar shows the unread count.
+Done when: one preferences record is shared by the shell and every window,
+and the policy decides toast, desktop and sound per kind, with tests on
+both sides.
 
-- [ ] T9 [FR-13] Settings › Notifications section that lists sources and toggles their mute through `setSourceMuted()` — `apps/desktop/src/features/settings/` — check: manual check, a muted source only reaches the bell
-- [ ] T10 [FR-14] Notification actions (buttons such as **Approve** on the toast) — `apps/desktop/src/features/notifications/` — check: manual check in the running app — the button mechanism exists (2026-11-10, built for app updates); **Approve** on approval notifications is still to do
-- [ ] T11 [FR-15] Dock / taskbar badge with the unread count — `apps/desktop/src-tauri`, `apps/desktop/src/stores/notification-store.ts` — check: manual check on each platform
+- [ ] T9 [FR-16, FR-20, FR-21, FR-24] Tests, then code: `NotificationPrefs` with defaults, `held`, `channels`, quiet hours across midnight, timed Do not disturb, urgent through; `notification_prefs_get` / `_set` saving `notifications.prefs` and emitting `notifications://prefs` — `apps/desktop/src-tauri/src/notification_prefs.rs`, `lib.rs` — check: `bun run test:shell notification_prefs`
+- [ ] T10 [FR-16, FR-17, FR-20, FR-21, FR-24] Tests, then code: the same policy in TS (`policy.ts`) and the prefs store with the one-time carry-over of `doNotDisturb` / `mutedSources` — `apps/desktop/src/features/notifications/policy.ts`, `apps/desktop/src/stores/notification-prefs-store.ts` — check: `bun test policy`
+
+### Phase 4 — Smart delivery
+
+Done when: shell notices carry a kind and a preview, short runs stay in the
+bell, desktop bursts bundle, waiting approvals remind, and windows deliver
+by kind with a chime.
+
+- [ ] T11 [FR-17, FR-18, FR-19, FR-22] Tests, then code: kinds per `Event`, `run_started` and the long-run rule, previews and hidden content, the bundler, `Event::Reminder` and its timer; prefs instead of `MUTED` in `agent_tools/user.rs` — `apps/desktop/src-tauri/src/supervisor/notices.rs`, `supervisor.rs`, `agent_tools/user.rs`, `agent_tools/scheduler/run.rs`, `mates/spend.rs` — check: `bun run test:shell notices`
+- [ ] T12 [FR-16, FR-18, FR-22, FR-23] `notify()` by kind through the policy, shell entries with their flags, toast merging, the window's desktop bundler, the chime — `apps/desktop/src/features/notifications/notify.ts`, `chime.ts`, `toaster.tsx`, `apps/desktop/src/stores/notification-store.ts` — check: `bun run typecheck`; manual in the app
+
+### Phase 5 — Buttons, badge, settings
+
+Done when: approvals can be answered from a toast, the taskbar shows what
+waits, and Settings → Notifications sets everything above.
+
+- [ ] T13 [FR-14] Allow / Deny / Answer on approval and question notifications; prefixed commands with `available`; `answerPermission` for any chat — `apps/desktop/src/features/notifications/open-target.ts`, `notify.ts`, `apps/desktop/src/stores/engine-store.ts` — check: manual: Allow on a toast continues the run
+- [ ] T14 [FR-15] Badge of chats waiting, overlay drawing shared with Evo Mates — `apps/desktop/src/lib/taskbar-badge.ts`, `apps/desktop/src/features/notifications/badge.ts`, `apps/desktop/src/features/mates/badge.ts` — check: manual on Windows
+- [ ] T15 [FR-13, FR-15, FR-20, FR-21, FR-25] Settings → Notifications and the bell's Do not disturb durations — `apps/desktop/src/features/settings/sections/notification-settings.tsx`, `settings-registry.ts`, `apps/desktop/src/features/notifications/notification-center.tsx` — check: screenshots light and dark; `bun run build`
+- [ ] T16 [FR-13 – FR-25] Verification rows, plan as-built notes, `apps/desktop/README.md` UI map — check: rows filled
 
 ## 2. Verification
 
@@ -54,7 +73,17 @@ or taskbar shows the unread count.
 | FR-10 | Manual check: at most 3 toasts, hover pauses | not run |
 | FR-11 | Manual check: finished run and approval while unfocused; engine stop and start failure | not run |
 | FR-12 | Manual check: no permission prompt at startup; prompt on the first OS notification (macOS) | not run |
-| FR-13 | Not built (T9) | not run |
-| FR-14 | Not built (T10) | not run |
-| FR-15 | Not built (T11) | not run |
+| FR-13 | see T15 | not run |
+| FR-14 | see T13 | not run |
+| FR-15 | see T14 | not run |
+| FR-16 | see tasks | not run |
+| FR-17 | see tasks | not run |
+| FR-18 | see tasks | not run |
+| FR-19 | see tasks | not run |
+| FR-20 | see tasks | not run |
+| FR-21 | see tasks | not run |
+| FR-22 | see tasks | not run |
+| FR-23 | see tasks | not run |
+| FR-24 | see tasks | not run |
+| FR-25 | see tasks | not run |
 | NFR-1 | Manual check on Windows, macOS, Linux and the browser preview | not run |
