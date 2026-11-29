@@ -1,7 +1,7 @@
 import * as React from "react";
 import { Confirmation } from "@/components/ai-elements/confirmation";
 import { Kbd } from "@/components/ui/kbd";
-import { StatusDot } from "@/components/status-dot";
+import { EvoFace } from "@/components/icons/evo-face";
 import { usePaneEngine } from "@/stores/engine-store";
 import type { PermissionRequest } from "./transcript";
 
@@ -84,7 +84,8 @@ export function ApprovalPanel({
   return (
     <div className="flex flex-col gap-2" role="alertdialog" aria-label={title}>
       <div className="flex items-center gap-2 px-1 text-xs text-muted-foreground">
-        <StatusDot tone="warn" pulse />
+        {/* Evo waits, looking down at the choices (subagents FR-26). */}
+        <EvoFace size={18} mode="live" state="waiting" lookAt={{ x: 0, y: 1 }} />
         Waiting for your approval
         {waiting > 0 && <span className="tabular-nums">· {waiting} more waiting</span>}
         <span className="ml-auto flex items-center gap-1.5">

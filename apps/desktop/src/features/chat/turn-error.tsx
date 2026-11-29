@@ -1,5 +1,6 @@
 import * as React from "react";
-import { ChevronRightIcon, CircleAlertIcon } from "lucide-react";
+import { ChevronRightIcon } from "lucide-react";
+import { EvoFace } from "@/components/icons/evo-face";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { useEngineStore } from "@/stores/engine-store";
@@ -37,7 +38,8 @@ export function TurnError({ error, provider, prompt }: { error: string; provider
   return (
     <div className="flex flex-col gap-1.5" role="alert">
       <div className="flex items-start gap-2 text-sm text-destructive" data-selectable>
-        <CircleAlertIcon className="mt-0.5 size-4 shrink-0" />
+        {/* Evo, blocked (subagents FR-26). */}
+        <EvoFace size={18} state="blocked" className="mt-px" />
         <span>{explained.title}</span>
       </div>
       {(action || details) && (

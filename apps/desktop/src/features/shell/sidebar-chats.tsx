@@ -18,8 +18,8 @@ import {
   SidebarMenuItem,
   SidebarMenuSub,
 } from "@/components/ui/sidebar";
-import { Spinner } from "@/components/ui/spinner";
 import { MateFace } from "@/components/mate-face/mate-face";
+import { EvoFace } from "@/components/icons/evo-face";
 import { openApp } from "@/lib/apps";
 import { matesApi, type Mate } from "@/lib/mates";
 import { inTauri } from "@/lib/platform";
@@ -90,6 +90,16 @@ function RenameInput({ chat, onDone }: { chat: SessionSummary; onDone(): void })
   );
 }
 
+/** Evo waiting for the person, with an amber mark to catch the eye (subagents FR-26). */
+function WaitingFace({ label }: { label: string }) {
+  return (
+    <span className="relative flex" title={label}>
+      <EvoFace size={16} mode="live" state="waiting" label={label} />
+      <span className="absolute -right-0.5 -bottom-0.5 size-1.5 rounded-full bg-status-warn ring-2 ring-sidebar" />
+    </span>
+  );
+}
+
 /**
  * One chat row: right-click (or "…") for its actions; the title shimmers while
  * it runs. A chat the shell runs with no window shows as working or waiting too
@@ -132,13 +142,14 @@ export function ChatItem({ chat, active, tag }: { chat: SessionSummary; active: 
     );
   }
 
-  // A run that waits for an approval is still running: the amber dot wins.
+  // Evo's face in the chat's state (subagents FR-26). A run that waits for an
+  // approval is still running: waiting wins, with an amber mark to catch the eye.
   const status = waiting ? (
-    <StatusDot tone="warn" pulse label={asking ? "Waiting for approval" : "Waiting for you"} />
+    <WaitingFace label={asking ? "Waiting for approval" : "Waiting for you"} />
   ) : busy ? (
-    <Spinner className="size-3.5 text-muted-foreground" aria-label="Running" />
+    <EvoFace size={16} mode="live" state="working" label="Running" />
   ) : failed ? (
-    <StatusDot tone="error" label="Engine stopped" />
+    <EvoFace size={16} state="blocked" label="Engine stopped" />
   ) : chat.unread ? (
     <StatusDot tone="info" label="Unread reply" />
   ) : chat.draft ? null : (
@@ -609,9 +620,9 @@ export function WorkspaceGroup({ group, chats }: { group: RailGroup; chats: Sess
         {collapsed && (total.waiting > 0 || total.running > 0 || total.unread > 0) && (
           <span className="pointer-events-none absolute top-2.5 right-16 flex items-center">
             {total.waiting ? (
-              <StatusDot tone="warn" pulse label="Waiting for you" />
+              <WaitingFace label="Waiting for you" />
             ) : total.running ? (
-              <Spinner className="size-3.5 text-muted-foreground" aria-label="Running" />
+              <EvoFace size={16} mode="live" state="working" label="Running" />
             ) : (
               <StatusDot tone="info" label="Unread replies" />
             )}

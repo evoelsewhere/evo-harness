@@ -90,6 +90,14 @@ reaches a running child, and a quiet child is reported, each with a test.
 - [x] T34 [FR-23] `message_agent` steers a running child (`steer_running`), also when it loses the race to continue it — `crates/evo-engine/src/tools/agent.rs` — check: `message_agent_reaches_a_running_subagent`
 - [x] T35 [FR-24] Stall watchdog: last event and `stalled` in the snapshot; a foreground call released, a background parent told once per quiet spell — `crates/evo-engine/src/tools/agent.rs` — check: `a_quiet_subagent_gives_the_parent_its_turn_back`
 
+### Phase 8 — Evo's own face (2026-11-30)
+
+Done when: the main agent's face shows in the accent colour on the new chat
+screen, the running line, sidebar rows, the approval and question panels and
+failed turns, and reduced motion keeps it still.
+
+- [x] T36 [FR-26] `EvoFace` (Pebble, accent per theme; hero, live and still modes) and its use in `chat-empty.tsx`, `chat-turn.tsx` (`RunningStatus`), `sidebar-chats.tsx` (`ChatItem`), `approval-panel.tsx`, `questions-panel.tsx`, `turn-error.tsx` — `apps/desktop/src/components/icons/evo-face.tsx` — check: `bun run typecheck`, `bun run build`; screenshots light and dark on sample data
+
 ## 2. Verification
 
 Results are from 2026-11-11 (`cargo test -p evo-engine --lib`: 761 passed;
@@ -124,6 +132,7 @@ no automated tests, so their rows name a run in the app.
 | FR-22 | `cargo test -p evo-worktrees -- a_conflicting_apply_changes_nothing changes_are_measured_from_the_fork_and_applied_to_the_working_folder`; manual check of the dialog | passed (2026-11-11): `cargo test -p evo-worktrees` (24 tests), `bun test src/lib/worktrees.test.ts`; the dialog run in the app (2026-11-11): Apply from a running session's chip applied, removed the worktree and its branch, and restarted the session in the workspace  |
 | FR-23 | `cargo test -p evo-engine message_agent_reaches_a_running_subagent` | passed (2026-11-23) |
 | FR-24 | `cargo test -p evo-engine a_quiet_subagent_gives_the_parent_its_turn_back`; the background note by code review (it goes the way of `tell_parent`) | passed (2026-11-23) |
+| FR-26 | Screenshots on sample data (T36) | passed (2026-11-30, Playwright on the Vite UI with the fake IPC, light and dark): the new chat screen's face is fluffy, live and smiles on click; a running turn's line and its sidebar row show the working face; an approval and a question show the waiting face in the panel and in the row with its amber mark; a failed turn shows the red "!". In the real app: not run |
 | NFR-1 | Code review of the throttle and caps in `tools/agent.rs`; `a_subagent_is_a_mesh_node_with_live_summary_events` | passed (2026-11-11): `a_subagent_is_a_mesh_node_with_live_summary_events` |
 | NFR-2 | `cargo test -p evo-engine child_agents` | passed (2026-11-11) |
 | NFR-3 | `cargo test -p evo-engine an_agent_file_added_later_is_usable_at_once` | passed (2026-11-11) |

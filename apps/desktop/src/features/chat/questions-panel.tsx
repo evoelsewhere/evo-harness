@@ -3,7 +3,7 @@ import { CheckIcon, MessageCircleQuestionIcon } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Kbd } from "@/components/ui/kbd";
-import { StatusDot } from "@/components/status-dot";
+import { EvoFace } from "@/components/icons/evo-face";
 import { cn } from "@/lib/utils";
 import { usePaneEngine } from "@/stores/engine-store";
 import type { PermissionRequest, Question } from "./transcript";
@@ -209,7 +209,8 @@ export function QuestionsPanel({ permission, asker }: { permission: PermissionRe
   return (
     <div ref={panel} className="flex flex-col gap-2" role="dialog" aria-label={words.label}>
       <div className="flex items-center gap-2 px-1 text-xs text-muted-foreground">
-        <StatusDot tone="info" pulse />
+        {/* Evo waits, looking down at the questions (subagents FR-26). */}
+        <EvoFace size={18} mode="live" state="waiting" lookAt={{ x: 0, y: 1 }} />
         {words.heading}
         <span className="ml-auto flex items-center gap-1.5">
           <Kbd>Enter</Kbd> {last ? "send" : "next"}

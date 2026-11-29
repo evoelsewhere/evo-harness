@@ -1,6 +1,6 @@
 import * as React from "react";
 import { FolderIcon, FolderOpenIcon, GitBranchIcon } from "lucide-react";
-import { EvoLogo } from "@/components/icons/evo-logo";
+import { EvoFace } from "@/components/icons/evo-face";
 import { git } from "@/lib/git";
 import { inTauri } from "@/lib/platform";
 import { usePaneChat, usePaneEngine } from "@/stores/engine-store";
@@ -35,15 +35,16 @@ export function useChatPlace(active: boolean): ChatPlace {
 }
 
 /**
- * First screen of a chat, above the centred composer: the mark and the
+ * First screen of a chat, above the centred composer: Evo's face (alive:
+ * it follows the pointer and smiles when clicked; subagents FR-26) and the
  * question, then where the agent works (folder, branch) right over the field.
  */
 export function ChatEmpty({ place }: { place: ChatPlace }) {
   return (
     <div className="mx-auto flex w-full max-w-(--chat-width) min-w-0 flex-col px-6">
-      <div className="flex items-center justify-center gap-3">
-        <EvoLogo className="size-9 shrink-0 rounded-lg shadow-sm ring-1 ring-border" />
-        <h1 className="truncate text-2xl font-semibold tracking-tight">What should we work on?</h1>
+      <div className="flex flex-col items-center gap-3">
+        <EvoFace size={72} mode="hero" label="Evo" />
+        <h1 className="max-w-full truncate text-2xl font-semibold tracking-tight">What should we work on?</h1>
       </div>
 
       <div className="mt-9 mb-2 flex min-w-0 items-center gap-4 px-1.5 text-xs text-muted-foreground">

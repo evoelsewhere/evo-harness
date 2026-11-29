@@ -7,6 +7,7 @@ import { TurnError } from "./turn-error";
 import { Markdown } from "@/components/markdown";
 import { openFromChat } from "@/components/open-file-ref";
 import { AgentIcon } from "@/components/icons/agent-icon";
+import { EvoFace } from "@/components/icons/evo-face";
 import { Message, MessageContent, MessageFooter } from "@/components/ui/message";
 import { Spinner } from "@/components/ui/spinner";
 import {
@@ -159,7 +160,8 @@ function RunningStatus({ startedAt, parts }: { startedAt: number; parts: Turn["p
   }, []);
   return (
     <div className="flex items-center gap-2 text-sm text-muted-foreground" role="status" aria-live="polite">
-      <Spinner />
+      {/* Evo at work instead of a spinner (subagents FR-26). */}
+      <EvoFace size={18} mode="live" state={waking ? "thinking" : "working"} />
       <span className="shimmer">
         {waking ? (
           "Starting the chat engine…"
