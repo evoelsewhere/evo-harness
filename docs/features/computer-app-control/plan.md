@@ -124,7 +124,7 @@ card while one shows it. Release puts the window back.
 | desktop UI | `apps/desktop/src/stores/computer-store.ts` | per chat: attached app, title, icon, state (`active` · `stopped`), web flag | FR-10, FR-12 |
 | desktop UI | `apps/desktop/src/stores/{cards-store,cards-sync,agent-events}.ts` | `CardKind` `"app"`, keyed `app:<chat>`; ensure on attach, remove on release | FR-10 |
 | desktop UI | `apps/desktop/src/features/cards/{card-body,card,stage-controller,stage-stream}.tsx/ts`, `app-canvas.tsx` (new) | app card body: frames, `AgentCursor`, the person's input → `computer_input`; **Stop**, **Allow again**, **Show the app** and **Close** in the card header | FR-10, FR-11, FR-12, FR-13 |
-| desktop UI | `apps/desktop/src/features/settings/sections/computer-apps-settings.tsx`, `settings-registry.ts` | **Settings → Computer apps**: switch, approval, app picker, macOS permissions | FR-1, FR-28 |
+| desktop UI | `apps/desktop/src/features/settings/sections/computer-apps-settings.tsx`, `settings-registry.ts` | **Settings → Computer Apps**: switch, approval, app picker, macOS permissions | FR-1, FR-28 |
 | desktop UI | `apps/desktop/src/components/ai-elements/{tool-kinds.ts,tool.tsx}` | transcript row kind `computer` with one line per action | FR-2 |
 | docs | `apps/desktop/README.md` | UI map: the app card, the settings section | — |
 
@@ -352,7 +352,7 @@ last until that point.
 
 | Key (`evo.db` settings) | Type | Default | Edited in |
 | --- | --- | --- | --- |
-| `computer_apps.enabled` | bool | `false` | **Settings → Computer apps** |
+| `computer_apps.enabled` | bool | `false` | **Settings → Computer Apps** |
 | `computer_apps.permission` | `"ask"` · `"allow"` | `"ask"` | same |
 | `computer_apps.allowed` | JSON array of executable names | `[]` (any) | same, app picker |
 | `computer_apps.blocked` | JSON array of executable names | `[]` | same, app picker |
@@ -559,7 +559,7 @@ Phase 4 (2026-11-10):
   label such as "Used an app · click e12, key ctrl+s", and shows screenshots.
   The tool sends no `structuredContent`: it showed as raw JSON under each
   step.
-- **Settings → Computer apps** (`sections/computer-apps-settings.tsx`):
+- **Settings → Computer Apps** (`sections/computer-apps-settings.tsx`):
   - the switch, Approval, and an app list from `computer_list_apps` with
     Default / Allowed / Blocked per app;
   - a typed executable can be blocked;
@@ -582,7 +582,7 @@ Phase 5 (2026-11-10):
     `events-and-errors.md` are rewritten for v4: the page, web content and
     native channels; `marks`, `zoom` and `in_zoom`; the `changed:` read-back
     lines; the one-step ladder and "Do not report it as done"; the card's
-    Stop, Allow again, Show the app and Close; Settings → Computer apps.
+    Stop, Allow again, Show the app and Close; Settings → Computer Apps.
   - The surface guides are unchanged, apart from the page channel in
     `web-content.md`. They still mention macOS in places, for phase 7.
 
@@ -686,7 +686,7 @@ Phase 7 (2026-11-10, in progress):
 - **Permissions (FR-28).** The agent's actions never make macOS prompt (v3
   did on attach and capture); they return which permission is missing.
   `computer_permissions`, `computer_request_permission` and
-  `computer_restart` serve Settings → Computer apps, which shows both
+  `computer_restart` serve Settings → Computer Apps, which shows both
   permissions with Allow, and Restart Evo while Screen Recording was asked
   for in this run but macOS still reports it missing.
 - **Front window (FR-30).** `holds_the_front` is "the attached app is the

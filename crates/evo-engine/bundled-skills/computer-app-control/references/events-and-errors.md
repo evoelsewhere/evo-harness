@@ -64,7 +64,7 @@ the same effect another way: stop and ask the person how to proceed.
 
 | Error | Cause | Next step |
 |---|---|---|
-| `Computer app control is off.` | Switched off in Settings | Ask the person to turn it on in Settings → Computer apps. |
+| `Computer app control is off.` | Switched off in Settings | Ask the person to turn it on in Settings → Computer Apps. |
 | `The app did not finish this action within … s; it was stopped where it got to.` | The action ran out of time | Read back what already happened before sending anything again; split a long `type` text into parts. |
 | `No app is attached.` | Nothing attached, detached, or the card was closed | `list_windows`, then `attach`, unless the person closed the card this turn. |
 | `No controllable window matches.` | The id is stale, or the app is never listed (blocked or protected) | `list_windows` again; a window that is not listed cannot be attached. |
@@ -93,7 +93,7 @@ expose the control. When nothing works, the step needs the person.
 
 ## Setup: Settings
 
-Settings → Computer apps holds the on switch, Approval (Ask every time or
+Settings → Computer Apps holds the on switch, Approval (Ask every time or
 Allow without asking), and each app's rule: Default, Allowed (once any app
 is Allowed, only those can be controlled) or Blocked (wins over Allowed).
 Computer app control is available on Windows.

@@ -170,7 +170,7 @@ WebView2 DevTools), and `bun run typecheck` and `bun test` pass.
 - [x] T28 [FR-10, FR-12] Tests, then `computer-store`, `CardKind` `"app"`, events in `agent-events`, removal in `cards-sync` — `stores/{computer-store,cards-store,agent-events,cards-sync}.ts`, `*.test.ts` — check: `bun test stores`
 - [x] T29 [FR-10, FR-11, FR-13] App card body: frames, `AgentCursor`, the person's input through `computer_input` — `features/cards/{app-canvas,card-body,stage-controller,stage-stream}.tsx/ts`, `computer.rs` — check: in the app, a card shows Notepad live and a click in the card reaches it
 - [x] T30 [FR-12] **Stop**, **Allow again**, **Show the app**, **Close** and their commands — `features/cards/card.tsx`, `computer.rs` — check: Stop during a long `type` stops within one character, and the next `attach` is refused until Allow again
-- [ ] T31 [FR-1] **Settings → Computer apps**: switch, approval, app picker (`computer_list_apps`) — `features/settings/sections/computer-apps-settings.tsx`, `settings-registry.ts` — check: in the app
+- [ ] T31 [FR-1] **Settings → Computer Apps**: switch, approval, app picker (`computer_list_apps`) — `features/settings/sections/computer-apps-settings.tsx`, `settings-registry.ts` — check: in the app
 - [x] T32 [P] [FR-2] Transcript kind `computer`, one line per action — `components/ai-elements/{tool-kinds.ts,tool.tsx}` — check: `bun run typecheck`, and a call renders in the app
 - [x] T33 [P] UI map: the app card and the settings section — `apps/desktop/README.md` — check: review
 

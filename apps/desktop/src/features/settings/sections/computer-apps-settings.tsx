@@ -10,7 +10,7 @@ import { inTauri, isMac, isWindows } from "@/lib/platform";
 import { cn } from "@/lib/utils";
 import { Segmented, SettingsGroup, SettingsHeader, SettingsRow } from "../settings-controls";
 
-// Settings → Computer apps (docs/features/computer-app-control FR-1, FR-24,
+// Settings → Computer Apps (docs/features/computer-app-control FR-1, FR-24,
 // FR-28): whether the agent may control apps on this computer, whether each
 // acting call asks first, which apps it may or may not use, and on macOS the
 // two system permissions it needs. The shell reads these
@@ -140,7 +140,7 @@ export function ComputerAppsSettings() {
   if (!supported) {
     return (
       <div className="flex flex-col gap-8">
-        <SettingsHeader icon={AppWindowIcon} title="Computer apps" description="Let the agent work in apps on this computer, in the background." />
+        <SettingsHeader icon={AppWindowIcon} title="Computer Apps" description="Let the agent work in apps on this computer, in the background." />
         <p className="text-[13px] text-muted-foreground">Computer app control is available on Windows and macOS.</p>
       </div>
     );
@@ -151,7 +151,7 @@ export function ComputerAppsSettings() {
     <div className="flex flex-col gap-8">
       <SettingsHeader
         icon={AppWindowIcon}
-        title="Computer apps"
+        title="Computer Apps"
         description="Let the agent work in one app at a time on this computer. The app moves off your screen while it does, and you watch it in a card; your mouse and keyboard stay yours."
       />
 

@@ -165,7 +165,7 @@ Acceptance scenarios:
 
 ### US-6 Choose what may be controlled (priority P1)
 
-The person opens **Settings → Computer apps**.
+The person opens **Settings → Computer Apps**.
 
 Acceptance scenarios:
 
@@ -228,7 +228,7 @@ Acceptance scenarios:
 
 | ID | Requirement | Acceptance check |
 | --- | --- | --- |
-| FR-1 | **Settings → Computer apps** holds: on/off (default off); **Ask every time** (default) or **Allow without asking**; allowed apps; blocked apps (block wins). The app picker lists running and installed apps with their icons, and a typed executable name can be added. | Toggle off: the tool is gone from the next call. Block an app: it disappears from the window list. |
+| FR-1 | **Settings → Computer Apps** holds: on/off (default off); **Ask every time** (default) or **Allow without asking**; allowed apps; blocked apps (block wins). The app picker lists running and installed apps with their icons, and a typed executable name can be added. | Toggle off: the tool is gone from the next call. Block an app: it disappears from the window list. |
 | FR-2 | The agent gets one tool, `computer_app`, which takes an ordered batch of actions: `list_windows`, `attach`, `detach`, `status`, `screenshot`, `snapshot`, `find`, `zoom`, `click`, `hover`, `scroll`, `drag`, `type`, `key`, `invoke`, `set_value`, `wait`, `search_apps`, `open_app`, `close_app`, `kill_app`. When an action fails, the rest of the batch is skipped and reported as skipped, except `detach`. | A batch `click` (fails), `type`, `detach`: the result shows the click error, `type` skipped, `detach` done. |
 | FR-3 | One attached window per chat, and one chat per window. Attaching another window releases the first. | Attach A then B in one chat: A is back on screen. Attaching A from a second chat is refused with the reason. |
 | FR-4 | These are never listed or attachable: Evo's own windows, the OS shell and security processes, processes with higher privileges than Evo, and apps the settings forbid. On macOS also system UI, System Settings, password managers, terminals and script or automation tools. While an allow or block list is set, the app is checked again on every acting call. | Block an attached app mid-run: the next action is refused and the app is released. |

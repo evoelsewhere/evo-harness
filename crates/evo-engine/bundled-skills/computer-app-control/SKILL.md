@@ -2,7 +2,7 @@
 name: computer-app-control
 description: Drives a desktop application window on the person's computer with the computer_app tool, in the background, while they watch in the app's card. Gives one pipeline for every app - attach and look, map the window's surfaces, write down how the result will be checked, act in small steps by ref, read the real state back, fix what differs, say plainly what cannot be done in the background - with no app-specific recipes. Covers the kinds of surface apps are built from (grids, text documents, forms and dialogs, web content, canvases of objects), how to find an unfamiliar app's commands, and how to recover from input that went astray. Use when the person asks to do something inside an app that is open on their computer, to read or copy data from one open app into another, or to start an app and work in it. Not for files no app has open, which the document skills handle, or for web pages, which the browser tools open themselves.
 requires-tools: computer_app
-compatibility: Needs the computer_app tool, offered in evo on Windows when Settings → Computer apps is on.
+compatibility: Needs the computer_app tool, offered in evo on Windows when Settings → Computer Apps is on.
 ---
 
 # Computer app control

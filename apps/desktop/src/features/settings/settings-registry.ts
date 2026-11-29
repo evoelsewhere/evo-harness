@@ -58,7 +58,7 @@ export const settingsPages: SettingsPage[] = [
   },
   {
     id: "computer-apps",
-    title: "Computer apps",
+    title: "Computer Apps",
     icon: AppWindowIcon,
     group: "Application",
     keywords: ["computer", "app", "apps", "control", "desktop", "window", "automation", "excel", "word", "allow", "block", "background"],

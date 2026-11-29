@@ -153,7 +153,7 @@ virtual cursor.
   for the turn. **Close** hands the app back. The window returns exactly where
   it was when control ends.
 
-Turn it on in **Settings → Computer apps** (off by default), where you can
+Turn it on in **Settings → Computer Apps** (off by default), where you can
 also allow or block apps. Evo itself, system processes, apps running as
 administrator and password fields are never controlled.
 [Spec](docs/features/computer-app-control/spec.md)

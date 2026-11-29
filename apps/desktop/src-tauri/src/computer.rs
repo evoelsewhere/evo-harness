@@ -218,7 +218,7 @@ fn activate_app(pid: i32) {
     });
 }
 
-/// The macOS permissions control needs, for Settings → Computer apps (FR-28):
+/// The macOS permissions control needs, for Settings → Computer Apps (FR-28):
 /// `{required, accessibility, screen_recording, restart_needed}`.
 #[tauri::command]
 pub fn computer_permissions() -> Value {

@@ -321,7 +321,7 @@ UI: **Settings → Experimental → Code mode**.
     starting, like the approval mode. The plugin-AI and memory-index engines
     never get it.
   - The Experimental page reads and saves `experimental.codeMode` itself
-    (like Computer apps); `ui-store.ts` only gains the section id and
+    (like Computer Apps); `ui-store.ts` only gains the section id and
     `engine-store.ts` is unchanged.
 - 2026-11-22 — Phase 4 (transcript and benchmark, T40–T42).
   - The Code row reads its calls from the `run_code` result, not from the
