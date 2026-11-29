@@ -51,7 +51,19 @@ import { HooksSection } from "./hooks-section";
 import { InstructionsSection } from "./instructions-section";
 import { LanguagesSection } from "./languages-section";
 import { PluginsSection } from "./plugins-section";
-import { Badge, EmptyNote, IconAction, ListRow, Properties, Split } from "./customize-parts";
+import {
+  Badge,
+  CopyAction,
+  DetailHeader,
+  DetailList,
+  EmptyNote,
+  Facts,
+  IconAction,
+  ListRow,
+  SectionTitle,
+  Split,
+  StatusDot,
+} from "./customize-parts";
 
 // Customize: everything that shapes what the agent can do, in one place.
 // Skills are folders (SKILL.md plus references/, assets/, scripts/ …) or
@@ -354,50 +366,93 @@ function SkillFiles({ skill }: { skill: SkillInfo }) {
   };
 
   return (
-    <div className={cn("flex overflow-hidden rounded-xl border border-border/70", folder && "min-h-80")}>
-      {folder && (
-        <div className="flex w-52 shrink-0 flex-col border-r border-border/60 bg-muted/30 dark:bg-accent/20">
-          <div className="flex h-9 items-center gap-1.5 border-b border-border/60 px-3 text-xs text-muted-foreground">
-            <FolderIcon className="size-3.5" />
-            <span className="truncate font-medium text-foreground">{root.split(/[\\/]/).pop()}</span>
-            <span className="ml-auto tabular-nums">{files.length}</span>
+    <DocumentFrame
+      path={absolute}
+      name={selected}
+      badge={selected === main && folder ? "Instructions" : undefined}
+      tall={folder}
+      sidebar={
+        folder ? (
+          <div className="flex w-44 shrink-0 flex-col border-r border-border/60 bg-muted/30 @2xl:w-56 dark:bg-accent/15">
+            <div className="flex h-10 items-center gap-1.5 border-b border-border/60 px-3 text-xs text-muted-foreground">
+              <FolderIcon className="size-3.5 shrink-0" />
+              <span className="truncate font-medium text-foreground" title={root}>
+                {root.split(/[\\/]/).pop()}
+              </span>
+              <span className="ml-auto tabular-nums">{files.length}</span>
+            </div>
+            <div className="scrollbar-slim min-h-0 flex-1 overflow-y-auto p-1.5">
+              <FileTree nodes={tree} selected={selected} onSelect={setSelected} />
+            </div>
           </div>
-          <div className="scrollbar-slim min-h-0 flex-1 overflow-y-auto p-1.5">
-            <FileTree nodes={tree} selected={selected} onSelect={setSelected} />
-          </div>
-        </div>
-      )}
+        ) : undefined
+      }
+    >
+      <FileView
+        key={absolute}
+        absolute={absolute}
+        relative={selected}
+        body={selected === main ? skill.content : undefined}
+        onOpenRelative={openRelative}
+      />
+    </DocumentFrame>
+  );
+}
+
+/**
+ * A file shown in a frame: its name and actions on top, the full path at the
+ * bottom, an optional file tree on the left. `tall` gives it a fixed height
+ * that scrolls inside, so a long file does not push the page.
+ */
+function DocumentFrame({
+  path,
+  name,
+  badge,
+  tall,
+  sidebar,
+  children,
+}: {
+  path?: string | null;
+  name: string;
+  badge?: string;
+  tall?: boolean;
+  sidebar?: React.ReactNode;
+  children: React.ReactNode;
+}) {
+  return (
+    <div className={cn("flex overflow-hidden rounded-xl shadow-border", tall && "h-[min(40rem,calc(100vh-14rem))] min-h-80")}>
+      {sidebar}
       <div className="flex min-w-0 flex-1 flex-col">
-        <div className="flex h-9 shrink-0 items-center gap-2 border-b border-border/60 px-3">
-          <FileGlyph name={selected} className="size-3.5 shrink-0 text-muted-foreground" />
-          <span className="min-w-0 flex-1 truncate font-mono text-xs">{selected}</span>
-          {selected === main && folder && <Badge>Instructions</Badge>}
-          <Tooltip>
-            <TooltipTrigger
-              render={
-                <Button
-                  size="icon-xs"
-                  variant="ghost"
-                  aria-label="Open in the default app"
-                  onClick={() => void openPath(absolute).catch(() => undefined)}
-                  className="text-muted-foreground"
-                />
-              }
-            >
-              <ExternalLinkIcon />
-            </TooltipTrigger>
-            <TooltipContent>Open in the default app</TooltipContent>
-          </Tooltip>
+        <div className="flex h-10 shrink-0 items-center gap-2 border-b border-border/60 px-3">
+          <FileGlyph name={name} className="size-3.5 shrink-0 text-muted-foreground" />
+          <span className="min-w-0 truncate font-mono text-xs">{name}</span>
+          {badge && (
+            <span className="hidden shrink-0 @2xl:inline-flex">
+              <Badge>{badge}</Badge>
+            </span>
+          )}
+          <span className="flex-1" />
+          {path && (
+            <>
+              <IconAction label="Show in folder" onClick={() => void revealItemInDir(path).catch(() => undefined)}>
+                <FolderOpenIcon />
+              </IconAction>
+              <IconAction label="Open in the default app" onClick={() => void openPath(path).catch(() => undefined)}>
+                <ExternalLinkIcon />
+              </IconAction>
+            </>
+          )}
         </div>
-        <div className="scrollbar-slim min-h-0 flex-1 overflow-y-auto px-5 py-4">
-          <FileView
-            key={absolute}
-            absolute={absolute}
-            relative={selected}
-            body={selected === main ? skill.content : undefined}
-            onOpenRelative={openRelative}
-          />
+        <div className={cn("scrollbar-slim min-h-0 flex-1 px-6 py-5", tall && "overflow-y-auto")}>
+          <div className="max-w-4xl">{children}</div>
         </div>
+        {path && (
+          <div className="flex h-8 shrink-0 items-center border-t border-border/60 bg-muted/30 px-3 dark:bg-accent/15">
+            <span className="truncate font-mono text-[11px] text-muted-foreground" title={path}>
+              {path}
+            </span>
+          </div>
+        )}
       </div>
     </div>
   );
@@ -446,28 +501,22 @@ function metaText(metadata: Record<string, unknown> | null | undefined, key: str
 function SkillDetail({ skill }: { skill: SkillInfo }) {
   const folder = skill.kind === "skill";
   const otherMeta = Object.entries(skill.metadata ?? {}).filter(([key]) => key !== "author" && key !== "version");
+  const version = metaText(skill.metadata, "version");
+  const run = `/${skill.name}${skill.argumentHint ? ` ${skill.argumentHint}` : ""}`;
+  const agentLoads = skill.modelInvocable && skill.state !== "user-invocable-only" && skill.state !== "off";
   return (
-    <div className="flex flex-col gap-5">
-      <header className="flex items-start gap-3">
-        <span className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-brand/12 text-brand">
-          {folder ? <ScrollTextIcon className="size-5" /> : <SlashIcon className="size-5" />}
-        </span>
-        <div className="flex min-w-0 flex-1 flex-col gap-1">
-          <div className="flex min-w-0 flex-wrap items-center gap-2">
-            <h2 className="truncate text-base font-semibold">{skill.name}</h2>
-            <Badge>{folder ? "Skill" : "Command"}</Badge>
-            <Badge>{skill.learned ? "Learned" : sourceLabel(skill)}</Badge>
-            {metaText(skill.metadata, "version") && <Badge>v{metaText(skill.metadata, "version")}</Badge>}
-          </div>
-          <p className="text-[13px] leading-relaxed text-muted-foreground">{skill.description}</p>
-        </div>
-        <div className="flex shrink-0 items-center gap-1">
-          <IconAction label="Show in folder" onClick={() => void revealItemInDir(skill.path).catch(() => undefined)}>
-            <FolderOpenIcon />
-          </IconAction>
-          <StateMenu skill={skill} />
-        </div>
-      </header>
+    <div className="flex flex-col gap-6">
+      <DetailHeader
+        icon={
+          <span className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-muted text-foreground shadow-border dark:bg-accent">
+            {folder ? <ScrollTextIcon className="size-5" /> : <SlashIcon className="size-5" />}
+          </span>
+        }
+        title={skill.name}
+        meta={[folder ? "Skill" : "Command", skill.learned ? "Learned by Evo" : sourceLabel(skill), version && `v${version}`]}
+        description={skill.description}
+        actions={<StateMenu skill={skill} />}
+      />
 
       {skill.learned && (
         <div className="flex flex-col gap-1 rounded-xl bg-muted/40 px-4 py-3 text-[13px] dark:bg-accent/30">
@@ -478,34 +527,58 @@ function SkillDetail({ skill }: { skill: SkillInfo }) {
         </div>
       )}
 
-      <div className="@container rounded-xl bg-muted/40 px-4 py-3 dark:bg-accent/30">
-        <Properties
-          items={[
-            ["Run it", <code className="font-mono text-xs">/{skill.name}{skill.argumentHint ? ` ${skill.argumentHint}` : ""}</code>],
-            ["The agent", skill.modelInvocable && skill.state !== "user-invocable-only" && skill.state !== "off" ? "Loads it when a task matches" : "Never loads it on its own"],
-            [
-              "Used",
-              skill.uses
-                ? `${skill.uses} ${skill.uses === 1 ? "time" : "times"}${skill.lastUsed ? ` · last ${formatRelative(skill.lastUsed)}` : ""}`
-                : "Not yet",
-            ],
-            ["Listing", skill.nameOnlyForBudget ? "Name only, to fit the listing budget (used less than others)" : undefined],
-            ["When to use", skill.whenToUse],
-            ["Allowed tools", skill.allowedTools && <code className="font-mono text-xs">{skill.allowedTools}</code>],
-            ["Compatibility", skill.compatibility],
-            ["License", skill.license],
-            ["Author", metaText(skill.metadata, "author")],
-            ...otherMeta.map(([key, value]): [string, React.ReactNode] => [key, String(value)]),
-          ]}
-        />
-      </div>
+      <Facts
+        items={[
+          {
+            label: "Run it",
+            value: <code className="truncate font-mono text-[13px]">{run}</code>,
+            hint: skill.state === "off" ? "Turn it on to run it" : skill.userInvocable ? "Type it in the composer" : "Not in the / menu",
+            action: <CopyAction text={run} label="Copy command" />,
+          },
+          {
+            label: "The agent",
+            value: (
+              <>
+                <StatusDot tone={agentLoads ? "ok" : "off"} />
+                <span className="truncate">{agentLoads ? "Loads it on its own" : "Never loads it on its own"}</span>
+              </>
+            ),
+            hint: agentLoads ? "When a task matches the description" : "Only when you run it",
+          },
+          {
+            label: "Used",
+            value: skill.uses ? `${skill.uses} ${skill.uses === 1 ? "time" : "times"}` : "Not yet",
+            hint: skill.lastUsed ? `Last ${formatRelative(skill.lastUsed)}` : skill.uses ? undefined : "Counted when it loads or runs",
+          },
+        ]}
+      />
+
+      {(skill.nameOnlyForBudget ||
+        skill.whenToUse ||
+        skill.allowedTools ||
+        skill.compatibility ||
+        skill.license ||
+        metaText(skill.metadata, "author") ||
+        otherMeta.length > 0) && (
+        <section className="flex flex-col gap-2">
+          <SectionTitle>Details</SectionTitle>
+          <DetailList
+            items={[
+              ["Listing", skill.nameOnlyForBudget ? "Name only, to fit the listing budget (used less than others)" : undefined],
+              ["When to use", skill.whenToUse],
+              ["Allowed tools", skill.allowedTools && <code className="font-mono text-xs">{skill.allowedTools}</code>],
+              ["Compatibility", skill.compatibility],
+              ["License", skill.license],
+              ["Author", metaText(skill.metadata, "author")],
+              ...otherMeta.map(([key, value]): [string, React.ReactNode] => [key, String(value)]),
+            ]}
+          />
+        </section>
+      )}
 
       <section className="flex flex-col gap-2">
-        <h3 className="text-xs font-medium text-muted-foreground">{folder ? "Files" : "File"}</h3>
+        <SectionTitle count={folder ? 1 + (skill.files?.length ?? 0) : undefined}>{folder ? "Files" : "File"}</SectionTitle>
         <SkillFiles skill={skill} />
-        <p className="truncate font-mono text-[11px] text-muted-foreground" title={skill.path}>
-          {folder ? folderOf(skill.path) : skill.path}
-        </p>
       </section>
     </div>
   );
@@ -628,47 +701,52 @@ function SkillSettingsCard() {
 // ── Subagents ───────────────────────────────────────────────────────────────
 
 function AgentDetail({ agent }: { agent: AgentInfo }) {
+  const tools = agent.tools ?? [];
   return (
-    <div className="flex flex-col gap-5">
-      <header className="flex items-start gap-3">
-        <span
-          className={cn("flex size-10 shrink-0 items-center justify-center rounded-full", agentTint.bg)}
-          style={agentHueStyle(agent.name)}
-        >
-          <AgentIcon agentType={agent.name} tinted className="size-5" />
-        </span>
-        <div className="flex min-w-0 flex-1 flex-col gap-1">
-          <div className="flex min-w-0 flex-wrap items-center gap-2">
-            <h2 className="truncate text-base font-semibold">{agent.name}</h2>
-            <Badge>{sourceLabel(agent)}</Badge>
-          </div>
-          <p className="text-[13px] leading-relaxed text-muted-foreground">{agent.description}</p>
-        </div>
-        {agent.path && (
-          <IconAction label="Show in folder" onClick={() => void revealItemInDir(agent.path!).catch(() => undefined)}>
-            <FolderOpenIcon />
-          </IconAction>
-        )}
-      </header>
-      <div className="@container rounded-xl bg-muted/40 px-4 py-3 dark:bg-accent/30">
-        <Properties
-          items={[
-            ["Tools", agent.tools?.length ? <code className="font-mono text-xs">{agent.tools.join(", ")}</code> : "Same as the chat"],
-            ["Model", agent.model ?? "Same as the chat"],
-            ["Works in", agent.worktree ? "Its own Git worktree" : "The chat's folder"],
-          ]}
-        />
-      </div>
+    <div className="flex flex-col gap-6">
+      <DetailHeader
+        icon={
+          <span
+            className={cn("flex size-10 shrink-0 items-center justify-center rounded-full", agentTint.bg)}
+            style={agentHueStyle(agent.name)}
+          >
+            <AgentIcon agentType={agent.name} tinted className="size-5" />
+          </span>
+        }
+        title={agent.name}
+        meta={["Subagent", sourceLabel(agent)]}
+        description={agent.description}
+      />
+      <Facts
+        items={[
+          {
+            label: "Tools",
+            value: tools.length ? `${tools.length} ${tools.length === 1 ? "tool" : "tools"}` : "Same as the chat",
+            hint: tools.length ? (
+              <span className="line-clamp-2 font-mono text-[11px]" title={tools.join(", ")}>
+                {tools.join(", ")}
+              </span>
+            ) : (
+              "Every tool the chat has"
+            ),
+          },
+          {
+            label: "Model",
+            value: <span className="truncate">{agent.model ?? "Same as the chat"}</span>,
+            hint: agent.model ? undefined : "Follows the chat's model",
+          },
+          {
+            label: "Works in",
+            value: agent.worktree ? "Its own Git worktree" : "The chat's folder",
+            hint: agent.worktree ? "Changes stay on a separate branch" : "Edits the same files as the chat",
+          },
+        ]}
+      />
       <section className="flex flex-col gap-2">
-        <h3 className="text-xs font-medium text-muted-foreground">Instructions</h3>
-        <div className="rounded-xl border border-border/70 px-5 py-4">
+        <SectionTitle>Instructions</SectionTitle>
+        <DocumentFrame path={agent.path} name={agent.path ? (agent.path.split(/[\\/]/).pop() ?? agent.name) : `${agent.name}.md`}>
           <Markdown>{agent.content || "_No instructions_"}</Markdown>
-        </div>
-        {agent.path && (
-          <p className="truncate font-mono text-[11px] text-muted-foreground" title={agent.path}>
-            {agent.path}
-          </p>
-        )}
+        </DocumentFrame>
       </section>
     </div>
   );
