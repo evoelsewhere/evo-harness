@@ -300,7 +300,8 @@ interface EngineStore extends Mirrored {
   setThinkingLevel(level: string): Promise<void>;
   /** Make `model` (with the current effort) the one new chats start with; `null` goes back to automatic. */
   setDefaultModel(model: ModelDescriptor | null): Promise<void>;
-  answerPermission(requestId: string, option: { title: string; permission?: string }, index: number): Promise<void>;
+  /** Answer an approval; `chat` defaults to the active one (a notification's button names its own; notifications FR-14). */
+  answerPermission(requestId: string, option: { title: string; permission?: string }, index: number, chat?: string): Promise<void>;
   /** Re-read the approval mode and `chat`'s grants from its engine (`get_approval_state`). */
   refreshApproval(chat?: string): Promise<void>;
   /** Drop what the person allowed for the rest of `chat` ("Allow commands for this chat"); prompts come back. */
@@ -2106,7 +2107,7 @@ export const useEngineStore = create<EngineStore>((set, get) => {
         .catch(() => undefined);
     },
 
-    async answerPermission(requestId, option, index) {
+    async answerPermission(requestId, option, index, forChat) {
       const approval = appApprovals.get(requestId);
       if (approval) {
         appApprovals.delete(requestId);
@@ -2114,7 +2115,7 @@ export const useEngineStore = create<EngineStore>((set, get) => {
         approval.resolve(index);
         return;
       }
-      const chat = get().activeId;
+      const chat = forChat ?? get().activeId;
       if (!client || !chat) return;
       dispatch(chat, { type: "permission-answered", requestId });
       await client

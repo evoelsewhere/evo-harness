@@ -6,6 +6,7 @@ import { startPluginUi } from "@/stores/plugin-ui-store";
 import { applyZoom, reloadWindow, resetZoom, toggleDevtools, toggleFullscreen, zoomBy } from "@/features/shell/app-commands";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { startShellNotices } from "@/features/notifications/notify";
+import { startNotificationPrefs } from "@/stores/notification-prefs-store";
 import { installErrorLogging } from "@/lib/db";
 import { hasMod, inTauri, isMac } from "@/lib/platform";
 import { useHistoryStore } from "@/stores/history-store";
@@ -32,7 +33,9 @@ export function useAppBootstrap() {
     startSplit();
     // Plugins' views in the sidebar, the side panel, the composer and the transcript (plugin-ui).
     startPluginUi();
-    // The shell's notices about chats no window shows reach this window's bell.
+    // The shared notification preferences (notifications FR-24); the shell's
+    // notices about chats no window shows reach this window's bell.
+    startNotificationPrefs();
     if (inTauri) startShellNotices(getCurrentWindow().label);
     // The main window follows app updates and raises their notifications.
     if (chatWindowId === null) void startUpdates();

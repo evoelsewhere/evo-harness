@@ -40,6 +40,7 @@ import { startChatScope } from "@/stores/chat-scope";
 import { CardLayer } from "@/features/cards";
 import { TodayPage } from "@/features/mates/today";
 import { startShellNotices } from "@/features/notifications/notify";
+import { startNotificationPrefs } from "@/stores/notification-prefs-store";
 import { Toaster } from "@/features/notifications/toaster";
 import { SettingsDialog } from "@/features/settings/settings-view";
 import { QuitDialog } from "@/features/shell/quit-dialog";
@@ -73,6 +74,7 @@ function useBootstrap() {
         .then(setNativeMaterial)
         .catch(() => setNativeMaterial("none"));
       // The shell's notices about mates no window shows reach this window too.
+      startNotificationPrefs();
       startShellNotices(getCurrentWindow().label);
       // A mate's pages and apps show as live cards here, as in Evo Harness
       // (docs/features/evo-mates-computer/spec.md, FR-1).

@@ -12,6 +12,7 @@ import { SettingsDialog } from "@/features/settings/settings-view";
 import { UpdatesHost } from "@/features/updates";
 import { AppSidebar } from "@/features/shell/app-sidebar";
 import { Toaster } from "@/features/notifications/toaster";
+import { WaitingBadge } from "@/features/notifications/badge";
 import { WindowTitleBar, WorkspaceToolbar } from "@/features/shell/workspace-header";
 import { useElementWidth } from "@/hooks/use-element-width";
 import { cn } from "@/lib/utils";
@@ -260,6 +261,8 @@ export function App() {
       {!solo && <UpdatesHost />}
       <MacMenu />
       <Toaster />
+      {/* What waits for the person, on the taskbar or dock (notifications FR-15). */}
+      {!solo && <WaitingBadge />}
     </SidebarProvider>
   );
 }

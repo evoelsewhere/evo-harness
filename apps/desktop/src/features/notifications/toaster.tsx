@@ -5,12 +5,18 @@ import { MAX_TOASTS, useNotificationStore, type AppNotification } from "@/stores
 import { NotificationActions } from "./notification-actions";
 import { NotificationIcon } from "./notification-icon";
 import { openNotification } from "./open-target";
+import { counted } from "./policy";
 
 /** How long a toast stays; errors and warnings stay longer. Hovering pauses it. */
 const DURATION: Record<AppNotification["level"], number> = { info: 5000, success: 5000, warning: 8000, error: 10000 };
 
 function Toast({ notification }: { notification: AppNotification }) {
   const dismiss = useNotificationStore((s) => s.dismissToast);
+  // Toasts of one kind merged into this one (notifications FR-18): "2 replies ready", then the latest.
+  const count = useNotificationStore((s) => s.toastCounts[notification.id] ?? 1);
+  const merged = count > 1 && notification.kind;
+  const title = merged ? counted(notification.kind!, count) : notification.title;
+  const body = merged ? (notification.body ?? notification.title) : notification.body;
   const [paused, setPaused] = React.useState(false);
 
   React.useEffect(() => {
@@ -38,10 +44,8 @@ function Toast({ notification }: { notification: AppNotification }) {
       >
         <NotificationIcon level={notification.level} className="mt-0.5" />
         <span className="flex min-w-0 flex-col gap-0.5">
-          <span className="text-[13px] leading-5 font-medium">{notification.title}</span>
-          {notification.body && (
-            <span className="line-clamp-3 text-xs leading-4 text-muted-foreground">{notification.body}</span>
-          )}
+          <span className="text-[13px] leading-5 font-medium">{title}</span>
+          {body && <span className="line-clamp-3 text-xs leading-4 text-muted-foreground">{body}</span>}
         </span>
       </button>
       <NotificationActions notification={notification} className="-mt-1.5 pr-3.5 pb-3 pl-10" />

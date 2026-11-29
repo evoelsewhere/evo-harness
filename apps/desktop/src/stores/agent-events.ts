@@ -8,8 +8,8 @@
 //
 // The user tools (src-tauri/src/agent_tools/user.rs) ask the same way:
 // `agent://notify` is the in-app notification entry of `notify` (the shell sends
-// the OS notification itself, and is told with `agent_notify_muted` whether the
-// person muted it), `agent://show-file` opens a file in the Files panel, and
+// the OS notification itself, as the shared notification preferences allow;
+// notifications FR-24), `agent://show-file` opens a file in the Files panel, and
 // `agent://file-sent` follows a `send_file` so a delivered Office file opens.
 // Spec: docs/features/agent-tools-layers (FR-3).
 
@@ -22,7 +22,6 @@ import { useComputerStore, type AttachedEvent, type FrontEvent, type ReleasedEve
 import { activityLabel } from "@/features/cards/activity-label";
 import { cardKey, useCardsStore } from "./cards-store";
 import { openFile } from "./files-store";
-import { useNotificationStore } from "./notification-store";
 import { useUiStore, type PanelId } from "./ui-store";
 
 const PANELS: readonly string[] = ["terminal", "browser", "files", "memory", "side-chat"];
@@ -210,10 +209,6 @@ export function applyNotifyEvent(event: AgentNotifyEvent, windowLabel?: string) 
   });
 }
 
-/** Whether the shell should keep its OS notification back: Do not disturb, or the agent muted. */
-export const notifyMuted = (state: Pick<ReturnType<typeof useNotificationStore.getState>, "doNotDisturb" | "mutedSources">) =>
-  state.doNotDisturb || state.mutedSources.includes("agent");
-
 /** `agent://show-file`: the agent of `chat` shows a file. */
 export interface AgentShowFileEvent {
   chat: string;
@@ -312,10 +307,4 @@ export function startAgentEvents() {
   void listen<AgentNotifyEvent>("agent://notify", (event) => applyNotifyEvent(event.payload, label)).catch(() => undefined);
   void listen<AgentShowFileEvent>("agent://show-file", (event) => applyShowFileEvent(event.payload, label)).catch(() => undefined);
   void listen<AgentFileSentEvent>("agent://file-sent", (event) => applyFileSentEvent(event.payload, label)).catch(() => undefined);
-  const reportMuted = (state: ReturnType<typeof useNotificationStore.getState>) =>
-    void invoke("agent_notify_muted", { muted: notifyMuted(state) }).catch(() => undefined);
-  reportMuted(useNotificationStore.getState());
-  useNotificationStore.subscribe((state, previous) => {
-    if (notifyMuted(state) !== notifyMuted(previous)) reportMuted(state);
-  });
 }

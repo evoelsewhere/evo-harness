@@ -36,7 +36,7 @@ and the policy decides toast, desktop and sound per kind, with tests on
 both sides.
 
 - [x] T9 [FR-16, FR-20, FR-21, FR-24] Tests, then code: `NotificationPrefs` with defaults, `held`, `channels`, quiet hours across midnight, timed Do not disturb, urgent through; `notification_prefs_get` / `_set` saving `notifications.prefs` and emitting `notifications://prefs` — `apps/desktop/src-tauri/src/notification_prefs.rs`, `lib.rs` — check: `bun run test:shell notification_prefs`
-- [ ] T10 [FR-16, FR-17, FR-20, FR-21, FR-24] Tests, then code: the same policy in TS (`policy.ts`) and the prefs store with the one-time carry-over of `doNotDisturb` / `mutedSources` — `apps/desktop/src/features/notifications/policy.ts`, `apps/desktop/src/stores/notification-prefs-store.ts` — check: `bun test policy`
+- [x] T10 [FR-16, FR-17, FR-20, FR-21, FR-24] Tests, then code: the same policy in TS (`policy.ts`) and the prefs store with the one-time carry-over of `doNotDisturb` / `mutedSources` — `apps/desktop/src/features/notifications/policy.ts`, `apps/desktop/src/stores/notification-prefs-store.ts` — check: `bun test policy`
 
 ### Phase 4 — Smart delivery
 
@@ -45,15 +45,15 @@ bell, desktop bursts bundle, waiting approvals remind, and windows deliver
 by kind with a chime.
 
 - [x] T11 [FR-17, FR-18, FR-19, FR-22] Tests, then code: kinds per `Event`, `run_started` and the long-run rule, previews and hidden content, the bundler, `Event::Reminder` and its timer; prefs instead of `MUTED` in `agent_tools/user.rs` — `apps/desktop/src-tauri/src/supervisor/notices.rs`, `supervisor.rs`, `agent_tools/user.rs`, `agent_tools/scheduler/run.rs`, `mates/spend.rs` — check: `bun run test:shell notices`
-- [ ] T12 [FR-16, FR-18, FR-22, FR-23] `notify()` by kind through the policy, shell entries with their flags, toast merging, the window's desktop bundler, the chime — `apps/desktop/src/features/notifications/notify.ts`, `chime.ts`, `toaster.tsx`, `apps/desktop/src/stores/notification-store.ts` — check: `bun run typecheck`; manual in the app
+- [x] T12 [FR-16, FR-18, FR-22, FR-23] `notify()` by kind through the policy, shell entries with their flags, toast merging, the window's desktop bundler, the chime — `apps/desktop/src/features/notifications/notify.ts`, `chime.ts`, `toaster.tsx`, `apps/desktop/src/stores/notification-store.ts` — check: `bun run typecheck`; manual in the app
 
 ### Phase 5 — Buttons, badge, settings
 
 Done when: approvals can be answered from a toast, the taskbar shows what
 waits, and Settings → Notifications sets everything above.
 
-- [ ] T13 [FR-14] Allow / Deny / Answer on approval and question notifications; prefixed commands with `available`; `answerPermission` for any chat — `apps/desktop/src/features/notifications/open-target.ts`, `notify.ts`, `apps/desktop/src/stores/engine-store.ts` — check: manual: Allow on a toast continues the run
-- [ ] T14 [FR-15] Badge of chats waiting, overlay drawing shared with Evo Mates — `apps/desktop/src/lib/taskbar-badge.ts`, `apps/desktop/src/features/notifications/badge.ts`, `apps/desktop/src/features/mates/badge.ts` — check: manual on Windows
+- [x] T13 [FR-14] Allow / Deny / Answer on approval and question notifications; prefixed commands with `available`; `answerPermission` for any chat — `apps/desktop/src/features/notifications/open-target.ts`, `notify.ts`, `apps/desktop/src/stores/engine-store.ts` — check: manual: Allow on a toast continues the run
+- [x] T14 [FR-15] Badge of chats waiting, overlay drawing shared with Evo Mates — `apps/desktop/src/lib/taskbar-badge.ts`, `apps/desktop/src/features/notifications/badge.ts`, `apps/desktop/src/features/mates/badge.ts` — check: manual on Windows
 - [ ] T15 [FR-13, FR-15, FR-20, FR-21, FR-25] Settings → Notifications and the bell's Do not disturb durations — `apps/desktop/src/features/settings/sections/notification-settings.tsx`, `settings-registry.ts`, `apps/desktop/src/features/notifications/notification-center.tsx` — check: screenshots light and dark; `bun run build`
 - [ ] T16 [FR-13 – FR-25] Verification rows, plan as-built notes, `apps/desktop/README.md` UI map — check: rows filled
 

@@ -18,15 +18,15 @@ Object.defineProperty(globalThis, "document", { value: { visibilityState: "hidde
 const { useNotificationStore } = await import("./notification-store");
 const { useUiStore } = await import("./ui-store");
 const { useFilesStore } = await import("./files-store");
-const { applyNotifyEvent, applyShowFileEvent, notifyMuted } = await import("./agent-events");
+const { applyNotifyEvent, applyShowFileEvent } = await import("./agent-events");
 
 describe("agent://notify", () => {
-  beforeEach(() => useNotificationStore.setState({ notifications: [], toasts: [], doNotDisturb: false, mutedSources: [] }));
+  beforeEach(() => useNotificationStore.setState({ notifications: [], toasts: [], toastCounts: {} }));
 
   test("adds a bell entry that opens the chat", () => {
     applyNotifyEvent({ chat: "c1", title: "Build done", body: "3 warnings", window: "main" }, "main");
     const [entry] = useNotificationStore.getState().notifications;
-    expect(entry).toMatchObject({ title: "Build done", body: "3 warnings", source: "agent", key: "agent:c1", target: { type: "session", id: "c1" }, read: false });
+    expect(entry).toMatchObject({ title: "Build done", body: "3 warnings", source: "agent", kind: "agent", key: "agent:c1", target: { type: "session", id: "c1" }, read: false });
   });
 
   test("a body of null is no body, and a later call of the chat replaces the entry", () => {
@@ -44,12 +44,6 @@ describe("agent://notify", () => {
     expect(useNotificationStore.getState().notifications).toEqual([]);
     applyNotifyEvent({ chat: "c1", title: "Hi" }, "main");
     expect(useNotificationStore.getState().notifications).toHaveLength(1);
-  });
-
-  test("the shell is told to keep the OS notification back when muted", () => {
-    expect(notifyMuted({ doNotDisturb: false, mutedSources: ["engine"] })).toBe(false);
-    expect(notifyMuted({ doNotDisturb: true, mutedSources: [] })).toBe(true);
-    expect(notifyMuted({ doNotDisturb: false, mutedSources: ["agent"] })).toBe(true);
   });
 });
 

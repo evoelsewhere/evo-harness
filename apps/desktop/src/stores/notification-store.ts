@@ -6,6 +6,7 @@
 
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
+import type { NotificationKind } from "@/features/notifications/policy";
 import type { CustomizeSection, PanelId, SettingsSection } from "@/stores/ui-store";
 
 export type NotificationLevel = "info" | "success" | "warning" | "error";
@@ -45,6 +46,8 @@ export interface AppNotification {
   key?: string;
   /** Buttons on the toast and the bell row; OS notifications have none. */
   actions?: NotificationAction[];
+  /** What it is about (notifications FR-16); older records have none. */
+  kind?: NotificationKind;
 }
 
 /** Notifications kept in the bell; the oldest go first. */
@@ -59,19 +62,19 @@ interface NotificationStore {
   notifications: AppNotification[];
   /** Ids of notifications shown as toasts right now (not persisted). */
   toasts: string[];
-  /** Mutes toasts and OS notifications; the bell still collects everything. */
-  doNotDisturb: boolean;
-  /** Sources whose toasts and OS notifications are muted. */
-  mutedSources: string[];
+  /**
+   * How many notifications a toast stands for when toasts of one kind merged
+   * (notifications FR-18): "2 replies ready". Not persisted.
+   */
+  toastCounts: Record<string, number>;
 
-  add(notification: AppNotification, toast: boolean): void;
+  /** `merge`: a toast of the same kind on screen gives way to this one, which counts both. */
+  add(notification: AppNotification, toast: boolean, merge?: boolean): void;
   markRead(id: string): void;
   markAllRead(): void;
   remove(id: string): void;
   clear(): void;
   dismissToast(id: string): void;
-  setDoNotDisturb(on: boolean): void;
-  setSourceMuted(source: string, muted: boolean): void;
 }
 
 export const useNotificationStore = create<NotificationStore>()(
@@ -79,23 +82,32 @@ export const useNotificationStore = create<NotificationStore>()(
     (set) => ({
       notifications: [],
       toasts: [],
-      doNotDisturb: false,
-      mutedSources: [],
+      toastCounts: {},
 
-      add: (notification, toast) =>
+      add: (notification, toast, merge = false) =>
         set((s) => {
           const replaced = notification.key ? s.notifications.find((n) => n.key === notification.key) : undefined;
           const rest = replaced ? s.notifications.filter((n) => n.id !== replaced.id) : s.notifications;
+          // A toast of the same kind on screen merges into this one (FR-18).
+          const merged =
+            toast && merge && notification.kind
+              ? s.toasts.find((id) => id !== replaced?.id && s.notifications.find((n) => n.id === id)?.kind === notification.kind)
+              : undefined;
+          const toastCounts = merged
+            ? { ...s.toastCounts, [notification.id]: (s.toastCounts[merged] ?? 1) + 1 }
+            : s.toastCounts;
           // A repeat of a toast already on screen replaces it rather than stacking.
           const keep = (id: string) => {
             if (id === replaced?.id) return false;
             if (!toast) return true;
+            if (id === merged) return false;
             const shown = s.notifications.find((n) => n.id === id);
             return !shown || !sameToast(shown, notification);
           };
           return {
             notifications: [notification, ...rest].slice(0, MAX_NOTIFICATIONS),
             toasts: [...(toast ? [notification.id] : []), ...s.toasts.filter(keep)].slice(0, MAX_TOASTS),
+            toastCounts,
           };
         }),
       markRead: (id) =>
@@ -107,22 +119,17 @@ export const useNotificationStore = create<NotificationStore>()(
           toasts: s.toasts.filter((t) => t !== id),
         })),
       clear: () => set({ notifications: [], toasts: [] }),
-      dismissToast: (id) => set((s) => ({ toasts: s.toasts.filter((t) => t !== id) })),
-      setDoNotDisturb: (doNotDisturb) => set({ doNotDisturb }),
-      setSourceMuted: (source, muted) =>
-        set((s) => ({
-          mutedSources: muted
-            ? [...new Set([...s.mutedSources, source])]
-            : s.mutedSources.filter((m) => m !== source),
-        })),
+      dismissToast: (id) =>
+        set((s) => {
+          const { [id]: _gone, ...toastCounts } = s.toastCounts;
+          return { toasts: s.toasts.filter((t) => t !== id), toastCounts };
+        }),
     }),
     {
       name: "evo.notifications",
-      partialize: (s) => ({
-        notifications: s.notifications,
-        doNotDisturb: s.doNotDisturb,
-        mutedSources: s.mutedSources,
-      }),
+      // Do not disturb and the muted sources live in the shared preferences
+      // now (`notification-prefs-store.ts`, notifications FR-24).
+      partialize: (s) => ({ notifications: s.notifications }),
     },
   ),
 );

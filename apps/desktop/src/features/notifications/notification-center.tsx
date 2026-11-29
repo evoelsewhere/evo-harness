@@ -1,13 +1,25 @@
 import * as React from "react";
-import { BellIcon, BellOffIcon, CheckCheckIcon, ListXIcon, XIcon } from "lucide-react";
+import { BellIcon, BellOffIcon, CheckCheckIcon, ListXIcon, MoonIcon, Settings2Icon, XIcon } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuGroup,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import { Popover, PopoverContent, PopoverTitle, PopoverTrigger } from "@/components/ui/popover";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
+import { useNotificationPrefs } from "@/stores/notification-prefs-store";
 import { unreadCount, useNotificationStore, type AppNotification } from "@/stores/notification-store";
+import { useUiStore } from "@/stores/ui-store";
 import { NotificationActions } from "./notification-actions";
 import { NotificationIcon, timeAgo } from "./notification-icon";
 import { openNotification } from "./open-target";
+import { dndActive, dndUntilFor, dndWords, quietNow, type DndChoice } from "./policy";
 
 function ToolbarButton({
   label,
@@ -87,22 +99,84 @@ function NotificationRow({ notification, now }: { notification: AppNotification;
 
 const startOfToday = () => new Date().setHours(0, 0, 0, 0);
 
+/** Re-render every half minute while `on`, so a Do not disturb that ends shows as ended. */
+function useTick(on: boolean) {
+  const [, setTick] = React.useState(0);
+  React.useEffect(() => {
+    if (!on) return;
+    const timer = window.setInterval(() => setTick((t) => t + 1), 30_000);
+    return () => window.clearInterval(timer);
+  }, [on]);
+}
+
+/** Whether Do not disturb or quiet hours hold notifications back now, and how to say it. */
+export function useQuietState() {
+  const prefs = useNotificationPrefs((s) => s.prefs);
+  const dnd = dndActive(prefs);
+  const quiet = quietNow(prefs);
+  useTick(dnd || prefs.quiet.on);
+  return { prefs, dnd, quiet, on: dnd || quiet };
+}
+
+const DND_CHOICES: { id: DndChoice; label: string }[] = [
+  { id: "hour", label: "For 1 hour" },
+  { id: "morning", label: "Until 8:00" },
+  { id: "forever", label: "Until I turn it off" },
+];
+
+/** Do not disturb: an hour, until 8:00, until turned off, or off (notifications FR-20). */
+export function DndMenu({ trigger, align = "end" }: { trigger: React.ReactElement; align?: "start" | "end" }) {
+  const { prefs, dnd } = useQuietState();
+  const update = useNotificationPrefs((s) => s.update);
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger render={trigger} />
+      <DropdownMenuContent align={align} className="w-60">
+        <DropdownMenuGroup>
+          <DropdownMenuLabel>
+            {dnd && prefs.dndUntil !== null ? `Do not disturb ${dndWords(prefs.dndUntil)}` : "Do not disturb"}
+          </DropdownMenuLabel>
+          {DND_CHOICES.map((choice) => (
+            <DropdownMenuItem key={choice.id} onClick={() => update({ dndUntil: dndUntilFor(choice.id) })}>
+              {choice.label}
+            </DropdownMenuItem>
+          ))}
+          {dnd && <DropdownMenuItem onClick={() => update({ dndUntil: null })}>Turn off</DropdownMenuItem>}
+        </DropdownMenuGroup>
+        <DropdownMenuSeparator />
+        <DropdownMenuItem onClick={() => useUiStore.getState().openSettings("notifications")}>
+          <Settings2Icon />
+          Notification settings…
+        </DropdownMenuItem>
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
+}
+
 /**
  * The bell in the title bar and its notification center: everything the app
- * told the user, newest first, with Do not disturb. Opening it does not mark
- * anything read; opening a notification does.
+ * told the user, newest first, with Do not disturb (for a while) and a
+ * filter for what needs the person. Opening it does not mark anything read;
+ * opening a notification does.
  */
 export function NotificationCenter() {
   const notifications = useNotificationStore((s) => s.notifications);
-  const doNotDisturb = useNotificationStore((s) => s.doNotDisturb);
   const unread = useNotificationStore(unreadCount);
-  const { markAllRead, clear, setDoNotDisturb } = useNotificationStore.getState();
-  const [filter, setFilter] = React.useState<"all" | "unread">("all");
+  const { markAllRead, clear } = useNotificationStore.getState();
+  const { prefs, dnd, quiet, on: doNotDisturb } = useQuietState();
+  const update = useNotificationPrefs((s) => s.update);
+  const [filter, setFilter] = React.useState<"all" | "unread" | "needs-you">("all");
   const [open, setOpen] = React.useState(false);
   // Relative times ("5m") are read from the clock on each render while open.
   const now = Date.now();
 
-  const shown = filter === "unread" ? notifications.filter((n) => !n.read) : notifications;
+  const waiting = notifications.filter((n) => n.kind === "needs-you" && !n.read).length;
+  const shown =
+    filter === "unread"
+      ? notifications.filter((n) => !n.read)
+      : filter === "needs-you"
+        ? notifications.filter((n) => n.kind === "needs-you")
+        : notifications;
   const today = startOfToday();
   const groups = [
     { label: "Today", items: shown.filter((n) => n.createdAt >= today) },
@@ -136,29 +210,43 @@ export function NotificationCenter() {
             </span>
           )}
         </TooltipTrigger>
-        <TooltipContent>{doNotDisturb ? "Notifications (Do not disturb)" : "Notifications"}</TooltipContent>
+        <TooltipContent>{dnd ? "Notifications (Do not disturb)" : quiet ? "Notifications (quiet hours)" : "Notifications"}</TooltipContent>
       </Tooltip>
 
       <PopoverContent align="end" className="flex w-[min(24rem,calc(100vw-1.5rem))] flex-col">
         <div className="flex items-center gap-1 border-b border-border/60 py-1.5 pr-1.5 pl-3">
           <PopoverTitle className="flex-1">Notifications</PopoverTitle>
-          <ToolbarButton
-            label={doNotDisturb ? "Turn off Do not disturb" : "Do not disturb"}
-            pressed={doNotDisturb}
-            onClick={() => setDoNotDisturb(!doNotDisturb)}
-          >
-            <BellOffIcon />
-          </ToolbarButton>
+          <DndMenu
+            trigger={
+              <Button
+                variant="ghost"
+                size="icon-sm"
+                aria-label={dnd ? "Do not disturb is on" : "Do not disturb"}
+                className={cn("size-7 text-muted-foreground", dnd && "bg-accent text-foreground")}
+              >
+                <BellOffIcon />
+              </Button>
+            }
+          />
           <ToolbarButton label="Mark all as read" onClick={markAllRead} disabled={unread === 0}>
             <CheckCheckIcon />
           </ToolbarButton>
           <ToolbarButton label="Clear all" onClick={clear} disabled={notifications.length === 0}>
             <ListXIcon />
           </ToolbarButton>
+          <ToolbarButton
+            label="Notification settings"
+            onClick={() => {
+              setOpen(false);
+              useUiStore.getState().openSettings("notifications");
+            }}
+          >
+            <Settings2Icon />
+          </ToolbarButton>
         </div>
 
         <div className="flex gap-1 px-3 pt-2" role="tablist" aria-label="Filter">
-          {(["all", "unread"] as const).map((value) => (
+          {(["all", "unread", "needs-you"] as const).map((value) => (
             <button
               key={value}
               type="button"
@@ -170,22 +258,37 @@ export function NotificationCenter() {
                 filter === value ? "bg-brand/14 text-foreground" : "text-muted-foreground hover:text-foreground",
               )}
             >
-              {value === "all" ? "All" : `Unread${unread ? ` · ${unread}` : ""}`}
+              {value === "all"
+                ? "All"
+                : value === "unread"
+                  ? `Unread${unread ? ` · ${unread}` : ""}`
+                  : `Needs you${waiting ? ` · ${waiting}` : ""}`}
             </button>
           ))}
         </div>
 
         {doNotDisturb && (
-          <p className="mx-3 mt-2 rounded-md bg-muted px-2.5 py-1.5 text-xs text-muted-foreground">
-            Do not disturb is on — no toasts or system notifications.
-          </p>
+          <div className="mx-3 mt-2 flex items-center gap-2 rounded-md bg-muted px-2.5 py-1.5 text-xs text-muted-foreground">
+            <MoonIcon className="size-3.5 shrink-0" />
+            <span className="min-w-0 flex-1">
+              {dnd && prefs.dndUntil !== null ? `Do not disturb ${dndWords(prefs.dndUntil)}` : `Quiet hours until ${prefs.quiet.to}`}
+              {prefs.urgentThrough ? " · approvals still come through" : ""}
+            </span>
+            {dnd && (
+              <button type="button" className="shrink-0 font-medium text-foreground hover:underline" onClick={() => update({ dndUntil: null })}>
+                Turn off
+              </button>
+            )}
+          </div>
         )}
 
         <div className="max-h-[min(28rem,65vh)] overflow-y-auto px-1.5 pt-1 pb-1.5">
           {groups.length === 0 ? (
             <div className="flex flex-col items-center gap-2 px-6 py-10 text-center">
               <BellIcon className="size-5 text-muted-foreground" />
-              <p className="text-sm font-medium">{filter === "unread" ? "No unread notifications" : "You're all caught up"}</p>
+              <p className="text-sm font-medium">
+                {filter === "unread" ? "No unread notifications" : filter === "needs-you" ? "Nothing waits for you" : "You're all caught up"}
+              </p>
               <p className="text-xs text-muted-foreground">Finished runs, approvals and engine problems show up here.</p>
             </div>
           ) : (

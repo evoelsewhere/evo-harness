@@ -1,18 +1,23 @@
 // `notify()` — the one way a feature tells the user something happened.
 //
 // Every notification lands in the bell (the notification center). On top of
-// that it is delivered on one channel, picked from where the user is:
+// that it is delivered on one channel, picked from where the user is, as the
+// person's preferences allow for its kind (`policy.ts`, the shared
+// `notification-prefs-store.ts`):
 //
 //   window focused      → an in-app toast (unless `toast: false`)
 //   window not focused  → an OS notification (unless `system: false`)
 //
-// Do not disturb, or muting the source, silences both channels; the bell still
-// collects everything. See /docs/features/notifications/spec.md at the repo root.
+// Do not disturb, quiet hours or muting the source silence both channels; the
+// bell still collects everything. Toasts of one kind on screen merge, desktop
+// notifications within a minute bundle, and a kind with Sound on chimes. See
+// /docs/features/notifications/spec.md (FR-13 – FR-25) at the repo root.
 
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { isPermissionGranted, requestPermission, sendNotification } from "@tauri-apps/plugin-notification";
 import { inTauri } from "@/lib/platform";
+import { useNotificationPrefs } from "@/stores/notification-prefs-store";
 import {
   useNotificationStore,
   type AppNotification,
@@ -20,6 +25,8 @@ import {
   type NotificationLevel,
   type NotificationTarget,
 } from "@/stores/notification-store";
+import { playChime } from "./chime";
+import { BUNDLE_MS, channels, kindOfSource, NO_CHANNELS, summary, type NotificationKind } from "./policy";
 
 export type { AppNotification, NotificationAction, NotificationLevel, NotificationTarget };
 
@@ -40,6 +47,10 @@ export interface NotifyOptions {
   quiet?: boolean;
   /** Buttons on the toast and the bell row, run through `registerNotificationCommand()`. */
   actions?: NotificationAction[];
+  /** What it is about (FR-16); by default from `source` (`kindOfSource`). */
+  kind?: NotificationKind;
+  /** Play the chime regardless of this window's own decision (the shell decided; FR-23). */
+  sound?: boolean;
 }
 
 const newId = () => `n-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
@@ -50,6 +61,8 @@ export const windowFocused = () => document.visibilityState === "visible" && doc
 /** Record a notification and deliver it. Returns its id. */
 export function notify(options: NotifyOptions): string {
   const store = useNotificationStore.getState();
+  const prefs = useNotificationPrefs.getState().prefs;
+  const kind = options.kind ?? kindOfSource(options.source);
   const notification: AppNotification = {
     id: newId(),
     level: options.level ?? "info",
@@ -61,12 +74,44 @@ export function notify(options: NotifyOptions): string {
     target: options.target,
     key: options.key,
     actions: options.actions,
+    kind,
   };
-  const muted = options.quiet || store.doNotDisturb || store.mutedSources.includes(options.source);
   const focused = windowFocused();
-  store.add(notification, !muted && focused && options.toast !== false);
-  if (!muted && !focused && options.system !== false) void sendSystem(notification);
+  const ways = options.quiet ? NO_CHANNELS : channels(kind, options.source, prefs, focused);
+  const toast = ways.toast && options.toast !== false;
+  const desktop = ways.desktop && options.system !== false;
+  // Toasts of one kind merge, but what needs the person stays on its own (FR-18).
+  store.add(notification, toast, prefs.bundle && kind !== "needs-you");
+  if (desktop) offerDesktop(notification, kind, prefs.bundle);
+  if (options.sound ?? (ways.sound && (toast || desktop))) playChime();
   return notification.id;
+}
+
+// ── Desktop bundles (FR-18): the few desktop notifications a window raises ────
+
+let bundleUntil = 0;
+let bundled: { notification: AppNotification; kind: NotificationKind }[] = [];
+
+function offerDesktop(notification: AppNotification, kind: NotificationKind, bundle: boolean) {
+  const now = Date.now();
+  if (!bundle || kind === "needs-you") return void sendSystem(notification);
+  if (now >= bundleUntil) {
+    bundleUntil = now + BUNDLE_MS;
+    bundled = [];
+    return void sendSystem(notification);
+  }
+  bundled.push({ notification, kind });
+  if (bundled.length === 1) window.setTimeout(flushDesktop, bundleUntil - now);
+}
+
+function flushDesktop() {
+  const held = bundled;
+  bundled = [];
+  bundleUntil = 0;
+  // Back in the app by now: the bell has them all.
+  if (held.length === 0 || windowFocused()) return;
+  if (held.length === 1) return void sendSystem(held[0].notification);
+  void sendSystem({ ...held[0].notification, title: `${held.length} more updates`, body: summary(held.map((item) => item.kind)) });
 }
 
 // ── Notices from the shell ───────────────────────────────────────────────────
@@ -78,7 +123,7 @@ export function notify(options: NotifyOptions): string {
 // entries it recorded while no window was open wait for the next window
 // (`notifications_take`).
 
-/** A bell entry the shell recorded: titles only, clicking it opens `chat`. */
+/** A bell entry the shell recorded; clicking it opens `chat`. */
 export interface ShellBellEntry {
   id: string;
   title: string;
@@ -88,6 +133,23 @@ export interface ShellBellEntry {
   chat: string;
   key: string;
   at: number;
+  /** What it is about (FR-16); entries of older versions have none. */
+  kind?: NotificationKind;
+  /** Whether a focused window shows it as a toast, and whether it chimes (FR-17, FR-23). */
+  toast?: boolean;
+  sound?: boolean;
+  /** An approval's or question's request, for its buttons (FR-14). */
+  requestId?: string;
+}
+
+/**
+ * The buttons of a shell entry (FR-14), from what this window knows about its
+ * request; `open-target.ts` provides them (it reaches the engine store).
+ */
+let entryActions: (entry: ShellBellEntry) => NotificationAction[] | undefined = () => undefined;
+
+export function provideEntryActions(build: (entry: ShellBellEntry) => NotificationAction[] | undefined) {
+  entryActions = build;
 }
 
 const shellEntry = (entry: ShellBellEntry): AppNotification => ({
@@ -101,6 +163,8 @@ const shellEntry = (entry: ShellBellEntry): AppNotification => ({
   // A scheduled run that made no chat opens nothing.
   target: entry.chat ? { type: "session", id: entry.chat } : undefined,
   key: entry.key,
+  kind: entry.kind,
+  actions: entryActions(entry),
 });
 
 let shellNotices = false;
@@ -112,8 +176,21 @@ export function startShellNotices(label: string) {
   void listen<{ entry: ShellBellEntry; window?: string }>("notify://entry", ({ payload }) => {
     if (payload.window && payload.window !== label) return;
     const { entry } = payload;
-    // The shell sent the OS notification; a toast when this window is in front.
-    notify({ title: entry.title, body: entry.body, level: entry.level, source: entry.source, key: entry.key, target: entry.chat ? { type: "session", id: entry.chat } : undefined, system: false });
+    // The shell sent the OS notification and decided the toast and the chime;
+    // a toast when this window is in front.
+    notify({
+      title: entry.title,
+      body: entry.body,
+      level: entry.level,
+      source: entry.source,
+      key: entry.key,
+      target: entry.chat ? { type: "session", id: entry.chat } : undefined,
+      kind: entry.kind,
+      actions: entryActions(entry),
+      toast: entry.toast ?? true,
+      sound: entry.sound ?? false,
+      system: false,
+    });
   }).catch(() => undefined);
   void invoke<ShellBellEntry[]>("notifications_take")
     .then((entries) => {
