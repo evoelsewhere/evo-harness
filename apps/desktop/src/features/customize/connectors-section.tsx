@@ -21,7 +21,24 @@ import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 import { cn } from "@/lib/utils";
 import { connectorLabel, mcp, type Connector, type ConnectorConfig, type ConnectorStatus, type ProjectState, type ToolPermission } from "@/lib/mcp";
-import { AppsCatalogue, OfficialBadge, ProvidersPanel, OfficialHeader, serverTone, ServiceDetail, ServiceTile, serviceLine, statusTone, UnavailableNotice, useConnectedServices, ZapierHeader } from "@/features/connected-apps";
+import {
+  AppsCatalogue,
+  BuiltinHeader,
+  EvoOfficialBadge,
+  OfficialBadge,
+  ProvidersPanel,
+  OfficialHeader,
+  serverTone,
+  ServiceDetail,
+  ServiceTile,
+  serviceLine,
+  statusTone,
+  UnavailableNotice,
+  useBuiltins,
+  useConnectedServices,
+  ZapierHeader,
+} from "@/features/connected-apps";
+import { builtinKept, builtinKey } from "@/lib/connected-apps";
 import { useConnectedAppsStore } from "@/stores/connected-apps-store";
 import { useConnectorsStore } from "@/stores/connectors-store";
 import { useEngineStore } from "@/stores/engine-store";
@@ -66,10 +83,17 @@ const permissions: { id: ToolPermission; label: string }[] = [
   { id: "block", label: "Block" },
 ];
 
-function PermissionSwitch({ value, onChange }: { value: ToolPermission; onChange(value: ToolPermission): void }) {
+/** `askAlways`: the tool acts on the person's behalf, so Allow is not offered. */
+function PermissionSwitch({ value, onChange, askAlways }: { value: ToolPermission; onChange(value: ToolPermission): void; askAlways?: boolean }) {
   return (
-    <div role="radiogroup" className="flex shrink-0 items-center gap-0.5 rounded-lg bg-muted/70 p-0.5 dark:bg-accent/50">
-      {permissions.map((option) => (
+    <div
+      role="radiogroup"
+      title={askAlways ? "Acts on your behalf: it always asks" : undefined}
+      className="flex shrink-0 items-center gap-0.5 rounded-lg bg-muted/70 p-0.5 dark:bg-accent/50"
+    >
+      {permissions
+        .filter((option) => !(askAlways && option.id === "allow"))
+        .map((option) => (
         <button
           key={option.id}
           type="button"
@@ -279,7 +303,8 @@ function ConnectorForm({ editing, onDone }: { editing: Connector | null; onDone(
 
 // ── Detail ──────────────────────────────────────────────────────────────────
 
-function ConnectorDetail({ connector, onEdit }: { connector: Connector; onEdit(): void }) {
+/** `toolsOnly`: a built-in connector's tools under its own page (no header, no properties). */
+function ConnectorDetail({ connector, onEdit, toolsOnly }: { connector: Connector; onEdit(): void; toolsOnly?: boolean }) {
   const [confirmRemove, setConfirmRemove] = React.useState(false);
   const on = connector.status !== "off";
   const envKeys = Object.keys(connector.config.env ?? {});
@@ -287,6 +312,8 @@ function ConnectorDetail({ connector, onEdit }: { connector: Connector; onEdit()
 
   return (
     <div className="flex flex-col gap-5">
+      {!toolsOnly && (
+        <>
       <header className="flex items-start gap-3">
         <span className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-brand/12 text-brand [&_svg]:size-5">
           <KindIcon kind={connector.kind} />
@@ -357,6 +384,8 @@ function ConnectorDetail({ connector, onEdit }: { connector: Connector; onEdit()
           ]}
         />
       </div>
+        </>
+      )}
 
       {connector.instructions && (
         <section className="flex flex-col gap-2">
@@ -376,7 +405,9 @@ function ConnectorDetail({ connector, onEdit }: { connector: Connector; onEdit()
                   key={p.id}
                   type="button"
                   className="rounded px-1 hover:text-foreground"
-                  onClick={() => connector.tools.forEach((t) => void mcp.setPermission(connector.key, t.name, p.id))}
+                  onClick={() =>
+                    connector.tools.filter((t) => !(t.askAlways && p.id === "allow")).forEach((t) => void mcp.setPermission(connector.key, t.name, p.id))
+                  }
                 >
                   {p.label}
                 </button>
@@ -399,7 +430,7 @@ function ConnectorDetail({ connector, onEdit }: { connector: Connector; onEdit()
                   </div>
                   {tool.description && <p className="line-clamp-2 text-xs text-muted-foreground">{tool.description}</p>}
                 </div>
-                <PermissionSwitch value={tool.permission} onChange={(p) => void mcp.setPermission(connector.key, tool.name, p)} />
+                <PermissionSwitch value={tool.permission} askAlways={tool.askAlways} onChange={(p) => void mcp.setPermission(connector.key, tool.name, p)} />
               </div>
             ))}
           </div>
@@ -577,6 +608,7 @@ export function ConnectorsSection({ query }: { query: string }) {
   const focus = useConnectedAppsStore((s) => s.focus);
   const services = useConnectedServices();
   const providers = useConnectedAppsStore((s) => s.providers);
+  const builtins = useBuiltins();
   const [selected, setSelected] = React.useState<string | null>(null);
   const [dialog, setDialog] = React.useState<{ editing: Connector | null } | null>(null);
 
@@ -601,7 +633,13 @@ export function ConnectorsSection({ query }: { query: string }) {
   const zapier = providers?.zapier.connected && (!q || "zapier".includes(q)) ? providers.zapier : null;
   const serverOf = (key: string) => servers.find((s) => s.key === key);
   const shownServices = services.filter((s) => !q || s.name.toLowerCase().includes(q) || s.toolkit.includes(q));
-  const fallback = officials[0]
+  // Built-in connectors with a kept sign-in (ADR 0030).
+  const shownBuiltins = builtins.filter(
+    (b) => builtinKept(b.status) && (!q || b.card.name.toLowerCase().includes(q) || b.card.keywords.some((k) => k.includes(q))),
+  );
+  const fallback = shownBuiltins[0]
+    ? `builtin:${shownBuiltins[0].card.id}`
+    : officials[0]
     ? `off:${officials[0].id}`
     : shownServices[0]
       ? `svc:${shownServices[0].toolkit}`
@@ -628,6 +666,16 @@ export function ConnectorsSection({ query }: { query: string }) {
       <ProvidersPanel onOpenZapier={() => setSelected("zapier")} />
     ) : current.startsWith("svc:") ? (
       <ServiceDetail key={current} toolkit={current.slice(4)} />
+    ) : current.startsWith("builtin:") ? (
+      <div className="flex flex-col gap-6">
+        <BuiltinHeader key={current} id={current.slice(8)} />
+        {(() => {
+          const id = current.slice(8);
+          const server = serverOf(builtinKey(id));
+          const connected = builtins.find((b) => b.card.id === id)?.status.state === "connected";
+          return server?.status === "connected" && connected ? <ConnectorDetail key={server.key} connector={server} onEdit={() => undefined} toolsOnly /> : null;
+        })()}
+      </div>
     ) : current.startsWith("off:") || current === "zapier" ? (
       <div className="flex flex-col gap-6">
         {current === "zapier" ? <ZapierHeader /> : <OfficialHeader key={current} id={current.slice(4)} />}
@@ -654,6 +702,22 @@ export function ConnectorsSection({ query }: { query: string }) {
               title="Browse apps"
               description="Official servers and 2,000+ apps to connect"
             />
+            {shownBuiltins.map((b) => (
+              <ListRow
+                key={b.card.id}
+                selected={current === `builtin:${b.card.id}`}
+                onSelect={() => setSelected(`builtin:${b.card.id}`)}
+                icon={<ServiceTile slug={b.card.logoSlug} name={b.card.name} className="size-7 rounded-md" />}
+                title={b.card.name}
+                description={[b.status.summary, b.status.state === "connected" ? b.status.signedInAs : null].filter(Boolean).join(" · ")}
+                meta={
+                  <>
+                    <EvoOfficialBadge className="h-4 px-1 text-[10px]" />
+                    <span className={cn("size-1.5 shrink-0 rounded-full", b.status.state === "connected" ? "bg-status-ok" : "bg-amber-500")} />
+                  </>
+                }
+              />
+            ))}
             {officials.map((o) => {
               const server = serverOf(o.key);
               return (

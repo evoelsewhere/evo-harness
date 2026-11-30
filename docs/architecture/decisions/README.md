@@ -37,6 +37,7 @@ consequences and the alternatives rejected. The
 | [0027](0027-widgets-are-served-from-their-own-scheme.md) | `show_widget` documents are served from their own scheme (`evo-widget`) with their own CSP | Accepted | 2026-11-25 |
 | [0028](0028-two-front-ends-in-one-app-process.md) | Evo Harness and Evo Mates are two front ends in one app process | Accepted | 2026-11-25 |
 | [0029](0029-harness-evals-in-a-dev-only-crate.md) | The harness's evals live in a dev-only crate on top of the engine | Proposed | 2026-11-28 |
+| [0030](0030-built-in-connectors-run-in-the-shell.md) | Built-in connectors run in the shell and are listed through the pool as local app servers | Accepted | 2026-11-30 |
 
 ## Rules
 

@@ -25,6 +25,8 @@ export interface ConnectorTool {
   description?: string | null;
   readOnly: boolean;
   permission: ToolPermission;
+  /** Always asks: it acts on the person's behalf, never Allow. */
+  askAlways?: boolean;
   /** What chats call it: `mcp__<server>__<tool>`. */
   exposedName: string;
 }
@@ -54,7 +56,8 @@ export interface Connector {
   /** The app's own server (connected apps), not the person's file. */
   app?: string | null;
   resources: ConnectorResource[];
-  kind: "stdio" | "http" | "sse" | "invalid";
+  /** `local`: a connector built into Evo (ADR 0030). */
+  kind: "stdio" | "http" | "sse" | "invalid" | "local";
   /** The command or URL. */
   summary: string;
   config: ConnectorConfig;

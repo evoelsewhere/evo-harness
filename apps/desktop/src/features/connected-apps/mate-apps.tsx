@@ -1,6 +1,6 @@
 import * as React from "react";
 import { Checkbox } from "@/components/ui/checkbox";
-import { appsApi, SERVICE_PREFIX, type AppTool, type ServiceGrant } from "@/lib/connected-apps";
+import { appsApi, builtinKept, builtinKey, SERVICE_PREFIX, type AppTool, type ServiceGrant } from "@/lib/connected-apps";
 import type { Mate } from "@/lib/mates";
 import { cn } from "@/lib/utils";
 import { useConnectedAppsStore } from "@/stores/connected-apps-store";
@@ -75,9 +75,12 @@ export function MateConnectedApps({ mate }: { mate: Mate }) {
   const key = useConnectedAppsStore((s) => s.key);
   const accounts = useConnectedAppsStore((s) => s.accounts);
   const providers = useConnectedAppsStore((s) => s.providers);
+  const builtins = useConnectedAppsStore((s) => s.builtins);
   const pool = useConnectorsStore((s) => s.servers);
-  // Official servers and Zapier that are connected: their grants are per server and tool.
+  // Connectors built into Evo, official servers and Zapier that are
+  // connected: their grants are per server and tool.
   const appServers = [
+    ...builtins.filter((b) => builtinKept(b.status)).map((b) => ({ service: b.card.id, key: builtinKey(b.card.id), name: b.card.name, slug: b.card.logoSlug })),
     ...(providers?.official ?? []).filter((o) => o.connected).map((o) => ({ service: `official:${o.id}`, key: o.key, name: o.name, slug: o.composio[0] ?? o.id })),
     ...(providers?.zapier.connected ? [{ service: "zapier", key: providers.zapier.key, name: "Zapier", slug: "zapier" }] : []),
   ];

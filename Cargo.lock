@@ -922,6 +922,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "evo-customize"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "base64 0.23.1",
+ "evo-vault",
+ "reqwest",
+ "ring",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "tokio-util",
+]
+
+[[package]]
 name = "evo-durable"
 version = "0.1.0"
 dependencies = [

@@ -551,6 +551,7 @@ async fn run_tool(ctx: ToolCtx, name: &str, args: Value) -> ToolOutput {
     let Some(tool) = tool else {
         return ToolOutput::error(format!("{name} is not available: its connector is off or disconnected."));
     };
+    let mut args = args;
     if !tool.read_only && super::read_only_chat(&ctx.app, &ctx.chat) {
         return ToolOutput::error(super::READ_ONLY_REFUSAL.replace("{tool}", name));
     }
@@ -564,9 +565,27 @@ async fn run_tool(ctx: ToolCtx, name: &str, args: Value) -> ToolOutput {
             .ok()
             .flatten()
     });
-    if let Some(mate) = &mate {
-        if let Err(output) = mate_gate(&ctx, mate, &tool, name, &args).await {
+    // A built-in connector (evo-customize, ADR 0030): its own check before
+    // anyone is asked; its writes always ask, for mates too.
+    let builtin = crate::builtins::id_of_server(&tool.server).map(str::to_string);
+    if let Some(id) = &builtin {
+        if let Err(output) = crate::builtins::precheck(&ctx, mate.as_ref(), id, &tool.tool, &mut args) {
             return output;
+        }
+    }
+    let always_asks = builtin.is_some() && !tool.read_only;
+    if let Some(mate) = &mate {
+        if let Err(output) = mate_gate(&ctx, mate, &tool, name, &args, always_asks).await {
+            return output;
+        }
+    } else if always_asks {
+        let (server, tool_name) = label(name);
+        let what = crate::builtins::describe(&ctx.app, builtin.as_deref().unwrap_or(""), &tool.tool, &args);
+        let answer = ctx.ask(&format!("Send on your behalf? {server} wants to run {tool_name}"), &what, &["Allow once", "Deny"]).await;
+        match answer {
+            -1 => return ToolOutput::text(""),
+            0 => {}
+            _ => return ToolOutput::error("The user declined this tool call."),
         }
     } else if asks(tool.permission) {
         let (server, tool_name) = label(name);
@@ -581,6 +600,9 @@ async fn run_tool(ctx: ToolCtx, name: &str, args: Value) -> ToolOutput {
             }
             Answer::Once => {}
         }
+    }
+    if let Some(id) = &builtin {
+        return crate::builtins::call(&ctx, id, &tool.tool, &args).await;
     }
     // A plugin's tool that needs an account not signed in: ask first
     // (docs/features/plugin-settings/spec.md, FR-28).
@@ -685,6 +707,7 @@ async fn mate_gate(
     tool: &ChatTool,
     name: &str,
     args: &Value,
+    always_asks: bool,
 ) -> Result<(), ToolOutput> {
     use crate::mates::grants::{self, Pick, Plan};
     let db = ctx.app.state::<crate::db::Db>();
@@ -694,7 +717,8 @@ async fn mate_gate(
         .iter()
         .any(|t| t == name);
     // A heartbeat turn sends nothing unasked (evo-mates FR-68).
-    let sending = if crate::mates::initiative::in_heartbeat(&ctx.chat) { "ask" } else { mate.sending.as_str() };
+    // A tool that always asks does so whatever the mate's Sending setting is.
+    let sending = if always_asks || crate::mates::initiative::in_heartbeat(&ctx.chat) { "ask" } else { mate.sending.as_str() };
     let plan = grants::plan(
         tool.read_only,
         asks(tool.permission),

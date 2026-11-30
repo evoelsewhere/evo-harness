@@ -270,7 +270,7 @@ CLI or TUI front end ([ADR 0001](decisions/0001-desktop-app-is-the-only-front-en
 ```text
  app        evo-engine (bin evo-engine)                apps/desktop/src-tauri (own workspace)
               │                                          │ links: evo-store, evo-mesh, evo-mcp,
-              │                                          │        evo-plugins, evo-worktrees
+              │                                          │        evo-plugins, evo-worktrees, evo-customize
  protocol   evo-protocol ──► evo-mesh (wire)             │ never links evo-engine
               │
  runtime    evo-harness ──► evo-durable     evo-runtime     evo-extensions ──► evo-plugin-sdk
@@ -281,7 +281,7 @@ CLI or TUI front end ([ADR 0001](decisions/0001-desktop-app-is-the-only-front-en
               │                                │
  llm        evo-ai ◄───────────────────────────┘
               │
- leaf       evo-telemetry   evo-store  evo-hooks  evo-lsp  evo-web  evo-mcp  evo-plugins  evo-office  evo-codegraph
+ leaf       evo-telemetry   evo-store  evo-hooks  evo-lsp  evo-web  evo-mcp  evo-plugins  evo-office  evo-codegraph  evo-customize
 ```
 
 | Crate | Responsibility |
@@ -297,8 +297,9 @@ CLI or TUI front end ([ADR 0001](decisions/0001-desktop-app-is-the-only-front-en
 | `evo-mesh` | Session mesh wire types and the hub that routes mail between sessions |
 | `evo-evals` | Dev-only (`publish = false`): the harness's eval suite — scenarios on the engine's real code with a scripted model, golden channel replay, case sets, an opt-in live tier ([learning layers](../features/learning-layers/spec.md)) |
 | `evo-store` | `evo.db`: schema, migrations, chats and their memory flags, chat search (also ranked, for agents), chat summaries, the journal of every memory and learned-skill change (by the agent, the person, indexing, the tidy-up, the dream, a review or a retro) and the learning layers' state and suggestions, logs, mail, settings, usage and cost history; the transcript files' location, identity and life cycle, and reading one as messages |
-| `evo-mcp` | MCP client and connection pool |
+| `evo-mcp` | MCP client and connection pool; also lists the shell's built-in connectors as local app servers ([ADR 0030](decisions/0030-built-in-connectors-run-in-the-shell.md)) |
 | `evo-plugins` | Plugin bundles and marketplaces |
+| `evo-customize` | Built-in connectors in native Rust, one submodule each (`microsoft365`: Microsoft sign-in, sealed tokens, its app and tool tables, Microsoft Graph); runs no process; the shell gates their calls ([ADR 0030](decisions/0030-built-in-connectors-run-in-the-shell.md)) |
 | `evo-hooks` | Hook commands and web requests on agent events |
 | `evo-lsp` | Language-server catalog, installers, LSP client; also the catalog and installers of code graph's SCIP indexers |
 | `evo-codegraph` | Code graph index: tree-sitter parsing, SCIP reading, the SQLite store per project, queries and ranking; runs no process ([ADR 0026](decisions/0026-code-graph-indexing-in-a-short-lived-engine-process.md)) |
@@ -437,6 +438,7 @@ sequenceDiagram
 | `~/.evo/agent/auth.json` | credentials (owner-only on Unix) | engine |
 | `~/.evo/agent/settings.json`, `models.json`, `trust.json` | defaults, user model catalog, project trust | engine |
 | `~/.evo/agent/mcp.json`, `mcp-auth.json` | connectors and their OAuth tokens | shell |
+| OS keychain service `evo.plugins`, account `builtin:microsoft365`, and its sealed file in `~/.evo/agent/builtin/` | the Microsoft 365 sign-in (renewal token, sealed); `app_settings` key `microsoft365` holds only the account's name, email, tenant, granted permissions and state | shell only, through `evo-customize` (`microsoft365`, [ADR 0030](decisions/0030-built-in-connectors-run-in-the-shell.md)) |
 | `~/.evo/agent/webbridge/{sites.json,profiles.json}`, the host manifest `dev.evo.webbridge.json` and its per-user browser registration | Evo Webbridge site permissions (Allow / Block; others Ask), known browser profiles; where Chrome and Edge find the host | shell (`webbridge/`) |
 | `~/.evo/agent/{skills,plugins,lsp,memory}`, `projects/<folder>/memory` | personal skills, plugins, language servers, memory | engine / shell |
 | `~/.evo/agent/plugins/installed.json`, `plugins/data/<plugin>/storage.json` | installed plugins with the permissions approved (views and code), optional answers, Developer mode, an update waiting for consent, plain settings (personal and per workspace), which secrets are set, when its code starts, its sign-ins' names and states (never a secret), its AI rules (providers and models allowed, default, tier pins, caps); each plugin's own key–value storage (10 MB, removed on uninstall) | shell (`plugins.rs`, `plugin_settings.rs`, `plugin_auth/`, `plugin_ui/bridge.rs`) |

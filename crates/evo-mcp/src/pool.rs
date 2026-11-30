@@ -51,6 +51,12 @@ pub struct AppServer {
     /// Permissions for tools the person has not chosen one for (else the
     /// usual default: `allow` for read-only tools, `ask` for the rest).
     pub defaults: BTreeMap<String, Permission>,
+    /// A local server (a built-in connector, ADR 0030): these MCP tool
+    /// objects, no process or address. It is connected while set, and calls
+    /// through the pool are refused: the app runs them itself.
+    pub tools: Option<Vec<Value>>,
+    /// Tools that always ask: Ask by default, and never set to Allow.
+    pub ask_always: Vec<String>,
 }
 
 /// When a plugin server runs.
@@ -127,6 +133,11 @@ struct Entry {
     last_used: Option<Instant>,
     /// Recent crashes, oldest first.
     crashes: VecDeque<Instant>,
+    /// A local app server's tools ([`AppServer::tools`]): no process; its
+    /// calls are the app's.
+    local: Option<Vec<Value>>,
+    /// Tools that always ask ([`AppServer::ask_always`]).
+    ask_always: Vec<String>,
 }
 
 impl Entry {
@@ -153,8 +164,22 @@ impl Entry {
             lifecycle: Lifecycle::Always,
             last_used: None,
             crashes: VecDeque::new(),
+            local: None,
+            ask_always: Vec::new(),
         }
     }
+
+    /// A local server's state: connected with its tools.
+    fn set_local(&mut self, tools: Vec<Value>) {
+        self.status = Status::Connected;
+        self.error = None;
+        self.tools = tools;
+    }
+}
+
+/// The refusal of a call a local app server's app runs itself.
+fn handled_by_app(label: &str, tool: &str) -> String {
+    format!("`{tool}` of {label} is handled by the app, not through the connector pool")
 }
 
 type OnChange = Arc<dyn Fn() + Send + Sync>;
@@ -387,6 +412,12 @@ impl Pool {
             let Some(entry) = servers.get_mut(name) else {
                 return;
             };
+            if let Some(tools) = entry.local.clone() {
+                entry.set_local(tools);
+                drop(servers);
+                self.changed();
+                return;
+            }
             entry.generation += 1;
             let old = entry.conn.take();
             let disabled = entry.config.disabled;
@@ -578,6 +609,9 @@ impl Pool {
             if entry.lifecycle == Lifecycle::Off {
                 return Err(format!("{} is set not to run", entry.label));
             }
+            if entry.local.is_some() {
+                return Err(handled_by_app(&entry.label, "its tools"));
+            }
             entry.last_used = Some(Instant::now());
             entry.conn.clone().filter(|c| !c.is_closed())
         };
@@ -644,6 +678,9 @@ impl Pool {
                 .ok_or_else(|| format!("{} has no tool `{tool}`", entry.label))?;
             if permission_of(&entry.config, found) == Permission::Block {
                 return Err(format!("`{tool}` is blocked in Customize → Connectors"));
+            }
+            if entry.local.is_some() {
+                return Err(handled_by_app(&entry.label, tool));
             }
         }
         let conn = self.wake(key).await?;
@@ -857,6 +894,17 @@ impl Pool {
         tool: &str,
         permission: Permission,
     ) -> Result<(), String> {
+        if permission == Permission::Allow {
+            let servers = self.shared.servers.lock().unwrap();
+            if let Some(entry) = servers.get(name) {
+                if entry.ask_always.iter().any(|t| t == tool) {
+                    return Err(format!(
+                        "`{tool}` of {} always asks: it acts on your behalf",
+                        entry.label
+                    ));
+                }
+            }
+        }
         if let Some(app) = self.app_of_key(name) {
             self.save_app(&app, |entry| {
                 if entry.get("toolPermissions").is_none_or(|p| !p.is_object()) {
@@ -920,6 +968,7 @@ impl Pool {
                 };
                 let transport = entry.config.transport();
                 let kind = match &transport {
+                    _ if entry.local.is_some() => "local",
                     Ok(crate::config::Transport::Stdio { .. }) => "stdio",
                     Ok(crate::config::Transport::Http { .. }) => "http",
                     Ok(crate::config::Transport::Sse { .. }) => "sse",
@@ -935,6 +984,7 @@ impl Pool {
                             "description": tool.get("description"),
                             "readOnly": tool.pointer("/annotations/readOnlyHint").and_then(Value::as_bool).unwrap_or(false),
                             "permission": permission_of(&entry.config, tool),
+                            "askAlways": entry.ask_always.iter().any(|t| t == tool_name(tool)),
                             "exposedName": exposed_name(name, tool_name(tool)),
                         })
                     })
@@ -960,8 +1010,12 @@ impl Pool {
                     "summary": entry.config.summary(),
                     "config": shown.0,
                     "status": entry.status.as_str(),
-                    "signedIn": kind != "stdio" && auth::signed_in(&auth_path, key),
-                    "error": entry.error.clone().or_else(|| transport.err()),
+                    "signedIn": matches!(kind, "http" | "sse") && auth::signed_in(&auth_path, key),
+                    "error": if entry.local.is_some() {
+                        entry.error.clone()
+                    } else {
+                        entry.error.clone().or_else(|| transport.err())
+                    },
                     "server": entry.info.get("serverInfo").cloned().unwrap_or(Value::Null),
                     "instructions": entry.info.get("instructions").cloned().unwrap_or(Value::Null),
                     "tools": tools,
@@ -1011,6 +1065,21 @@ impl Pool {
         out
     }
 
+    /// The server label and tool when `exposed` is a local app server's tool.
+    fn local_tool(&self, exposed: &str) -> Option<(String, String)> {
+        let servers = self.shared.servers.lock().unwrap();
+        servers
+            .values()
+            .filter(|e| e.local.is_some())
+            .find_map(|entry| {
+                entry
+                    .tools
+                    .iter()
+                    .find(|tool| exposed_name(&entry.label, tool_name(tool)) == exposed)
+                    .map(|tool| (entry.label.clone(), tool_name(tool).to_string()))
+            })
+    }
+
     /// Which server and tool a chat's tool name stands for.
     fn resolve(&self, exposed: &str, cwd: Option<&Path>) -> Option<Resolved> {
         let root = cwd.and_then(project_root).map(|r| root_key(&r));
@@ -1044,6 +1113,9 @@ impl Pool {
         arguments: Option<Map<String, Value>>,
         cwd: Option<&Path>,
     ) -> Result<Value, String> {
+        if let Some((label, tool)) = self.local_tool(exposed) {
+            return Err(handled_by_app(&label, &tool));
+        }
         let (server, tool, conn, permission, wakes) = self
             .resolve(exposed, cwd)
             .ok_or_else(|| format!("`{exposed}` is not available (is its connector connected?)"))?;
@@ -1321,6 +1393,15 @@ impl Pool {
     /// until it connects). Their configs, and so any token header, are
     /// never written.
     pub async fn set_app_servers(&self, servers: Vec<AppServer>) {
+        /// Key, name, config, cached tools, local tools, ask-always tools.
+        type Wanted = (
+            String,
+            String,
+            ServerConfig,
+            Vec<Value>,
+            Option<Vec<Value>>,
+            Vec<String>,
+        );
         let saved: Map<String, Value> = ConfigFile::load(&self.shared.path)
             .ok()
             .and_then(|f| {
@@ -1330,13 +1411,15 @@ impl Pool {
                     .cloned()
             })
             .unwrap_or_default();
-        let wanted: Vec<(String, String, ServerConfig, Vec<Value>)> = servers
+        let wanted: Vec<Wanted> = servers
             .into_iter()
             .map(
                 |AppServer {
                      name,
                      mut config,
                      defaults,
+                     tools,
+                     ask_always,
                  }| {
                     config.disabled = false;
                     let mut permissions = defaults;
@@ -1352,26 +1435,36 @@ impl Pool {
                             }
                         }
                     }
+                    // An ask-always tool is never Allow, whatever was saved.
+                    for tool in &ask_always {
+                        let p = permissions.entry(tool.clone()).or_insert(Permission::Ask);
+                        if *p == Permission::Allow {
+                            *p = Permission::Ask;
+                        }
+                    }
                     config.tool_permissions = permissions;
                     let cached = saved_server
                         .and_then(|s| s.get("tools"))
                         .and_then(Value::as_array)
                         .cloned()
                         .unwrap_or_default();
-                    (self.app_key(&name), name, config, cached)
+                    (self.app_key(&name), name, config, cached, tools, ask_always)
                 },
             )
             .collect();
         let (connect, close) = {
             let mut entries = self.shared.servers.lock().unwrap();
-            let same = |key: &String, config: &ServerConfig| {
-                entries
-                    .get(key)
-                    .is_some_and(|e| e.app.is_some() && &e.config == config)
+            let same = |(key, _, config, _, local, ask_always): &Wanted| {
+                entries.get(key).is_some_and(|e| {
+                    e.app.is_some()
+                        && &e.config == config
+                        && &e.local == local
+                        && &e.ask_always == ask_always
+                })
             };
             let kept: Vec<String> = wanted
                 .iter()
-                .filter(|(key, _, config, _)| same(key, config))
+                .filter(|w| same(w))
                 .map(|(key, ..)| key.clone())
                 .collect();
             let stale: Vec<String> = entries
@@ -1386,13 +1479,20 @@ impl Pool {
                 }
             }
             let mut connect = Vec::new();
-            for (key, name, config, cached) in wanted {
+            for (key, name, config, cached, local, ask_always) in wanted {
                 if kept.contains(&key) {
                     continue;
                 }
                 let mut entry = Entry::new(name.clone(), config, None);
                 entry.app = Some(name);
                 entry.tools = cached;
+                entry.ask_always = ask_always;
+                if let Some(tools) = local {
+                    entry.local = Some(tools.clone());
+                    entry.set_local(tools);
+                    entries.insert(key, entry);
+                    continue;
+                }
                 entries.insert(key.clone(), entry);
                 connect.push(key);
             }
@@ -1907,6 +2007,8 @@ mod tests {
                 ..Default::default()
             },
             defaults: defaults.iter().map(|(t, p)| (t.to_string(), *p)).collect(),
+            tools: None,
+            ask_always: Vec::new(),
         }
     }
 
@@ -2015,7 +2117,143 @@ mod tests {
                 ..Default::default()
             },
             defaults: BTreeMap::new(),
+            tools: None,
+            ask_always: Vec::new(),
         }
+    }
+
+    // docs/features/microsoft-365/spec.md (FR-7, FR-8; ADR 0030; T1, T3).
+    fn local(tools: Vec<Value>, ask_always: &[&str]) -> AppServer {
+        AppServer {
+            name: "microsoft365".into(),
+            config: ServerConfig::default(),
+            defaults: BTreeMap::new(),
+            tools: Some(tools),
+            ask_always: ask_always.iter().map(|t| t.to_string()).collect(),
+        }
+    }
+
+    fn local_tools() -> Vec<Value> {
+        vec![
+            json!({"name": "list_chats", "description": "List chats", "inputSchema": {"type": "object"}, "annotations": {"readOnlyHint": true}}),
+            json!({"name": "send_chat_message", "description": "Send", "inputSchema": {"type": "object"}}),
+        ]
+    }
+
+    fn chat_tool<'a>(tools: &'a [Value], name: &str) -> Option<&'a Value> {
+        tools.iter().find(|t| t["name"] == name)
+    }
+
+    #[tokio::test]
+    async fn local_app_server_lists_its_tools_and_refuses_calls() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("mcp.json");
+        let pool = Pool::new(path.clone(), None, || {});
+        pool.start().unwrap();
+        pool.set_app_servers(vec![local(local_tools(), &[])]).await;
+        let snap = pool.snapshot();
+        let server = &snap["servers"][0];
+        assert_eq!(server["key"], "app:microsoft365");
+        assert_eq!(server["app"], "microsoft365");
+        assert_eq!(server["status"], "connected", "{server}");
+        assert_eq!(server["kind"], "local");
+        assert!(server["error"].is_null(), "{server}");
+        assert_eq!(server["tools"].as_array().unwrap().len(), 2);
+        let key = pool.app_key("microsoft365");
+        let generation = {
+            let servers = pool.shared.servers.lock().unwrap();
+            assert!(servers[&key].conn.is_none(), "no process or connection");
+            servers[&key].generation
+        };
+        // Chats get its tools with the usual defaults.
+        let tools = pool.chat_tools(None);
+        let list = chat_tool(&tools, "mcp__microsoft365__list_chats").expect("listed");
+        assert_eq!(list["server"], "app:microsoft365");
+        assert_eq!(list["permission"], "allow");
+        assert_eq!(
+            chat_tool(&tools, "mcp__microsoft365__send_chat_message").unwrap()["permission"],
+            "ask"
+        );
+        // Calls through the pool are the app's to run.
+        let err = pool
+            .call("mcp__microsoft365__list_chats", None, None)
+            .await
+            .unwrap_err();
+        assert!(err.contains("handled by the app"), "{err}");
+        let err = pool
+            .call_server(&key, "list_chats", None)
+            .await
+            .unwrap_err();
+        assert!(err.contains("handled by the app"), "{err}");
+        // Permissions are kept like any app server's.
+        pool.set_permission(&key, "list_chats", Permission::Block)
+            .unwrap();
+        let file = ConfigFile::load(&path).unwrap();
+        assert_eq!(
+            file.extra["appServers"]["microsoft365"]["toolPermissions"]["list_chats"],
+            "block"
+        );
+        assert!(chat_tool(&pool.chat_tools(None), "mcp__microsoft365__list_chats").is_none());
+        // Setting it again unchanged keeps it; a reconnect keeps its tools.
+        pool.set_app_servers(vec![local(local_tools(), &[])]).await;
+        assert_eq!(
+            pool.shared.servers.lock().unwrap()[&key].generation,
+            generation
+        );
+        pool.connect(&key).await;
+        assert_eq!(pool.snapshot()["servers"][0]["status"], "connected");
+        assert_eq!(pool.app_tools("microsoft365").len(), 2);
+        // A new tool list replaces the old one.
+        pool.set_app_servers(vec![local(local_tools()[..1].to_vec(), &[])])
+            .await;
+        assert_eq!(pool.app_tools("microsoft365").len(), 1);
+        pool.set_app_servers(vec![]).await;
+        assert!(pool.snapshot()["servers"].as_array().unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn ask_always_tools_never_allow() {
+        let dir = tempfile::tempdir().unwrap();
+        let pool = Pool::new(dir.path().join("mcp.json"), None, || {});
+        pool.start().unwrap();
+        // An earlier choice of Allow…
+        pool.set_app_servers(vec![local(local_tools(), &[])]).await;
+        let key = pool.app_key("microsoft365");
+        pool.set_permission(&key, "send_chat_message", Permission::Allow)
+            .unwrap();
+        // …does not survive the tool becoming ask-always.
+        pool.set_app_servers(vec![local(local_tools(), &["send_chat_message"])])
+            .await;
+        let tools = pool.chat_tools(None);
+        assert_eq!(
+            chat_tool(&tools, "mcp__microsoft365__send_chat_message").unwrap()["permission"],
+            "ask"
+        );
+        let err = pool
+            .set_permission(&key, "send_chat_message", Permission::Allow)
+            .unwrap_err();
+        assert!(err.contains("always asks"), "{err}");
+        assert_eq!(
+            chat_tool(
+                &pool.chat_tools(None),
+                "mcp__microsoft365__send_chat_message"
+            )
+            .unwrap()["permission"],
+            "ask"
+        );
+        pool.set_permission(&key, "send_chat_message", Permission::Block)
+            .unwrap();
+        pool.set_permission(&key, "send_chat_message", Permission::Ask)
+            .unwrap();
+        let snap = pool.snapshot();
+        let tools = snap["servers"][0]["tools"].as_array().unwrap();
+        let send = tools
+            .iter()
+            .find(|t| t["name"] == "send_chat_message")
+            .unwrap();
+        assert_eq!(send["askAlways"], true);
+        let list = tools.iter().find(|t| t["name"] == "list_chats").unwrap();
+        assert_eq!(list["askAlways"], false);
     }
 
     #[tokio::test]

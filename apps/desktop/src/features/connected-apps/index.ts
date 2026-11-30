@@ -8,9 +8,10 @@ export { ComposioNote, KeyCard } from "./key-card";
 export { MateConnectedApps } from "./mate-apps";
 export { ProvidersPanel } from "./providers-panel";
 export { OfficialBadge, OfficialHeader, serverTone, useServer, ZapierCard, ZapierHeader } from "./official-parts";
+export { BuiltinHeader, EvoOfficialBadge, useBuiltins } from "./builtin-parts";
 
 /** Open Customize → Connectors on a connected-apps view. */
-export function openConnectorsAt(view: "apps:browse" | "apps:settings") {
+export function openConnectorsAt(view: "apps:browse" | "apps:settings" | `builtin:${string}`) {
   useConnectedAppsStore.getState().setFocus(view);
   useUiStore.getState().openCustomize("connectors");
 }

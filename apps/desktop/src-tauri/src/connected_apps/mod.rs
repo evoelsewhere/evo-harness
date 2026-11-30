@@ -348,6 +348,8 @@ pub fn app_server(session: &Session, key: &str) -> AppServer {
             ..Default::default()
         },
         defaults: gate::default_permissions(),
+        tools: None,
+        ask_always: Vec::new(),
     }
 }
 

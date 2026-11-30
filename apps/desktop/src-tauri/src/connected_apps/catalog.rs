@@ -42,6 +42,37 @@ pub struct Toolkit {
     /// Composio offers it (false for a service only its official server offers).
     #[serde(default = "yes")]
     pub composio: bool,
+    /// A connector built into Evo (`microsoft365`), marked Evo Official
+    /// (docs/features/microsoft-365/spec.md, FR-1; ADR 0030).
+    #[serde(default)]
+    pub builtin: Option<String>,
+    /// More names it is found by (its apps).
+    #[serde(default)]
+    pub keywords: Vec<String>,
+    /// The logo host's slug when it is not `slug`.
+    #[serde(default)]
+    pub logo_slug: Option<String>,
+}
+
+impl Toolkit {
+    /// A built-in connector's card (ADR 0030), marked Evo Official.
+    pub fn from_builtin(card: evo_customize::Card) -> Self {
+        Toolkit {
+            slug: card.id.clone(),
+            name: card.name,
+            logo: String::new(),
+            categories: vec![card.category],
+            managed_auth: false,
+            no_auth: false,
+            description: card.description,
+            tools_count: card.tools_count as u64,
+            official: None,
+            composio: false,
+            builtin: Some(card.id),
+            keywords: card.keywords,
+            logo_slug: Some(card.logo_slug),
+        }
+    }
 }
 
 fn yes() -> bool {
@@ -88,6 +119,9 @@ impl Toolkit {
                 .unwrap_or(0),
             official: None,
             composio: true,
+            builtin: None,
+            keywords: Vec::new(),
+            logo_slug: None,
             slug,
         })
     }
@@ -172,7 +206,8 @@ pub async fn load(client: &Composio, file: &Path) -> Result<Vec<Toolkit>, String
     }
 }
 
-/// Browse's list (FR-20): every official server first, in the list's
+/// Browse's list (FR-20): Evo's built-in connectors first (ADR 0030;
+/// microsoft-365 FR-1), then every official server, in the list's
 /// order — on the card of its Composio toolkit when the service has exactly
 /// one, so the service shows once with both ways — then Composio's toolkits.
 pub fn merge(toolkits: Vec<Toolkit>) -> Vec<Toolkit> {
@@ -188,7 +223,7 @@ pub fn merge(toolkits: Vec<Toolkit>) -> Vec<Toolkit> {
                 .is_some_and(|base| names.contains(base))
         })
         .collect();
-    let mut first = Vec::new();
+    let mut first: Vec<Toolkit> = evo_customize::cards().into_iter().map(Toolkit::from_builtin).collect();
     for o in super::official::all() {
         let matching: Vec<usize> = rest
             .iter()
@@ -213,6 +248,9 @@ pub fn merge(toolkits: Vec<Toolkit>) -> Vec<Toolkit> {
                 tools_count: 0,
                 official: Some(o.id.clone()),
                 composio: false,
+                builtin: None,
+                keywords: Vec::new(),
+                logo_slug: None,
             },
         };
         first.push(card);
@@ -234,7 +272,11 @@ pub fn search(toolkits: &[Toolkit], query: Option<&str>, category: Option<&str>)
         .filter(|t| {
             query
                 .as_ref()
-                .is_none_or(|q| t.name.to_lowercase().contains(q) || t.slug.contains(q.as_str()))
+                .is_none_or(|q| {
+                    t.name.to_lowercase().contains(q)
+                        || t.slug.contains(q.as_str())
+                        || t.keywords.iter().any(|k| k.contains(q.as_str()))
+                })
         })
         .filter(|t| {
             category
@@ -272,6 +314,9 @@ mod tests {
             tools_count: 0,
             official: None,
             composio: true,
+            builtin: None,
+            keywords: Vec::new(),
+            logo_slug: None,
         }
     }
 
@@ -296,7 +341,11 @@ mod tests {
             (Some("notion"), true),
             "both ways on one card"
         );
-        let official_count = merged.iter().take_while(|t| t.official.is_some()).count();
+        let official_count = merged
+            .iter()
+            .skip_while(|t| t.builtin.is_some())
+            .take_while(|t| t.official.is_some())
+            .count();
         assert_eq!(
             official_count,
             crate::connected_apps::official::all().len(),
@@ -322,6 +371,26 @@ mod tests {
             slugs.contains(&"acme") && !slugs.contains(&"acme_mcp") && slugs.contains(&"solo_mcp"),
             "{slugs:?}"
         );
+    }
+
+    #[test]
+    fn microsoft365_card_comes_first() {
+        // With or without Composio's toolkits; Composio's Outlook stays its own.
+        for toolkits in [vec![], vec![kit("outlook", "Outlook", &["email"])]] {
+            let merged = merge(toolkits.clone());
+            let first = &merged[0];
+            assert_eq!(first.slug, "microsoft365");
+            assert_eq!(first.builtin.as_deref(), Some("microsoft365"));
+            assert_eq!(first.logo_slug.as_deref(), Some("microsoft_365"));
+            assert!(!first.composio && first.official.is_none());
+            assert!(first.tools_count >= 50);
+            assert_eq!(merged.iter().filter(|t| t.slug == "outlook").count(), toolkits.len());
+        }
+        let merged = merge(vec![]);
+        for q in ["outlook", "Teams", "sharepoint", "m365"] {
+            let found = search(&merged, Some(q), None);
+            assert_eq!(found.first().map(|t| t.slug.as_str()), Some("microsoft365"), "{q}");
+        }
     }
 
     #[test]

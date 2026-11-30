@@ -182,7 +182,7 @@ pub fn offered(app: &AppHandle, chat: &str, folder: &Path, tool: &ChatTool) -> b
 }
 
 /// The folders files may come from, and Evo's own data.
-fn places(ctx: &ToolCtx, mate: Option<&evo_store::mates::Mate>) -> Places {
+pub(crate) fn places(ctx: &ToolCtx, mate: Option<&evo_store::mates::Mate>) -> Places {
     let mut roots = vec![ctx.folder()];
     if let Ok(cache) = ctx.app.path().app_cache_dir() {
         roots.push(cache.join("pastes"));

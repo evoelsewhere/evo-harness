@@ -1292,6 +1292,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "evo-customize"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "base64 0.23.1",
+ "evo-vault",
+ "reqwest",
+ "ring",
+ "serde",
+ "serde_json",
+ "tokio",
+ "tokio-util",
+]
+
+[[package]]
 name = "evo-desktop"
 version = "4.16.0"
 dependencies = [
@@ -1301,6 +1316,7 @@ dependencies = [
  "core-foundation 0.10.1",
  "core-graphics",
  "evo-bridge-host",
+ "evo-customize",
  "evo-mcp",
  "evo-mesh",
  "evo-plugins",
@@ -5918,6 +5934,7 @@ dependencies = [
  "bytes",
  "futures-core",
  "futures-sink",
+ "futures-util",
  "libc",
  "pin-project-lite",
  "tokio",

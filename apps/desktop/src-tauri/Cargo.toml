@@ -41,6 +41,7 @@ evo-mesh = { path = "../../../crates/evo-mesh" }
 evo-mcp = { path = "../../../crates/evo-mcp" }
 evo-plugins = { path = "../../../crates/evo-plugins" }
 evo-vault = { path = "../../../crates/evo-vault" }
+evo-customize = { path = "../../../crates/evo-customize" }
 evo-bridge-host = { path = "../../../crates/evo-bridge-host" }
 # Plugin runtimes (Deno, uv): download, check, unpack (plugin-settings FR-18).
 reqwest = { version = "0.13", features = ["stream"] }

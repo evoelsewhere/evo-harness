@@ -8,6 +8,7 @@ import { appsApi, statusText, type Account, type AppTool, type PendingSignIn, ty
 import { formatRelative } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { useConnectedAppsStore } from "@/stores/connected-apps-store";
+import { connectBuiltin, EvoOfficialBadge } from "./builtin-parts";
 import { OfficialBadge, PreviewBadge, useConnectOfficial, useOfficial, WaysDialog } from "./official-parts";
 
 // The pieces of Connected apps that Customize → Connectors and Evo Mates'
@@ -198,7 +199,9 @@ const CHIPS = 10;
  */
 /**
  * `onOpen` gets what to show for a connected service: `svc:<toolkit>` (a
- * Composio service), `off:<id>` (an official server) or `zapier`.
+ * Composio service), `off:<id>` (an official server), `zapier`, or
+ * `builtin:<id>` (a connector built into Evo, whose page is shown even before
+ * it is connected).
  */
 export function AppsCatalogue({ query, onOpen }: { query: string; onOpen?(view: string): void }) {
   const toolkits = useConnectedAppsStore((s) => s.toolkits);
@@ -206,6 +209,7 @@ export function AppsCatalogue({ query, onOpen }: { query: string; onOpen?(view: 
   const error = useConnectedAppsStore((s) => s.catalogError);
   const accounts = useConnectedAppsStore((s) => s.accounts);
   const officials = useConnectedAppsStore((s) => s.providers?.official);
+  const builtins = useConnectedAppsStore((s) => s.builtins);
   const [category, setCategory] = React.useState("");
   const [shown, setShown] = React.useState(PAGE);
   const [connecting, setConnecting] = React.useState<Toolkit | null>(null);
@@ -223,7 +227,11 @@ export function AppsCatalogue({ query, onOpen }: { query: string; onOpen?(view: 
   const q = query.trim().toLowerCase();
   const found = toolkits.filter(
     (t) =>
-      (!q || t.name.toLowerCase().includes(q) || t.slug.includes(q) || t.categories.some((c) => c.toLowerCase().includes(q))) &&
+      (!q ||
+        t.name.toLowerCase().includes(q) ||
+        t.slug.includes(q) ||
+        t.categories.some((c) => c.toLowerCase().includes(q)) ||
+        (t.keywords ?? []).some((k) => k.includes(q))) &&
       (!category || t.categories.some((c) => c.toLowerCase() === category.toLowerCase())),
   );
 
@@ -258,8 +266,10 @@ export function AppsCatalogue({ query, onOpen }: { query: string; onOpen?(view: 
           {found.slice(0, shown).map((toolkit) => {
             const count = accounts.filter((a) => a.toolkit === toolkit.slug && a.status === "active").length;
             const official = toolkit.official ? officials?.find((o) => o.id === toolkit.official) : undefined;
-            const direct = Boolean(official?.connected);
+            const builtin = toolkit.builtin ? builtins.find((b) => b.card.id === toolkit.builtin) : undefined;
+            const direct = builtin ? builtin.status.state === "connected" : Boolean(official?.connected);
             const open = () => {
+              if (toolkit.builtin) return onOpen ? onOpen(`builtin:${toolkit.builtin}`) : void connectBuiltin(toolkit.builtin);
               if (direct && onOpen) return onOpen(`off:${official!.id}`);
               if (count && onOpen) return onOpen(`svc:${toolkit.slug}`);
               if (toolkit.official) return setChoosing(toolkit);
@@ -272,15 +282,18 @@ export function AppsCatalogue({ query, onOpen }: { query: string; onOpen?(view: 
                   onClick={open}
                   className="group flex h-full w-full items-center gap-3 rounded-xl bg-card px-3 py-2.5 text-left shadow-[0_0_0_1px_var(--border)] transition-colors hover:bg-accent/50"
                 >
-                  <ServiceTile slug={toolkit.slug} name={toolkit.name} className="size-9 rounded-[10px]" />
+                  <ServiceTile slug={toolkit.logoSlug ?? toolkit.slug} name={toolkit.name} className="size-9 rounded-[10px]" />
                   <span className="flex min-w-0 flex-1 flex-col">
                     <span className="flex min-w-0 items-center gap-1.5">
                       <span className="truncate text-[13px] font-medium">{toolkit.name}</span>
+                      {toolkit.builtin && <EvoOfficialBadge className="h-4 px-1 text-[10px]" />}
                       {toolkit.official && <OfficialBadge className="h-4 px-1 text-[10px]" />}
                       {official?.preview && <PreviewBadge />}
                     </span>
                     <span className="truncate text-xs text-muted-foreground">
-                      {direct ? (
+                      {builtin?.status.state === "sign_in_again" ? (
+                        <span className="text-amber-700 dark:text-amber-400">Needs signing in again</span>
+                      ) : direct ? (
                         <span className="inline-flex items-center gap-1 text-foreground/80">
                           <CheckIcon className="size-3 text-status-ok" />
                           Connected directly

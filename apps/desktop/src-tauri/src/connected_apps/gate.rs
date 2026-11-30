@@ -124,11 +124,15 @@ impl Apps {
             let Some(service) = entry.get("service").and_then(Value::as_str) else {
                 continue;
             };
-            // A Composio service by its toolkit; an official server or Zapier
-            // by its own name (`app:official:github`, `app:zapier`).
+            // A Composio service by its toolkit; an official server, Zapier or
+            // a built-in connector by its own name (`app:official:github`,
+            // `app:zapier`, `app:<built-in id>`: ADR 0030).
             let toolkit = match service.strip_prefix(SERVICE_PREFIX) {
                 Some(toolkit) => toolkit.to_string(),
-                None if service.starts_with("official:") || service == "zapier" => {
+                None if service.starts_with("official:")
+                    || service == "zapier"
+                    || evo_customize::is_builtin(service) =>
+                {
                     format!("app:{service}")
                 }
                 None => continue,

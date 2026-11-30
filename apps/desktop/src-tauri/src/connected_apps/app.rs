@@ -25,8 +25,23 @@ const RETRIES: [u64; 5] = [30, 60, 120, 300, 600];
 const RETRY_LATER: u64 = 30 * 60;
 
 /// The keychain, with this build's account names.
-struct BuildKeys {
+pub(crate) struct BuildKeys {
     suffix: Option<String>,
+}
+
+/// This build's own name when it is not the release build (debug, e2e):
+/// its keychain accounts and sealed files carry it, so testing never
+/// touches the person's sign-ins.
+pub(crate) fn build_suffix(app: &AppHandle) -> Option<String> {
+    let identifier = app.config().identifier.clone();
+    (identifier != RELEASE_ID).then_some(identifier)
+}
+
+/// The keychain with this build's account names.
+pub(crate) fn build_keys(app: &AppHandle) -> BuildKeys {
+    BuildKeys {
+        suffix: build_suffix(app),
+    }
 }
 
 impl BuildKeys {
@@ -76,10 +91,7 @@ fn log(app: &AppHandle, level: &str, message: String) {
 
 /// Set up the state and start: no key, no request (NFR-4).
 pub fn setup(app: &AppHandle) {
-    let identifier = app.config().identifier.clone();
-    let keys = BuildKeys {
-        suffix: (identifier != RELEASE_ID).then_some(identifier),
-    };
+    let keys = build_keys(app);
     let service = Arc::new(Service::new(
         Arc::new(keys),
         Arc::new(key::DbSettings(app.clone())),
@@ -148,7 +160,11 @@ pub async fn sync_pool(app: &AppHandle, wait: bool) {
         return;
     };
     let servers = match state.service.app_servers().await {
-        Ok(servers) => servers,
+        // Built-in connectors join them (ADR 0030).
+        Ok(servers) => servers
+            .into_iter()
+            .chain(crate::builtins::app_servers(app))
+            .collect::<Vec<_>>(),
         Err(error) => {
             log(app, "warn", format!("connected apps: {error}"));
             return;

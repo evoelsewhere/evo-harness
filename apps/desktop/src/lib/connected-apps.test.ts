@@ -20,5 +20,7 @@ describe("connected apps", () => {
     expect(serviceOfServer("app:zapier")).toBe("zapier");
     expect(serviceOfServer("app:connected_apps")).toBeNull();
     expect(serviceOfServer("github")).toBeNull();
+    expect(serviceOfServer("app:microsoft365", ["microsoft365"])).toBe("microsoft365");
+    expect(serviceOfServer("app:microsoft365")).toBeNull();
   });
 });

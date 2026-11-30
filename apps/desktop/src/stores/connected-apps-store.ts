@@ -4,7 +4,7 @@
 
 import { listen } from "@tauri-apps/api/event";
 import { create } from "zustand";
-import { appsApi, APPS_CHANGED, type AppsState, type Providers, type Toolkit } from "@/lib/connected-apps";
+import { appsApi, APPS_CHANGED, BUILTIN_CHANGED, builtinApi, type AppsState, type Builtin, type BuiltinStatus, type Providers, type Toolkit } from "@/lib/connected-apps";
 import { inTauri } from "@/lib/platform";
 
 interface ConnectedAppsStore extends AppsState {
@@ -19,6 +19,8 @@ interface ConnectedAppsStore extends AppsState {
   wantLogos(slugs: string[]): void;
   /** The official servers and Zapier, and which are connected. */
   providers: Providers | null;
+  /** The connectors built into Evo, with their status (ADR 0030). */
+  builtins: Builtin[];
   /** A view Customize → Connectors should show when it opens. */
   focus: string | null;
   setFocus(focus: string | null): void;
@@ -52,6 +54,7 @@ export const useConnectedAppsStore = create<ConnectedAppsStore>()((set, get) => 
   logos: {},
   focus: null,
   providers: null,
+  builtins: [],
   setFocus: (focus) => set({ focus }),
 
   wantLogos(slugs) {
@@ -81,7 +84,14 @@ export const useConnectedAppsStore = create<ConnectedAppsStore>()((set, get) => 
         clearTimeout(timer);
         timer = setTimeout(() => void get().load(), 100);
       }).catch(() => (listening = false));
+      void listen<{ id: string; status: BuiltinStatus }>(BUILTIN_CHANGED, ({ payload }) =>
+        set((s) => ({ builtins: s.builtins.map((b) => (b.card.id === payload.id ? { ...b, status: payload.status } : b)) })),
+      ).catch(() => undefined);
     }
+    void builtinApi
+      .list()
+      .then((builtins) => set({ builtins }))
+      .catch(() => undefined);
     void appsApi
       .providers()
       .then((providers) => set({ providers }))

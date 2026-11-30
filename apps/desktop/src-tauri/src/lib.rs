@@ -16,6 +16,7 @@ mod browser;
 mod chat_flags;
 mod computer;
 mod connected_apps;
+mod builtins;
 mod db;
 mod engine;
 mod files;
@@ -150,6 +151,9 @@ pub fn run() {
             // Plugins' connectors join the pool.
             plugins::setup(app.handle());
             // Connected apps (Composio) join it as one more connector.
+            // Built-in connectors (evo-customize, ADR 0030): before connected
+            // apps, whose start hands the pool every app server.
+            builtins::setup(app.handle());
             connected_apps::app::setup(app.handle());
             plugin_ui::watch::start(app.handle());
             // Plugin sign-ins: events, and renewing connector servers' tokens.
@@ -223,6 +227,10 @@ pub fn run() {
             connected_apps::app::apps_providers,
             connected_apps::app::apps_connect_official,
             connected_apps::app::apps_disconnect_official,
+            builtins::builtin_list,
+            builtins::builtin_connect,
+            builtins::builtin_cancel,
+            builtins::builtin_disconnect,
             connected_apps::app::apps_connect_zapier,
             connected_apps::app::apps_disconnect_zapier,
             mates::mates_list,
