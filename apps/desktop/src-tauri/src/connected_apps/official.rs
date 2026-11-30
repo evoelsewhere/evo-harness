@@ -114,8 +114,11 @@ mod tests {
                 assert!(o.token_header.is_some() && o.token_hint.is_some(), "{} needs a header and a hint", o.id);
             }
         }
-        assert!(all().len() >= 6);
-        for id in ["github", "notion", "linear", "atlassian", "sentry", "stripe"] {
+        assert!(all().len() >= 33);
+        for id in [
+            "github", "notion", "linear", "atlassian", "sentry", "stripe", "gitlab", "supabase", "cloudflare",
+            "airtable", "todoist", "intercom", "monday", "exa",
+        ] {
             assert!(find(id).is_some(), "{id}");
         }
         assert!(zapier().url.starts_with("https://mcp.zapier.com/"));

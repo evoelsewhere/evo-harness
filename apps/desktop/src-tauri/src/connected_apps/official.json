@@ -1,6 +1,6 @@
 {
-  "checked": "2026-11-28",
-  "note": "Each address and sign-in kind was checked against the service's own documentation (docs). Left out: Asana (V2 needs a client registered in advance, no token), Slack (needs the host's own Slack app, no dynamic registration), HubSpot (needs an MCP auth app with client credentials).",
+  "checked": "2026-11-30",
+  "note": "Each address and sign-in kind was checked against the service's own documentation (docs), and OAuth servers' metadata for dynamic client registration. Left out: Asana (V2 needs a client registered in advance, no token), Slack (needs the host's own Slack app, no dynamic registration), HubSpot (needs an MCP auth app with client credentials), Figma (only listed clients), Box and Zoom (client registered in advance), Dropbox and Square (dynamic registration only for trusted clients), Canva (unconfirmed for unregistered clients), PayPal (documented address does not answer), Shopify (not public), Vercel (Client ID Metadata Documents or reviewed clients only), Datadog (per-region address, admin switch), Grafana Cloud (needs Grafana Assistant).",
   "servers": [
     {
       "id": "github",
@@ -64,6 +64,288 @@
       "docs": "https://docs.stripe.com/mcp",
       "preview": false,
       "composio": ["stripe"]
+    },
+    {
+      "id": "gitlab",
+      "name": "GitLab",
+      "category": "developer tools",
+      "url": "https://gitlab.com/api/v4/mcp",
+      "auth": "oauth",
+      "docs": "https://docs.gitlab.com/user/gitlab_duo/model_context_protocol/mcp_server/",
+      "preview": false,
+      "composio": ["gitlab"]
+    },
+    {
+      "id": "cloudflare",
+      "name": "Cloudflare",
+      "category": "developer tools",
+      "url": "https://mcp.cloudflare.com/mcp",
+      "auth": "oauth",
+      "docs": "https://developers.cloudflare.com/agents/model-context-protocol/mcp-servers-for-cloudflare/",
+      "preview": false,
+      "composio": ["cloudflare"]
+    },
+    {
+      "id": "netlify",
+      "name": "Netlify",
+      "category": "developer tools",
+      "url": "https://mcp.netlify.com/mcp",
+      "auth": "oauth",
+      "docs": "https://docs.netlify.com/build/build-with-ai/netlify-mcp-server/",
+      "preview": false,
+      "composio": ["netlify"]
+    },
+    {
+      "id": "railway",
+      "name": "Railway",
+      "category": "developer tools",
+      "url": "https://mcp.railway.com",
+      "auth": "oauth",
+      "docs": "https://docs.railway.com/reference/mcp-server",
+      "preview": false,
+      "composio": ["railway"]
+    },
+    {
+      "id": "render",
+      "name": "Render",
+      "category": "developer tools",
+      "url": "https://mcp.render.com/mcp",
+      "auth": "token",
+      "tokenHeader": "Authorization",
+      "tokenPrefix": "Bearer ",
+      "tokenHint": "A Render API key (Render Dashboard → Account Settings → API Keys).",
+      "docs": "https://render.com/docs/mcp-server",
+      "preview": false,
+      "composio": ["render"]
+    },
+    {
+      "id": "postman",
+      "name": "Postman",
+      "category": "developer tools",
+      "url": "https://mcp.postman.com/mcp",
+      "auth": "oauth",
+      "docs": "https://learning.postman.com/docs/reference/postman-api/postman-mcp-server/postman-mcp-remote-server/",
+      "preview": false,
+      "composio": ["postman"]
+    },
+    {
+      "id": "buildkite",
+      "name": "Buildkite",
+      "category": "developer tools",
+      "url": "https://mcp.buildkite.com/mcp",
+      "auth": "oauth",
+      "docs": "https://buildkite.com/docs/apis/mcp-server",
+      "preview": false,
+      "composio": ["buildkite"]
+    },
+    {
+      "id": "semgrep",
+      "name": "Semgrep",
+      "category": "developer tools",
+      "url": "https://semgrep.dev/api/mcp",
+      "auth": "oauth",
+      "docs": "https://docs.semgrep.dev/mcp/authentication",
+      "preview": true,
+      "composio": ["semgrep"]
+    },
+    {
+      "id": "honeycomb",
+      "name": "Honeycomb",
+      "category": "developer tools",
+      "url": "https://mcp.honeycomb.io/mcp",
+      "auth": "oauth",
+      "docs": "https://docs.honeycomb.io/integrations/mcp/configuration-guide",
+      "preview": false,
+      "composio": ["honeycomb"]
+    },
+    {
+      "id": "context7",
+      "name": "Context7",
+      "category": "developer tools",
+      "url": "https://mcp.context7.com/mcp/oauth",
+      "auth": "oauth",
+      "docs": "https://context7.com/docs/resources/all-clients",
+      "preview": false,
+      "composio": ["context7"]
+    },
+    {
+      "id": "huggingface",
+      "name": "Hugging Face",
+      "category": "developer tools",
+      "url": "https://huggingface.co/mcp",
+      "auth": "token",
+      "tokenHeader": "Authorization",
+      "tokenPrefix": "Bearer ",
+      "tokenHint": "A Hugging Face access token (Hugging Face → Settings → Access Tokens).",
+      "docs": "https://huggingface.co/docs/hub/hf-mcp-server",
+      "preview": true,
+      "composio": ["hugging_face"]
+    },
+    {
+      "id": "supabase",
+      "name": "Supabase",
+      "category": "databases",
+      "url": "https://mcp.supabase.com/mcp",
+      "auth": "oauth",
+      "docs": "https://supabase.com/docs/guides/getting-started/mcp",
+      "preview": false,
+      "composio": ["supabase"]
+    },
+    {
+      "id": "neon",
+      "name": "Neon",
+      "category": "databases",
+      "url": "https://mcp.neon.tech/mcp",
+      "auth": "oauth",
+      "docs": "https://neon.com/docs/ai/neon-mcp-server",
+      "preview": false,
+      "composio": ["neon"]
+    },
+    {
+      "id": "prisma",
+      "name": "Prisma Postgres",
+      "category": "databases",
+      "url": "https://mcp.prisma.io/mcp",
+      "auth": "oauth",
+      "docs": "https://www.prisma.io/docs/postgres/integrations/mcp-server",
+      "preview": false,
+      "composio": ["prisma"]
+    },
+    {
+      "id": "airtable",
+      "name": "Airtable",
+      "category": "databases",
+      "url": "https://mcp.airtable.com/mcp",
+      "auth": "oauth",
+      "docs": "https://airtable.com/developers/agents/mcp/other",
+      "preview": false,
+      "composio": ["airtable"]
+    },
+    {
+      "id": "posthog",
+      "name": "PostHog",
+      "category": "analytics",
+      "url": "https://mcp.posthog.com/mcp",
+      "auth": "oauth",
+      "docs": "https://posthog.com/docs/model-context-protocol/faq",
+      "preview": false,
+      "composio": ["posthog"]
+    },
+    {
+      "id": "exa",
+      "name": "Exa",
+      "category": "search",
+      "url": "https://mcp.exa.ai/mcp",
+      "auth": "token",
+      "tokenHeader": "x-api-key",
+      "tokenPrefix": "",
+      "tokenHint": "An Exa API key (dashboard.exa.ai → API Keys).",
+      "docs": "https://docs.exa.ai/reference/exa-mcp",
+      "preview": false,
+      "composio": ["exa"]
+    },
+    {
+      "id": "firecrawl",
+      "name": "Firecrawl",
+      "category": "search",
+      "url": "https://mcp.firecrawl.dev/v2/mcp-oauth",
+      "auth": "oauth",
+      "docs": "https://docs.firecrawl.dev/mcp-server",
+      "preview": false,
+      "composio": ["firecrawl"]
+    },
+    {
+      "id": "monday",
+      "name": "monday.com",
+      "category": "project management",
+      "url": "https://mcp.monday.com/mcp",
+      "auth": "token",
+      "tokenHeader": "Authorization",
+      "tokenPrefix": "Bearer ",
+      "tokenHint": "A monday.com personal API token (your profile picture → Developers → My access tokens).",
+      "docs": "https://developer.monday.com/api-reference/docs/mcp-api-token",
+      "preview": false,
+      "composio": ["monday"]
+    },
+    {
+      "id": "clickup",
+      "name": "ClickUp",
+      "category": "project management",
+      "url": "https://mcp.clickup.com/mcp",
+      "auth": "oauth",
+      "docs": "https://developer.clickup.com/docs/connect-an-ai-assistant-to-clickups-mcp-server",
+      "preview": true,
+      "composio": ["clickup"]
+    },
+    {
+      "id": "todoist",
+      "name": "Todoist",
+      "category": "productivity",
+      "url": "https://ai.todoist.net/mcp",
+      "auth": "oauth",
+      "docs": "https://www.todoist.com/help/articles/connect-todoist-to-an-ai-assistant",
+      "preview": false,
+      "composio": ["todoist"]
+    },
+    {
+      "id": "miro",
+      "name": "Miro",
+      "category": "design",
+      "url": "https://mcp.miro.com/",
+      "auth": "oauth",
+      "docs": "https://developers.miro.com/docs/connecting-to-miro-mcp",
+      "preview": true,
+      "composio": ["miro"]
+    },
+    {
+      "id": "webflow",
+      "name": "Webflow",
+      "category": "websites",
+      "url": "https://mcp.webflow.com/mcp",
+      "auth": "oauth",
+      "docs": "https://developers.webflow.com/mcp/reference/how-it-works",
+      "preview": true,
+      "composio": ["webflow"]
+    },
+    {
+      "id": "wix",
+      "name": "Wix",
+      "category": "websites",
+      "url": "https://mcp.wix.com/mcp",
+      "auth": "oauth",
+      "docs": "https://dev.wix.com/docs/api-reference/articles/ai-tools/wix-mcp/about-the-wix-mcp",
+      "preview": false,
+      "composio": ["wix"]
+    },
+    {
+      "id": "intercom",
+      "name": "Intercom",
+      "category": "customer support",
+      "url": "https://mcp.intercom.com/mcp",
+      "auth": "oauth",
+      "docs": "https://developers.intercom.com/docs/guides/mcp",
+      "preview": false,
+      "composio": ["intercom"]
+    },
+    {
+      "id": "granola",
+      "name": "Granola",
+      "category": "meetings",
+      "url": "https://mcp.granola.ai/mcp",
+      "auth": "oauth",
+      "docs": "https://docs.granola.ai/help-center/sharing/integrations/mcp",
+      "preview": false,
+      "composio": []
+    },
+    {
+      "id": "fireflies",
+      "name": "Fireflies",
+      "category": "meetings",
+      "url": "https://api.fireflies.ai/mcp",
+      "auth": "oauth",
+      "docs": "https://docs.fireflies.ai/getting-started/mcp-configuration",
+      "preview": false,
+      "composio": ["fireflies"]
     }
   ],
   "zapier": {

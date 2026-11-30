@@ -241,6 +241,16 @@ None.
   registration, no personal token), which Evo does not have. GitHub signs
   in with a personal access token, as GitHub documents for hosts without
   their own GitHub app. Those three stay reachable through Composio.
+- A-11 (2026-11-30) The official list grows to every service whose own
+  documentation shows an MCP server Evo can sign in to without a client
+  registered in advance: OAuth with dynamic registration (checked in the
+  server's OAuth metadata as well), or a token the person pastes. Added:
+  GitLab, Cloudflare, Netlify, Railway, Render, Postman, Buildkite,
+  Semgrep, Honeycomb, Context7, Hugging Face, Supabase, Neon, Prisma
+  Postgres, Airtable, PostHog, Exa, Firecrawl, monday.com, ClickUp,
+  Todoist, Miro, Webflow, Wix, Intercom, Granola, Fireflies. Left out, with
+  the reason in `official.json`'s note: Figma, Box, Zoom, Dropbox, Square,
+  Canva, PayPal, Shopify, Vercel, Datadog, Grafana Cloud.
 
 ## 7. History
 
@@ -255,3 +265,4 @@ None.
 - 2026-11-28 — Owner asked that Evo Mates' Customize leave out what does not concern mates: it shows Instructions (they reach a mate's turns), Skills, Connectors and Plugins; Subagents, Hooks and Code intelligence stay in Evo Harness only. FR-3 changed.
 - 2026-11-28 — Owner asked that connected apps be managed in one place for both apps: the Connected apps group leaves Settings › Evo Mates, and Evo Mates opens the same Customize page as Evo Harness; FR-1, FR-3 and A-3 changed.
 - 2026-11-28 — Owner asked to reorganise and redesign Connectors: the settings panel is **Providers** (Composio and Zapier as cards of one shape, readable problems with the raw text under Details, Advanced as one switch for Composio's sandbox); Apps lists Browse apps first and Providers last; Composio's duplicate "X MCP" toolkits are hidden; a Composio service with an official server offers Connect directly. FR-24 wording follows.
+- 2026-11-30 — Owner asked for more official apps; A-11 added.

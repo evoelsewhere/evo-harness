@@ -414,6 +414,14 @@ or a log; results stay tool output.
   and shows Zapier on top; Customize → Connectors lists connected official
   servers and Zapier under Apps with their status, and their page adds the
   pool's connector detail (tools, permissions, log) once connected.
+- 2026-11-30 — `official.json` grows from 6 to 33 servers (spec A-11),
+  checked 2026-11-30 on each service's docs and its OAuth metadata. Where a
+  service has separate addresses for OAuth and a token (Context7,
+  Firecrawl), the OAuth one is kept. Render, monday.com, Hugging Face and
+  Exa sign in with a pasted token (monday.com's OAuth needs an admin to
+  approve unlisted clients; Exa's key goes in `x-api-key` with no prefix).
+  New categories: databases, analytics, search, productivity, design,
+  websites, customer support, meetings.
 - 2026-11-28 — Zapier's card moved from Browse into the Connected apps
   settings panel (owner's request; spec FR-20, FR-24).
 - 2026-11-28 — Connectors reorganised at the owner's request.
