@@ -678,6 +678,8 @@ async fn ask_person(
     let mut question = crate::supervisor::questions::OpenQuestion::from_shell(&id, call, title, description, options, crate::supervisor::now_ms());
     question.ui = ui;
     crate::supervisor::question_opened(app, chat, question);
+    // The engine's request does not time out while the person decides (FR-9).
+    tell_waiting(app, chat, call, true).await;
     let answer = tokio::select! {
         answer = rx => answer.unwrap_or(-1),
         _ = cancel.cancelled() => {
@@ -685,8 +687,24 @@ async fn ask_person(
             -1
         }
     };
+    tell_waiting(app, chat, call, false).await;
     crate::supervisor::question_closed(app, chat, &id);
     answer
+}
+
+/// `external_tool_waiting` for an engine's request `call` (`native:…`): the
+/// person is (or is no longer) being asked, so the engine pauses (or starts
+/// again) the call's deadline (docs/features/shell-hosted-engines/spec.md,
+/// FR-9). Other calls (a plugin view's) have no engine deadline.
+async fn tell_waiting(app: &AppHandle, chat: &str, call: &str, waiting: bool) {
+    if let Some(message) = waiting_message(call, waiting) {
+        let _ = app.state::<crate::engine::EngineState>().write(chat, &message).await;
+    }
+}
+
+fn waiting_message(call: &str, waiting: bool) -> Option<Value> {
+    call.starts_with("native:")
+        .then(|| json!({"type": "external_tool_waiting", "requestId": call, "waiting": waiting}))
 }
 
 /// Run another registered tool inside this call (a batch step, a preview that
@@ -847,6 +865,23 @@ pub async fn on_line(app: &AppHandle, chat: &str, line: &Value) {
             }
         }
         _ => {}
+    }
+}
+
+#[cfg(test)]
+mod waiting_tests {
+    use super::*;
+
+    // docs/features/shell-hosted-engines/spec.md, FR-9.
+    #[test]
+    fn only_engine_requests_are_marked_waiting() {
+        assert_eq!(
+            waiting_message("native:abc", true),
+            Some(json!({"type": "external_tool_waiting", "requestId": "native:abc", "waiting": true}))
+        );
+        assert_eq!(waiting_message("native:abc", false).unwrap()["waiting"], false);
+        assert_eq!(waiting_message("view:plugin-1", true), None);
+        assert_eq!(waiting_message("", true), None);
     }
 }
 

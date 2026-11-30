@@ -676,3 +676,21 @@ What was built differs from 3.3 as follows.
 - **T38, unused code removed.** The commands `mesh_pending_chats` and
   `mesh_hosted` are gone; the supervisor hosts and flushes mail itself. A
   stale comment in `window.rs` now says that closing a chat window detaches.
+- **2026-11-30, FR-9 bug fix: an approval no longer times out.** An app
+  tool's question (a connector's send card) ended the call after 60 s:
+  the engine gave every `external_tool_request` `MAX_TIMEOUT_MS` in
+  total, the person's thinking time included, and answered "client request
+  timed out" (seen with Microsoft 365's `send_chat_message`; nothing was
+  sent). Now the shell sends `external_tool_waiting {requestId, waiting}`
+  when it opens and closes a question for an engine request (`native:…`,
+  `ask_person` in `agent_tools/mod.rs`); the engine's `ClientRequest::wait`
+  pauses the deadline while waiting and gives the full 60 s again after the
+  answer (`client_requests.rs`), and the extra 60 s around the whole call
+  in `external_tools.rs` is gone (its write is bounded to 200 ms). A
+  stopped run still cancels a waiting question. The engine accepts it as
+  the typed request `ExternalToolWaiting` (`rpc/protocol.rs`). Checks:
+  `waiting_for_the_person_pauses_the_deadline`,
+  `the_client_marks_a_request_waiting_for_the_person`,
+  `only_engine_requests_are_marked_waiting`,
+  `the_shells_waiting_frame_passes_payload_validation`. Not checked live:
+  the owner skipped holding a card open past 60 s in the app.

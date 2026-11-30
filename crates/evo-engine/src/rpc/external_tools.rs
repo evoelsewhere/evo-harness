@@ -87,7 +87,9 @@ impl ExternalTools {
         };
         // Keep the losing operation alive until the failure branch has awaited
         // root cancellation; select's temporary futures otherwise drop too soon.
-        let operation = tokio::time::timeout(Duration::from_millis(MAX_TIMEOUT_MS), operation);
+        // Its deadline is the request's own: the write is bounded, and the
+        // wait pauses while the client asks the person (FR-9 of
+        // docs/features/shell-hosted-engines/spec.md).
         tokio::pin!(operation);
         let raw = tokio::select! {
             biased;
@@ -97,7 +99,7 @@ impl ExternalTools {
                 self.abort_foreground().await;
                 Err(AgentError::Abort)
             },
-            result = &mut operation => result.unwrap_or_else(|_| Err(AgentError::Tool("external tool timed out".into()))),
+            result = &mut operation => result,
         };
         // Closing a successful or failed request can itself overflow stdout.
         // Do it explicitly before returning; Drop is cancellation-only fallback.
@@ -154,6 +156,21 @@ impl ExternalTools {
         // Registry entries can outlive RPC. They must not keep its writer open.
         self.writer.lock().unwrap().take();
     }
+    /// `external_tool_waiting`: the client is (or is no longer) asking the
+    /// person about request `requestId`, so its deadline pauses (or starts
+    /// again). `false`: no such pending request.
+    pub fn waiting(&self, message: &Value) -> Result<bool, String> {
+        let id = message
+            .get("requestId")
+            .and_then(Value::as_str)
+            .ok_or("external_tool_waiting requires requestId")?;
+        let waiting = message
+            .get("waiting")
+            .and_then(Value::as_bool)
+            .ok_or("external_tool_waiting requires waiting: true or false")?;
+        Ok(self.broker.set_waiting(id, waiting))
+    }
+
     pub fn respond(&self, message: &Value) -> Result<bool, String> {
         let id = message
             .get("requestId")

@@ -1399,6 +1399,9 @@ where
             "external_tool_response" => external_tools
                 .respond(&msg)
                 .map(|accepted| serde_json::json!({"accepted": accepted})),
+            "external_tool_waiting" => external_tools
+                .waiting(&msg)
+                .map(|accepted| serde_json::json!({"accepted": accepted})),
             "configure_file_io" => {
                 rpc_configure_file_io(
                     &lane,

@@ -201,6 +201,13 @@ pub enum Command {
         #[serde(rename = "requestId")]
         request_id: String,
     },
+    /// The client is (or is no longer) asking the person about a request:
+    /// its deadline pauses (docs/features/shell-hosted-engines/spec.md, FR-9).
+    ExternalToolWaiting {
+        #[serde(rename = "requestId")]
+        request_id: String,
+        waiting: bool,
+    },
     GetAvailableTools,
     SetActiveTools {
         tools: Vec<String>,
@@ -519,6 +526,7 @@ pub const SUPPORTED_COMMANDS: &[&str] = &[
     "file_io_response",
     "configure_external_tools",
     "external_tool_response",
+    "external_tool_waiting",
     "get_available_tools",
     "set_active_tools",
     "ui_dialog_response",
@@ -678,6 +686,20 @@ mod tests {
                 );
             }
         }
+    }
+
+    // The frame the shell sends while it asks the person
+    // (src-tauri/src/agent_tools/mod.rs, `waiting_message`).
+    #[test]
+    fn the_shells_waiting_frame_passes_payload_validation() {
+        for waiting in [true, false] {
+            let frame = json!({"type": "external_tool_waiting", "requestId": "native:abc", "waiting": waiting});
+            serde_json::from_value::<Request>(frame).expect("a valid request");
+        }
+        assert!(serde_json::from_value::<Request>(
+            json!({"type": "external_tool_waiting", "requestId": "native:abc"})
+        )
+        .is_err());
     }
 
     // The payloads the shell and the window send (src-tauri/src/mates:

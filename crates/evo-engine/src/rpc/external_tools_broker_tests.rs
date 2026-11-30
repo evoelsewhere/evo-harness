@@ -49,3 +49,26 @@ fn text_signatures_and_annotations_are_metadata_only() {
     assert_eq!(result.content, vec![TextContentOrImage::text("answer")]);
     assert_eq!(result.details["externalToolResult"], raw);
 }
+
+// docs/features/shell-hosted-engines/spec.md, FR-9: the shell says when it
+// asks the person about a request, and the engine pauses its deadline.
+#[tokio::test]
+async fn the_client_marks_a_request_waiting_for_the_person() {
+    let (writer, _task, _) =
+        super::super::writer::start_rpc_writer(std::io::sink(), Default::default());
+    let backend = ExternalTools::detached(writer);
+    let request = backend.broker.register().unwrap();
+    let id = request.id.clone();
+    for malformed in [
+        json!({"waiting": true}),
+        json!({"requestId": id, "waiting": "yes"}),
+        json!({"requestId": id}),
+    ] {
+        assert!(backend.waiting(&malformed).is_err(), "{malformed}");
+    }
+    assert!(backend.waiting(&json!({"requestId": id, "waiting": true})).unwrap());
+    assert!(backend.waiting(&json!({"requestId": id, "waiting": false})).unwrap());
+    assert!(!backend.waiting(&json!({"requestId": "native:gone", "waiting": true})).unwrap());
+    drop(request);
+    assert!(!backend.waiting(&json!({"requestId": id, "waiting": true})).unwrap(), "a finished request is gone");
+}
