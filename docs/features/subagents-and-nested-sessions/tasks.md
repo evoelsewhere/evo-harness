@@ -97,6 +97,7 @@ screen, the running line, sidebar rows, the approval and question panels and
 failed turns, and reduced motion keeps it still.
 
 - [x] T36 [FR-26] `EvoFace` (Pebble, accent per theme; hero, live and still modes) and its use in `chat-empty.tsx`, `chat-turn.tsx` (`RunningStatus`), `sidebar-chats.tsx` (`ChatItem`), `approval-panel.tsx`, `questions-panel.tsx`, `turn-error.tsx` — `apps/desktop/src/components/icons/evo-face.tsx` — check: `bun run typecheck`, `bun run build`; screenshots light and dark on sample data
+- [x] T37 [FR-26] Evo between Scout and Quill on the new chat screen; `EvoFace` takes another face, colour, a turn and a shared smile — `apps/desktop/src/components/icons/evo-face.tsx`, `apps/desktop/src/features/chat/chat-empty.tsx` — check: screenshots light and dark; `bun run build`
 
 ## 2. Verification
 
@@ -132,7 +133,7 @@ no automated tests, so their rows name a run in the app.
 | FR-22 | `cargo test -p evo-worktrees -- a_conflicting_apply_changes_nothing changes_are_measured_from_the_fork_and_applied_to_the_working_folder`; manual check of the dialog | passed (2026-11-11): `cargo test -p evo-worktrees` (24 tests), `bun test src/lib/worktrees.test.ts`; the dialog run in the app (2026-11-11): Apply from a running session's chip applied, removed the worktree and its branch, and restarted the session in the workspace  |
 | FR-23 | `cargo test -p evo-engine message_agent_reaches_a_running_subagent` | passed (2026-11-23) |
 | FR-24 | `cargo test -p evo-engine a_quiet_subagent_gives_the_parent_its_turn_back`; the background note by code review (it goes the way of `tell_parent`) | passed (2026-11-23) |
-| FR-26 | Screenshots on sample data (T36) | passed (2026-11-30, Playwright on the Vite UI with the fake IPC, light and dark): the new chat screen's face is fluffy, live and smiles on click; a running turn's line and its sidebar row show the working face; an approval and a question show the waiting face in the panel and in the row with its amber mark; a failed turn shows the red "!". In the real app: not run |
+| FR-26 | Screenshots on sample data (T36) | passed (2026-11-30, Playwright on the Vite UI with the fake IPC, light and dark): the new chat screen's face is fluffy, live and smiles on click; a running turn's line and its sidebar row show the working face; an approval and a question show the waiting face in the panel and in the row with its amber mark; a failed turn shows the red "!". Evo between Scout and Quill on the new chat screen (T37, 2026-11-30): all three fluffy, eyes on the pointer, a click makes them smile in turn; seen with a GPU in the browser preview. In the real app: not run |
 | NFR-1 | Code review of the throttle and caps in `tools/agent.rs`; `a_subagent_is_a_mesh_node_with_live_summary_events` | passed (2026-11-11): `a_subagent_is_a_mesh_node_with_live_summary_events` |
 | NFR-2 | `cargo test -p evo-engine child_agents` | passed (2026-11-11) |
 | NFR-3 | `cargo test -p evo-engine an_agent_file_added_later_is_usable_at_once` | passed (2026-11-11) |

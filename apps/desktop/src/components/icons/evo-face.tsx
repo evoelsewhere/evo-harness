@@ -19,6 +19,9 @@ import { agentFace } from "./agent-icon";
 // The engine's `blocked` state turns the body into a "!"; it is drawn in the
 // error colour so a failed turn still reads as one.
 //
+// The new chat screen also shows two helpers beside Evo (`face`, `color`,
+// `turn`), and a click on any of the three makes all smile (`cheer`).
+//
 // Reduced motion keeps every face still (the engine's `system` default, and
 // no hover mounts).
 
@@ -64,9 +67,26 @@ export function EvoFace({
   lookAt,
   label,
   className,
+  face,
+  color: tint,
+  turn,
+  cheer = 0,
+  cheerDelay = 0,
+  onCheer,
 }: {
   /** Pixels. Under 32 the face is drawn as an icon: larger eyes, filling its box. */
   size: number;
+  /** Another face than Evo's own (Pebble): a helper's, by its id in `mate-face/faces`. */
+  face?: string;
+  /** Its colour instead of the accent. */
+  color?: string;
+  /** Turned left or right (radians, + toward the right), e.g. toward the face beside it. */
+  turn?: number;
+  /** Smile whenever this number changes, after `cheerDelay` ms (one click cheers a group). */
+  cheer?: number;
+  cheerDelay?: number;
+  /** A hero's click: cheer the group instead of smiling alone. */
+  onCheer?: () => void;
   mode?: EvoFaceMode;
   state?: AvatarState;
   /** A fixed look (-1..1, x right, y down), e.g. down at a panel's buttons. */
@@ -76,9 +96,10 @@ export function EvoFace({
   className?: string;
 }) {
   const accent = useEvoColor();
-  const color = state === "blocked" ? ERROR_COLOR : accent;
+  const color = state === "blocked" ? ERROR_COLOR : (tint ?? accent);
   const icon = size < 32;
-  const definition = icon ? agentFace("general") : faceById("pebble");
+  const definition = React.useMemo(() => (face ? faceById(face) : icon ? agentFace("general") : faceById("pebble")), [face, icon]);
+  const view = turn ? { yaw: turn, pitch: 0 } : undefined;
   const host = React.useRef<HTMLDivElement>(null);
   const mounted = React.useRef<MountedAvatar | null>(null);
   const [hovered, setHovered] = React.useState(false);
@@ -97,6 +118,13 @@ export function EvoFace({
     return () => clearTimeout(timer);
   }, [reacting]);
 
+  // A cheer of the group: smile in turn.
+  React.useEffect(() => {
+    if (!cheer) return;
+    const timer = setTimeout(() => setReacting(true), cheerDelay);
+    return () => clearTimeout(timer);
+  }, [cheer, cheerDelay]);
+
   React.useEffect(() => {
     if (!animated || !host.current) return;
     mounted.current = mountAvatar(host.current, {
@@ -107,6 +135,7 @@ export function EvoFace({
       material,
       followPointer: follow,
       lookAt: look,
+      view,
       label: "",
     });
     return () => {
@@ -133,7 +162,7 @@ export function EvoFace({
       style={{ width: size, height: size }}
       onPointerEnter={() => setHovered(true)}
       onPointerLeave={() => setHovered(false)}
-      onClick={hero ? () => setReacting(true) : undefined}
+      onClick={hero ? () => (onCheer ? onCheer() : setReacting(true)) : undefined}
     >
       {/* An icon-size face fills its box like the icons beside it (agent-icon.tsx). Keys keep the
           engine's host apart from the SVG's element: its destroy() empties the host. */}
