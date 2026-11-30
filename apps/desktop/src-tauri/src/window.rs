@@ -28,6 +28,7 @@ pub struct MaterialState(pub Mutex<Material>);
 pub fn apply(window: &Window, dark: Option<bool>) -> Material {
     #[cfg(target_os = "windows")]
     {
+        clear_surface(window);
         if window_vibrancy::apply_mica(window, dark).is_ok() {
             return Material::Mica;
         }
@@ -47,6 +48,23 @@ pub fn apply(window: &Window, dark: Option<bool>) -> Material {
         }
     }
     Material::None
+}
+
+/// Paint the window's own surface transparent whenever Windows erases it.
+///
+/// A transparent window shows its surface wherever the page is transparent
+/// (the sidebar, the title bar strip). A surface nobody painted composes as
+/// opaque white, not as the material behind it. The runtime paints it from
+/// `RedrawRequested`, but the main window is shown from `setup`, while the
+/// event loop is busy: a `WM_PAINT` then went through without a redraw, and
+/// some launches showed a white sidebar under dark-theme text until something
+/// painted the window again. With a background colour the runtime fills the
+/// surface on every `WM_ERASEBKGND` itself; black is fully transparent under
+/// the blur-behind the runtime sets up (the colour's alpha is ignored on
+/// Windows).
+#[cfg(target_os = "windows")]
+fn clear_surface(window: &Window) {
+    let _ = window.set_background_color(Some(tauri::window::Color(0, 0, 0, 0)));
 }
 
 // ── Webview size ────────────────────────────────────────────────────────────
