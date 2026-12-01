@@ -455,6 +455,22 @@ fn asks(permission: Permission) -> bool {
     permission == Permission::Ask
 }
 
+/// The card the person's own chat shows before a connector call.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Card {
+    /// "Send on your behalf?": a built-in connector's write, with what it sends.
+    Send,
+    /// "Allow … to run …?": any other tool, with its arguments.
+    Plain,
+}
+
+/// Which card, if any, the person's chat shows: every tool follows its
+/// permission, a built-in connector's write too (`sends`; microsoft-365
+/// FR-7). A mate's call goes through `mate_gate` instead.
+fn person_card(sends: bool, permission: Permission) -> Option<Card> {
+    asks(permission).then_some(if sends { Card::Send } else { Card::Plain })
+}
+
 /// The arguments as the Ask prompt shows them: pretty JSON, cut at 600 characters.
 fn ask_description(args: &Value) -> String {
     let preview = serde_json::to_string_pretty(args).unwrap_or_default();
@@ -566,30 +582,30 @@ async fn run_tool(ctx: ToolCtx, name: &str, args: Value) -> ToolOutput {
             .flatten()
     });
     // A built-in connector (evo-customize, ADR 0030): its own check before
-    // anyone is asked; its writes always ask, for mates too.
+    // anyone is asked. Its writes act on the person's behalf: a mate always
+    // asks for them; the person's chats follow the tool's permission, Ask
+    // until chosen (microsoft-365 FR-7).
     let builtin = crate::builtins::id_of_server(&tool.server).map(str::to_string);
     if let Some(id) = &builtin {
         if let Err(output) = crate::builtins::precheck(&ctx, mate.as_ref(), id, &tool.tool, &mut args) {
             return output;
         }
     }
-    let always_asks = builtin.is_some() && !tool.read_only;
+    let sends = builtin.is_some() && !tool.read_only;
     if let Some(mate) = &mate {
-        if let Err(output) = mate_gate(&ctx, mate, &tool, name, &args, always_asks).await {
+        if let Err(output) = mate_gate(&ctx, mate, &tool, name, &args, sends).await {
             return output;
         }
-    } else if always_asks {
+    } else if let Some(card) = person_card(sends, tool.permission) {
         let (server, tool_name) = label(name);
-        let what = crate::builtins::describe(&ctx.app, builtin.as_deref().unwrap_or(""), &tool.tool, &args);
-        let answer = ctx.ask(&format!("Send on your behalf? {server} wants to run {tool_name}"), &what, &["Allow once", "Deny"]).await;
-        match answer {
-            -1 => return ToolOutput::text(""),
-            0 => {}
-            _ => return ToolOutput::error("The user declined this tool call."),
-        }
-    } else if asks(tool.permission) {
-        let (server, tool_name) = label(name);
-        let answer = ctx.ask(&format!("Allow {server} to run {tool_name}?"), &ask_description(&args), &OPTIONS).await;
+        let (title, what) = match card {
+            Card::Send => (
+                format!("Send on your behalf? {server} wants to run {tool_name}"),
+                crate::builtins::describe(&ctx.app, builtin.as_deref().unwrap_or(""), &tool.tool, &args),
+            ),
+            Card::Plain => (format!("Allow {server} to run {tool_name}?"), ask_description(&args)),
+        };
+        let answer = ctx.ask(&title, &what, &OPTIONS).await;
         match answer_of(answer) {
             Answer::Gone => return ToolOutput::text(""),
             Answer::Deny => return ToolOutput::error("The user declined this tool call."),
@@ -1058,6 +1074,17 @@ mod tests {
         assert!(reply.get("structuredContent").is_none());
         let none = search_reply(&sample(), &json!({})).to_json();
         assert!(!none["content"][0]["text"].as_str().unwrap().is_empty());
+    }
+
+    #[test]
+    fn builtin_write_follows_permission_for_the_person() {
+        // microsoft-365 FR-7: a built-in connector's write asks on Ask, with
+        // its own card, and runs without one on Allow.
+        assert_eq!(person_card(true, Permission::Ask), Some(Card::Send));
+        assert_eq!(person_card(true, Permission::Allow), None);
+        assert_eq!(person_card(false, Permission::Ask), Some(Card::Plain));
+        assert_eq!(person_card(false, Permission::Allow), None);
+        assert_eq!(person_card(true, Permission::Block), None);
     }
 
     #[test]

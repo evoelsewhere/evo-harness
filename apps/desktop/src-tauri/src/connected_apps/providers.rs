@@ -47,7 +47,7 @@ pub fn official_server(o: &Official, token: Option<&str>) -> AppServer {
         },
         defaults: BTreeMap::new(),
         tools: None,
-        ask_always: Vec::new(),
+        ask_by_default: Vec::new(),
     }
 }
 
@@ -67,7 +67,7 @@ pub fn zapier_server(token: Option<&str>) -> AppServer {
         },
         defaults: BTreeMap::new(),
         tools: None,
-        ask_always: Vec::new(),
+        ask_by_default: Vec::new(),
     }
 }
 

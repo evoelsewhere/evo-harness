@@ -76,7 +76,7 @@ fn server_of(connector: &dyn BuiltIn) -> AppServer {
         config: ServerConfig::default(),
         defaults: Default::default(),
         tools: Some(connector.tools()),
-        ask_always: connector.write_tools(),
+        ask_by_default: connector.write_tools(),
     }
 }
 
@@ -274,7 +274,7 @@ mod tests {
                 server.tools.as_ref().map(Vec::len),
                 Some(connector.card().tools_count)
             );
-            assert_eq!(server.ask_always, connector.write_tools());
+            assert_eq!(server.ask_by_default, connector.write_tools());
             // What the app keeps for it holds no secret.
             let kept = host.settings.get(&host.name(&connector.card().id));
             assert!(kept.is_none_or(|v| !v.to_string().contains("token")));

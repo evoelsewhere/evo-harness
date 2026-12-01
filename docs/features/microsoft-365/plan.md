@@ -4,7 +4,7 @@
 | --- | --- |
 | Spec | [spec.md](spec.md) |
 | Tasks | [tasks.md](tasks.md) |
-| Updated | 2026-11-30 |
+| Updated | 2026-12-01 |
 | ADD sections | [5.1 Crate layers](../../architecture/README.md#51-crate-layers), [7. Data view](../../architecture/README.md#7-data-view), [9. Cross-cutting concepts](../../architecture/README.md#9-cross-cutting-concepts) |
 | ADRs | [0030 Built-in connectors run in the shell](../../architecture/decisions/0030-built-in-connectors-run-in-the-shell.md) |
 
@@ -106,7 +106,7 @@ approval, then hands the call to the crate with the chat's folder.
 
 | Layer | Path | Responsibility | Requirements |
 | --- | --- | --- | --- |
-| crate | `crates/evo-mcp/src/pool.rs` | `AppServer.tools: Option<Vec<Value>>`: a local app server with a fixed tool list, connected without a process, its permissions kept like other app servers; `call` refuses it ("handled by the app"); `AppServer.ask_always`: tools never set to Allow | FR-7, FR-8 |
+| crate | `crates/evo-mcp/src/pool.rs` | `AppServer.tools: Option<Vec<Value>>`: a local app server with a fixed tool list, connected without a process, its permissions kept like other app servers; `call` refuses it ("handled by the app"); `AppServer.ask_by_default`: tools that are Ask until the person chooses (was `ask_always`, never Allow, until 2026-12-01) | FR-7, FR-8 |
 | crate | `crates/evo-customize/src/lib.rs` | the built-in connectors, one submodule each (`microsoft365`); native Rust, links `evo-vault`, `reqwest`, `tokio`, no Evo crate above it, runs no process | ADR 0030 |
 | crate | `crates/evo-customize/src/microsoft365/mod.rs` | the service: state (`Disconnected`, `SigningIn`, `Connected{account, scopes}`, `SignInAgain`), sign-in and Disconnect, renewal one at a time, the sealed vault, `status()`, `tools()` and `call(tool, args, CallCtx)` | FR-2 – FR-4, FR-10, FR-11 |
 | crate | `microsoft365/auth.rs` | PKCE, the authorize URL, the localhost return on both loopbacks, code exchange and renewal, `scp` and account claims from the tokens, AADSTS codes to sentences | FR-2, FR-3, FR-11, FR-13, NFR-1 |
@@ -121,7 +121,7 @@ approval, then hands the call to the crate with the chat's folder.
 | UI | `src/lib/connected-apps.ts` | `Toolkit.builtin`, `keywords`, `logoSlug`; `m365Api` (status, connect, cancel, disconnect); mate entry name `microsoft365` | FR-1, FR-4 |
 | UI | `features/connected-apps/microsoft365-parts.tsx` | `EvoOfficialBadge`; the Microsoft 365 page (account, apps with states, Reconnect, Disconnect, Sign in again, errors with Details) | FR-1, FR-4, FR-10, FR-11 |
 | UI | `features/connected-apps/apps-parts.tsx` | search by `keywords`; the built-in card opens its page; logo by `logoSlug` | FR-1 |
-| UI | `features/customize/connectors-section.tsx` | Microsoft 365 under Apps; write tools show Ask with no Allow | FR-7, FR-8 |
+| UI | `features/customize/connectors-section.tsx` | Microsoft 365 under Apps; every tool offers Allow / Ask / Block, write tools start on Ask | FR-7, FR-8 |
 | UI | `features/connected-apps/mate-apps.tsx` | Microsoft 365 among a mate's Apps when connected | FR-8 |
 | docs | `apps/desktop/README.md` | UI map: the card, the page | — |
 
@@ -137,8 +137,8 @@ pub struct AppServer {
     /// A local server: these tools (MCP tool objects), no process or address;
     /// calls through the pool are refused, the app runs them.
     pub tools: Option<Vec<Value>>,
-    /// Tools that stay Ask: default Ask, and `set_permission(.., Allow)` is refused.
-    pub ask_always: Vec<String>,
+    /// Tools that are Ask until the person chooses another permission.
+    pub ask_by_default: Vec<String>,
 }
 ```
 
@@ -325,6 +325,11 @@ No setting. The client and authority are constants in
 - 2026-11-30 — Phase 1: `AppServer` gained `tools` (a local server) and
   `ask_always`; the pool's snapshot shows `kind: "local"` and each tool's
   `askAlways`.
+- 2026-12-01 — FR-7 changed (owner): `ask_always` became `ask_by_default`
+  (`askByDefault` in the snapshot). `set_permission(.., Allow)` is accepted
+  and kept; in the person's chats a write tool follows its permission and
+  its card offers Always allow; a mate's call still asks whatever the
+  permission (`mate_gate`, `sends_for_person`).
 - 2026-11-30 — Phase 2: `evo-customize` holds `microsoft365::{auth, apps,
   Service, VaultStore}`; the sign-in's return, PKCE and token requests are
   the crate's own (it cannot link the shell's `plugin_auth`). A build other

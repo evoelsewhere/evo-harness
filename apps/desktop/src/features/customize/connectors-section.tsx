@@ -83,17 +83,15 @@ const permissions: { id: ToolPermission; label: string }[] = [
   { id: "block", label: "Block" },
 ];
 
-/** `askAlways`: the tool acts on the person's behalf, so Allow is not offered. */
-function PermissionSwitch({ value, onChange, askAlways }: { value: ToolPermission; onChange(value: ToolPermission): void; askAlways?: boolean }) {
+/** Every tool offers Allow / Ask / Block. `sendsForYou`: it acts on the person's behalf (starts on Ask). */
+function PermissionSwitch({ value, onChange, sendsForYou }: { value: ToolPermission; onChange(value: ToolPermission): void; sendsForYou?: boolean }) {
   return (
     <div
       role="radiogroup"
-      title={askAlways ? "Acts on your behalf: it always asks" : undefined}
+      title={sendsForYou ? "Acts on your behalf: on Allow it runs without asking" : undefined}
       className="flex shrink-0 items-center gap-0.5 rounded-lg bg-muted/70 p-0.5 dark:bg-accent/50"
     >
-      {permissions
-        .filter((option) => !(askAlways && option.id === "allow"))
-        .map((option) => (
+      {permissions.map((option) => (
         <button
           key={option.id}
           type="button"
@@ -405,9 +403,7 @@ function ConnectorDetail({ connector, onEdit, toolsOnly }: { connector: Connecto
                   key={p.id}
                   type="button"
                   className="rounded px-1 hover:text-foreground"
-                  onClick={() =>
-                    connector.tools.filter((t) => !(t.askAlways && p.id === "allow")).forEach((t) => void mcp.setPermission(connector.key, t.name, p.id))
-                  }
+                  onClick={() => connector.tools.forEach((t) => void mcp.setPermission(connector.key, t.name, p.id))}
                 >
                   {p.label}
                 </button>
@@ -430,7 +426,7 @@ function ConnectorDetail({ connector, onEdit, toolsOnly }: { connector: Connecto
                   </div>
                   {tool.description && <p className="line-clamp-2 text-xs text-muted-foreground">{tool.description}</p>}
                 </div>
-                <PermissionSwitch value={tool.permission} askAlways={tool.askAlways} onChange={(p) => void mcp.setPermission(connector.key, tool.name, p)} />
+                <PermissionSwitch value={tool.permission} sendsForYou={tool.askByDefault} onChange={(p) => void mcp.setPermission(connector.key, tool.name, p)} />
               </div>
             ))}
           </div>

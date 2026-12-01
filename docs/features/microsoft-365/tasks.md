@@ -4,7 +4,7 @@
 | --- | --- |
 | Spec | [spec.md](spec.md) |
 | Plan | [plan.md](plan.md) |
-| Updated | 2026-11-30 |
+| Updated | 2026-12-01 |
 
 All Microsoft 365 logic is native Rust in `crates/evo-customize`
 (`src/microsoft365/`), tested with `cargo test -p evo-customize`; the
@@ -83,6 +83,12 @@ Phase 4 as built is generic (plan 5, 2026-11-30): T20's `m365Api` and page
 are `builtinApi` and `BuiltinHeader` in `builtin-parts.tsx`, T7's commands
 are `builtin_*` in `src-tauri/src/builtins.rs`.
 
+### Phase 6 — Allow for sending tools (2026-12-01)
+
+Done when: every connector tool offers Allow / Ask / Block, Set all reaches every tool, and a write tool on Allow runs without a card in the person's chats while mates still ask.
+
+- [x] T30 [FR-7] Failing tests, then: `AppServer.ask_by_default` (Allow accepted and kept), the person's built-in write calls follow their permission with Always allow, connected apps' `decide` lets a Harness chat's sending tool follow its permission; Customize shows all three options and Set all sets every tool — `crates/evo-mcp/src/pool.rs`, `apps/desktop/src-tauri/src/{builtins.rs,agent_tools/mcp.rs,connected_apps/{run.rs,mod.rs,providers.rs}}`, `apps/desktop/src/{lib/mcp.ts,features/customize/connectors-section.tsx}` — check: `cargo test -p evo-mcp ask_by_default`; `bun run test:shell`; `bun run typecheck`
+
 ## 2. Verification
 
 | Requirement | Test or check | Result |
@@ -93,7 +99,7 @@ are `builtin_*` in `src-tauri/src/builtins.rs`.
 | FR-4 | `apps_follow_the_granted_permissions`; manual page check | passed (2026-11-30): live page: account, 8 of 13 apps allowed, Read only and Tenant not supported with the permission named |
 | FR-5 | `the_tool_table_is_complete`; `microsoft365::tools::*`; T26 | passed (2026-11-30): 56 tools against the fake Graph; live: Teams chats, OneDrive search and download, mail list, a Teams send |
 | FR-6 | `apps_follow_the_granted_permissions`; `microsoft365::run`; T27 | passed (2026-11-30): live `list_events` and `send_mail` answer Tenant not supported, no request |
-| FR-7 | `ask_always_tools_never_allow`; `microsoft365::run` (asks every time, mates too); T26 | passed (2026-11-30): `ask_always_tools_never_allow`; live: each send asked, Allow absent in Customize; note: an approval left over 60 s ends the call (engine `MAX_TIMEOUT_MS`), not sent |
+| FR-7 | `ask_by_default_tools_ask_until_allowed`; `builtin_write_follows_permission_for_the_person`; `microsoft365::run` (mates still ask); T26, T30 | passed (2026-12-01): `ask_by_default_tools_ask_until_allowed`, `builtin_write_follows_permission_for_the_person`, connected apps `a_send_tool_asks_under_ask_every_time` (Harness chat on Allow runs); `bun run test:shell` 904 passed; `bun run typecheck`. Not seen in the running app yet. Before: passed (2026-11-30) with `ask_always_tools_never_allow` (no Allow) |
 | FR-8 | `local_app_server`; `microsoft365::run` (mate Apps, project switch); manual Customize and mate Apps | passed (2026-11-30) by tests (`local_app_server`, built-in mate and project checks); a mate's Apps not checked by hand |
 | FR-9 | `microsoft365::run` (downloads in the chat's folder, uploads from places); `microsoft365::tools::files` | passed (2026-11-30): live download landed in the chat's folder; upload places by test |
 | FR-10 | `disconnect_forgets_the_sign_in` | passed (2026-11-30): `disconnect_forgets_the_sign_in` |

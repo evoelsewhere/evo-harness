@@ -55,8 +55,9 @@ pub struct AppServer {
     /// objects, no process or address. It is connected while set, and calls
     /// through the pool are refused: the app runs them itself.
     pub tools: Option<Vec<Value>>,
-    /// Tools that always ask: Ask by default, and never set to Allow.
-    pub ask_always: Vec<String>,
+    /// Tools that act on the person's behalf: Ask until the person chooses
+    /// another permission (microsoft-365 FR-7).
+    pub ask_by_default: Vec<String>,
 }
 
 /// When a plugin server runs.
@@ -136,8 +137,8 @@ struct Entry {
     /// A local app server's tools ([`AppServer::tools`]): no process; its
     /// calls are the app's.
     local: Option<Vec<Value>>,
-    /// Tools that always ask ([`AppServer::ask_always`]).
-    ask_always: Vec<String>,
+    /// Tools that are Ask until chosen ([`AppServer::ask_by_default`]).
+    ask_by_default: Vec<String>,
 }
 
 impl Entry {
@@ -165,7 +166,7 @@ impl Entry {
             last_used: None,
             crashes: VecDeque::new(),
             local: None,
-            ask_always: Vec::new(),
+            ask_by_default: Vec::new(),
         }
     }
 
@@ -894,17 +895,6 @@ impl Pool {
         tool: &str,
         permission: Permission,
     ) -> Result<(), String> {
-        if permission == Permission::Allow {
-            let servers = self.shared.servers.lock().unwrap();
-            if let Some(entry) = servers.get(name) {
-                if entry.ask_always.iter().any(|t| t == tool) {
-                    return Err(format!(
-                        "`{tool}` of {} always asks: it acts on your behalf",
-                        entry.label
-                    ));
-                }
-            }
-        }
         if let Some(app) = self.app_of_key(name) {
             self.save_app(&app, |entry| {
                 if entry.get("toolPermissions").is_none_or(|p| !p.is_object()) {
@@ -984,7 +974,7 @@ impl Pool {
                             "description": tool.get("description"),
                             "readOnly": tool.pointer("/annotations/readOnlyHint").and_then(Value::as_bool).unwrap_or(false),
                             "permission": permission_of(&entry.config, tool),
-                            "askAlways": entry.ask_always.iter().any(|t| t == tool_name(tool)),
+                            "askByDefault": entry.ask_by_default.iter().any(|t| t == tool_name(tool)),
                             "exposedName": exposed_name(name, tool_name(tool)),
                         })
                     })
@@ -1419,7 +1409,7 @@ impl Pool {
                      mut config,
                      defaults,
                      tools,
-                     ask_always,
+                     ask_by_default,
                  }| {
                     config.disabled = false;
                     let mut permissions = defaults;
@@ -1435,12 +1425,9 @@ impl Pool {
                             }
                         }
                     }
-                    // An ask-always tool is never Allow, whatever was saved.
-                    for tool in &ask_always {
-                        let p = permissions.entry(tool.clone()).or_insert(Permission::Ask);
-                        if *p == Permission::Allow {
-                            *p = Permission::Ask;
-                        }
+                    // Ask until the person chooses: a saved choice stands.
+                    for tool in &ask_by_default {
+                        permissions.entry(tool.clone()).or_insert(Permission::Ask);
                     }
                     config.tool_permissions = permissions;
                     let cached = saved_server
@@ -1448,18 +1435,25 @@ impl Pool {
                         .and_then(Value::as_array)
                         .cloned()
                         .unwrap_or_default();
-                    (self.app_key(&name), name, config, cached, tools, ask_always)
+                    (
+                        self.app_key(&name),
+                        name,
+                        config,
+                        cached,
+                        tools,
+                        ask_by_default,
+                    )
                 },
             )
             .collect();
         let (connect, close) = {
             let mut entries = self.shared.servers.lock().unwrap();
-            let same = |(key, _, config, _, local, ask_always): &Wanted| {
+            let same = |(key, _, config, _, local, ask_by_default): &Wanted| {
                 entries.get(key).is_some_and(|e| {
                     e.app.is_some()
                         && &e.config == config
                         && &e.local == local
-                        && &e.ask_always == ask_always
+                        && &e.ask_by_default == ask_by_default
                 })
             };
             let kept: Vec<String> = wanted
@@ -1479,14 +1473,14 @@ impl Pool {
                 }
             }
             let mut connect = Vec::new();
-            for (key, name, config, cached, local, ask_always) in wanted {
+            for (key, name, config, cached, local, ask_by_default) in wanted {
                 if kept.contains(&key) {
                     continue;
                 }
                 let mut entry = Entry::new(name.clone(), config, None);
                 entry.app = Some(name);
                 entry.tools = cached;
-                entry.ask_always = ask_always;
+                entry.ask_by_default = ask_by_default;
                 if let Some(tools) = local {
                     entry.local = Some(tools.clone());
                     entry.set_local(tools);
@@ -2008,7 +2002,7 @@ mod tests {
             },
             defaults: defaults.iter().map(|(t, p)| (t.to_string(), *p)).collect(),
             tools: None,
-            ask_always: Vec::new(),
+            ask_by_default: Vec::new(),
         }
     }
 
@@ -2118,18 +2112,18 @@ mod tests {
             },
             defaults: BTreeMap::new(),
             tools: None,
-            ask_always: Vec::new(),
+            ask_by_default: Vec::new(),
         }
     }
 
     // docs/features/microsoft-365/spec.md (FR-7, FR-8; ADR 0030; T1, T3).
-    fn local(tools: Vec<Value>, ask_always: &[&str]) -> AppServer {
+    fn local(tools: Vec<Value>, ask_by_default: &[&str]) -> AppServer {
         AppServer {
             name: "microsoft365".into(),
             config: ServerConfig::default(),
             defaults: BTreeMap::new(),
             tools: Some(tools),
-            ask_always: ask_always.iter().map(|t| t.to_string()).collect(),
+            ask_by_default: ask_by_default.iter().map(|t| t.to_string()).collect(),
         }
     }
 
@@ -2212,37 +2206,31 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn ask_always_tools_never_allow() {
+    async fn ask_by_default_tools_ask_until_allowed() {
         let dir = tempfile::tempdir().unwrap();
         let pool = Pool::new(dir.path().join("mcp.json"), None, || {});
         pool.start().unwrap();
-        // An earlier choice of Allow…
-        pool.set_app_servers(vec![local(local_tools(), &[])]).await;
-        let key = pool.app_key("microsoft365");
-        pool.set_permission(&key, "send_chat_message", Permission::Allow)
-            .unwrap();
-        // …does not survive the tool becoming ask-always.
+        let send = "mcp__microsoft365__send_chat_message";
+        let permission =
+            |pool: &Pool| chat_tool(&pool.chat_tools(None), send).unwrap()["permission"].clone();
+        // Ask until the person chooses (microsoft-365 FR-7)…
         pool.set_app_servers(vec![local(local_tools(), &["send_chat_message"])])
             .await;
-        let tools = pool.chat_tools(None);
-        assert_eq!(
-            chat_tool(&tools, "mcp__microsoft365__send_chat_message").unwrap()["permission"],
-            "ask"
-        );
-        let err = pool
-            .set_permission(&key, "send_chat_message", Permission::Allow)
-            .unwrap_err();
-        assert!(err.contains("always asks"), "{err}");
-        assert_eq!(
-            chat_tool(
-                &pool.chat_tools(None),
-                "mcp__microsoft365__send_chat_message"
-            )
-            .unwrap()["permission"],
-            "ask"
-        );
+        let key = pool.app_key("microsoft365");
+        assert_eq!(permission(&pool), "ask");
+        // …then Allow is taken and kept when the server is set again.
+        pool.set_permission(&key, "send_chat_message", Permission::Allow)
+            .unwrap();
+        assert_eq!(permission(&pool), "allow");
+        pool.set_app_servers(vec![local(local_tools(), &["send_chat_message"])])
+            .await;
+        assert_eq!(permission(&pool), "allow");
         pool.set_permission(&key, "send_chat_message", Permission::Block)
             .unwrap();
+        assert!(
+            chat_tool(&pool.chat_tools(None), send).is_none(),
+            "a blocked tool is not offered"
+        );
         pool.set_permission(&key, "send_chat_message", Permission::Ask)
             .unwrap();
         let snap = pool.snapshot();
@@ -2251,9 +2239,9 @@ mod tests {
             .iter()
             .find(|t| t["name"] == "send_chat_message")
             .unwrap();
-        assert_eq!(send["askAlways"], true);
+        assert_eq!(send["askByDefault"], true);
         let list = tools.iter().find(|t| t["name"] == "list_chats").unwrap();
-        assert_eq!(list["askAlways"], false);
+        assert_eq!(list["askByDefault"], false);
     }
 
     #[tokio::test]

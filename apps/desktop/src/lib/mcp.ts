@@ -25,8 +25,8 @@ export interface ConnectorTool {
   description?: string | null;
   readOnly: boolean;
   permission: ToolPermission;
-  /** Always asks: it acts on the person's behalf, never Allow. */
-  askAlways?: boolean;
+  /** Acts on the person's behalf (sends, writes): Ask until the person chooses. */
+  askByDefault?: boolean;
   /** What chats call it: `mcp__<server>__<tool>`. */
   exposedName: string;
 }

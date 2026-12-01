@@ -223,10 +223,10 @@ pub struct MateSide<'a> {
     pub here: &'a dyn Fn(&str) -> bool,
 }
 
-/// What the calls need before they run (FR-13): reading tools follow their
-/// permission (default Allow) and may be always allowed; a sending tool
-/// asks with Allow once / Deny — for a mate under its Sending on your
-/// behalf setting, in a Harness chat always — and is never always allowed.
+/// What the calls need before they run (FR-13): every tool follows its
+/// permission (default Allow for reading, Ask for sending) and may be always
+/// allowed in a Harness chat. A mate's sending tool follows the mate's
+/// Sending on your behalf setting and is never always allowed for the mate.
 pub fn decide(
     checked: &[Checked],
     permission: &dyn Fn(&str) -> Option<Permission>,
@@ -249,13 +249,9 @@ pub fn decide(
             let here = checked.iter().all(|c| (m.here)(&grant_name(&c.call.slug)));
             grants::plan(read_only, asks, m.sending, for_mate, here)
         }
-        None if !read_only => Plan::Ask {
-            picks: vec![Pick::Once, Pick::Deny],
-            sending: true,
-        },
         None if asks => Plan::Ask {
             picks: vec![Pick::Once, Pick::Mate, Pick::Deny],
-            sending: false,
+            sending: !read_only,
         },
         None => Plan::Run,
     }
@@ -1006,15 +1002,17 @@ mod tests {
                 sending: false
             }
         );
-        // A Harness chat: a sending tool always asks, Allow once or Deny.
-        let allow = |_: &str| Some(Permission::Allow);
+        // A Harness chat: a sending tool follows its permission (Ask by
+        // default) and may be always allowed (FR-13).
         assert_eq!(
-            decide(&send, &allow, None),
+            decide(&send, &none, None),
             Plan::Ask {
-                picks: vec![Pick::Once, Pick::Deny],
+                picks: vec![Pick::Once, Pick::Mate, Pick::Deny],
                 sending: true
             }
         );
+        let allow = |_: &str| Some(Permission::Allow);
+        assert_eq!(decide(&send, &allow, None), Plan::Run);
     }
 
     #[test]
