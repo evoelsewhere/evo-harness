@@ -1,114 +1,39 @@
-//! Lightweight file watching for live reload.
+//! Folder watching for the chat's Office files (`office.rs`).
 //!
-//! Port of the upstream `packages/coding-agent/src/utils/fs-watch.ts`.
-//! uses Node's `fs.watch` with a retry-on-error wrapper to (a) keep the git
-//! footer's branch/status fresh and (b) hot-reload the active theme file.
+//! The operating system reports changes (ReadDirectoryChangesW on Windows,
+//! FSEvents on macOS, inotify on Linux, through `notify`); the tree is walked
+//! only when a change that can matter arrives, so an idle engine costs
+//! nothing. There is no polling: where the system cannot watch a folder,
+//! that chat's folder is not watched and the engine logs why.
 //!
-//! evo watches by polling modification times. That avoids a native watcher
-//! dependency and behaves predictably on every platform (network drives, WSL
-//! mounts, editors that replace files by rename). The retry delay matches
-//! native [`FS_WATCH_RETRY_DELAY_MS`].
+//! Until 2026-12-01 the tree was walked every 0.5 – 2 s, which kept every
+//! idle engine at about a fifth of a core in a large folder.
 
 use std::collections::HashMap;
-use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::path::Path;
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
-/// Native `FS_WATCH_RETRY_DELAY_MS`: how long to wait after a watch error
-/// before retrying.
-pub const FS_WATCH_RETRY_DELAY_MS: u64 = 5_000;
+use notify::event::{AccessKind, AccessMode, ModifyKind};
+use notify::{EventKind, RecursiveMode, Watcher as _};
 
-/// Default poll interval. Short enough to feel immediate, long enough that a
-/// few watched files cost nothing on the main thread.
-pub const DEFAULT_POLL_INTERVAL_MS: u64 = 1_000;
-
-fn mtime(path: &Path) -> Option<SystemTime> {
-    std::fs::metadata(path).ok().and_then(|m| m.modified().ok())
-}
-
-fn snapshot(paths: &[PathBuf]) -> HashMap<PathBuf, Option<SystemTime>> {
-    paths.iter().map(|p| (p.clone(), mtime(p))).collect()
-}
-
-/// A running watch. Dropping it does **not** stop the watch; call
-/// [`WatchHandle::close`] to stop it deterministically (native `closeWatcher`).
+/// A running watch; it ends when closed or dropped.
 pub struct WatchHandle {
-    stop: Arc<AtomicBool>,
-    join: Option<tokio::task::JoinHandle<()>>,
+    join: tokio::task::JoinHandle<()>,
 }
 
 impl WatchHandle {
-    /// Signal the watch to stop and wait for its task to finish.
-    pub fn close(mut self) {
-        self.stop.store(true, Ordering::SeqCst);
-        if let Some(join) = self.join.take() {
-            join.abort();
-        }
-    }
-
-    /// Request stop without joining (useful from a drop path).
-    pub fn request_stop(&self) {
-        self.stop.store(true, Ordering::SeqCst);
+    /// Stop the watch (and the system's watch of the folder) now.
+    pub fn close(self) {
+        self.join.abort();
     }
 }
 
 impl Drop for WatchHandle {
     fn drop(&mut self) {
-        self.stop.store(true, Ordering::SeqCst);
+        self.join.abort();
     }
-}
-
-/// Watch `paths` for mtime changes, invoking `on_change` whenever any watched
-/// path changes (content or existence). Missing paths are tracked too: creating
-/// or deleting a watched path fires `on_change`.
-///
-/// Poll failures are tolerated: the watcher waits [`FS_WATCH_RETRY_DELAY_MS`] and
-/// retries, never panicking (native `watchWithErrorHandler`).
-pub fn watch_paths<F>(paths: Vec<PathBuf>, poll_interval: Duration, on_change: F) -> WatchHandle
-where
-    F: Fn() + Send + Sync + 'static,
-{
-    let stop = Arc::new(AtomicBool::new(false));
-    let stop_task = stop.clone();
-    let join = tokio::spawn(async move {
-        let mut prev = snapshot(&paths);
-        loop {
-            tokio::time::sleep(poll_interval).await;
-            if stop_task.load(Ordering::SeqCst) {
-                break;
-            }
-            let current = match std::panic::catch_unwind(|| snapshot(&paths)) {
-                Ok(snap) => snap,
-                Err(_) => {
-                    // A metadata read blew up; wait the retry delay and try
-                    // again rather than tearing down the watch.
-                    tokio::time::sleep(Duration::from_millis(FS_WATCH_RETRY_DELAY_MS)).await;
-                    continue;
-                }
-            };
-            if current != prev {
-                prev = current;
-                on_change();
-            }
-        }
-    });
-    WatchHandle {
-        stop,
-        join: Some(join),
-    }
-}
-
-/// Convenience for a single path.
-pub fn watch_path<F>(path: PathBuf, on_change: F) -> WatchHandle
-where
-    F: Fn() + Send + Sync + 'static,
-{
-    watch_paths(
-        vec![path],
-        Duration::from_millis(DEFAULT_POLL_INTERVAL_MS),
-        on_change,
-    )
 }
 
 // ── Folder trees ─────────────────────────────────────────────────────────────
@@ -132,6 +57,8 @@ pub struct TreeChange {
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct TreeSnapshot {
     files: HashMap<String, (Option<SystemTime>, u64)>,
+    /// Folders the scan left out (package and build caches), relative paths.
+    skipped: Vec<String>,
     /// The scan stopped at its entry budget; files it did not reach are not
     /// reported as deleted.
     truncated: bool,
@@ -149,11 +76,44 @@ impl TreeSnapshot {
     pub fn contains(&self, path: &str) -> bool {
         self.files.contains_key(path)
     }
+
+    /// Whether `rel` lies where scans never look: a hidden segment, a
+    /// package cache or a build cache the last scan skipped.
+    fn excluded(&self, rel: &str) -> bool {
+        has_hidden_segment(rel)
+            || rel
+                .split('/')
+                .any(|segment| SKIPPED_DIRS.contains(&segment))
+            || self.skipped.iter().any(|dir| within(rel, dir))
+    }
+
+    /// Whether a known file lies under the folder `rel`.
+    fn holds_under(&self, rel: &str) -> bool {
+        self.files
+            .keys()
+            .any(|path| within(path, rel) && path != rel)
+    }
+}
+
+/// Whether `path` is `dir` or lies under it (relative `/` paths).
+fn within(path: &str, dir: &str) -> bool {
+    path.strip_prefix(dir)
+        .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
 }
 
 /// Folders never descended into besides those starting with `.`: package
 /// caches that hold thousands of files and no documents of the person's.
 const SKIPPED_DIRS: &[&str] = &["node_modules"];
+
+/// The file a build cache marks its folder with (the Cache Directory Tagging
+/// convention; Cargo writes one into every `target/`). Such a folder holds
+/// build output, often tens of thousands of files, and no documents.
+const CACHE_TAG: &str = "CACHEDIR.TAG";
+
+/// Whether the scan leaves the folder `name` at `path` out.
+fn skipped_dir(name: &str, path: &Path) -> bool {
+    SKIPPED_DIRS.contains(&name) || path.join(CACHE_TAG).is_file()
+}
 
 /// Whether a relative path has a segment starting with `.` (v3's watch filter).
 pub fn has_hidden_segment(rel: &str) -> bool {
@@ -161,9 +121,9 @@ pub fn has_hidden_segment(rel: &str) -> bool {
         .any(|segment| segment.starts_with('.'))
 }
 
-/// Walk `root` (not following links, skipping hidden folders) and keep the
-/// files whose relative path `accept` takes. At most `max_entries` directory
-/// entries are looked at.
+/// Walk `root` (not following links, skipping hidden folders, package caches
+/// and tagged build caches) and keep the files whose relative path `accept`
+/// takes. At most `max_entries` directory entries are looked at.
 pub fn scan_tree(
     root: &Path,
     accept: &(dyn Fn(&str) -> bool + Send + Sync),
@@ -195,8 +155,11 @@ pub fn scan_tree(
                 continue;
             };
             if kind.is_dir() {
-                if !SKIPPED_DIRS.contains(&name.as_str()) {
-                    stack.push((entry.path(), rel));
+                let path = entry.path();
+                if skipped_dir(&name, &path) {
+                    snapshot.skipped.push(rel);
+                } else {
+                    stack.push((path, rel));
                 }
             } else if kind.is_file() && accept(&rel) {
                 let meta = entry.metadata().ok();
@@ -243,13 +206,10 @@ pub fn diff_trees(before: &TreeSnapshot, after: &TreeSnapshot) -> Vec<TreeChange
     changes
 }
 
-/// How [`watch_tree`] polls.
+/// How [`watch_tree`] settles and scans.
 #[derive(Debug, Clone, Copy)]
 pub struct TreeWatchOptions {
-    /// Time between scans while nothing changes. Raised to four times the
-    /// last scan's duration, so a large tree costs a bounded share of a core.
-    pub poll: Duration,
-    /// A change is reported once two scans this far apart agree (v3's
+    /// A batch is scanned once the changes that matter pause this long (v3's
     /// watcher debounced by 300 ms).
     pub debounce: Duration,
     /// Longest wait for a file that keeps changing before it is reported.
@@ -261,7 +221,6 @@ pub struct TreeWatchOptions {
 impl Default for TreeWatchOptions {
     fn default() -> Self {
         Self {
-            poll: Duration::from_millis(500),
             debounce: Duration::from_millis(300),
             max_settle: Duration::from_secs(10),
             max_entries: 100_000,
@@ -269,82 +228,135 @@ impl Default for TreeWatchOptions {
     }
 }
 
+/// `path` relative to `root` with `/` separators; `None` outside it.
+fn relative(root: &Path, path: &Path) -> Option<String> {
+    let rest = path.strip_prefix(root).ok()?;
+    Some(
+        rest.components()
+            .map(|part| part.as_os_str().to_string_lossy())
+            .collect::<Vec<_>>()
+            .join("/"),
+    )
+}
+
+/// Whether a system report can change what the last scan saw: an accepted
+/// file, a folder that held accepted files, or a folder that appeared or was
+/// renamed (it may bring files with it). Reports inside skipped folders,
+/// such as a build writing `target/`, never do.
+fn matters(
+    report: &notify::Result<notify::Event>,
+    root: &Path,
+    accept: &(dyn Fn(&str) -> bool + Send + Sync),
+    known: &TreeSnapshot,
+) -> bool {
+    let Ok(event) = report else {
+        // The system's watch hit an error (a lost buffer, say): look again.
+        return true;
+    };
+    if event.need_rescan() {
+        return true;
+    }
+    match event.kind {
+        EventKind::Access(AccessKind::Close(AccessMode::Write)) => {}
+        EventKind::Access(_) => return false,
+        _ => {}
+    }
+    let named = matches!(
+        event.kind,
+        EventKind::Create(_) | EventKind::Remove(_) | EventKind::Modify(ModifyKind::Name(_))
+    );
+    event.paths.iter().any(|path| {
+        let Some(rel) = relative(root, path) else {
+            return true;
+        };
+        if rel.is_empty() {
+            return true;
+        }
+        if known.excluded(&rel) {
+            return false;
+        }
+        accept(&rel) || (named && (known.holds_under(&rel) || path.is_dir()))
+    })
+}
+
 /// Watch the files under `root` that `accept` takes and call `on_change` with
 /// each settled batch of changes. The first scan is the baseline (no call).
+/// `None` when the system cannot watch `root` (logged).
 pub fn watch_tree<A, F, Fut>(
     root: PathBuf,
     accept: A,
     options: TreeWatchOptions,
     on_change: F,
-) -> WatchHandle
+) -> Option<WatchHandle>
 where
     A: Fn(&str) -> bool + Send + Sync + 'static,
     F: Fn(Vec<TreeChange>) -> Fut + Send + Sync + 'static,
     Fut: std::future::Future<Output = ()> + Send,
 {
-    let stop = Arc::new(AtomicBool::new(false));
-    let stop_task = stop.clone();
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+    let mut watcher = match notify::recommended_watcher(move |report| {
+        let _ = tx.send(report);
+    }) {
+        Ok(watcher) => watcher,
+        Err(error) => {
+            tracing::warn!(root = %root.display(), %error, "folder_watch_unavailable");
+            return None;
+        }
+    };
+    if let Err(error) = watcher.watch(&root, RecursiveMode::Recursive) {
+        tracing::warn!(root = %root.display(), %error, "folder_watch_unavailable");
+        return None;
+    }
     let accept: Arc<dyn Fn(&str) -> bool + Send + Sync> = Arc::new(accept);
     let join = tokio::spawn(async move {
+        // The system's watch lives as long as this task.
+        let _watcher = watcher;
         let scan = |accept: Arc<dyn Fn(&str) -> bool + Send + Sync>, root: PathBuf| async move {
-            let started = std::time::Instant::now();
-            let snapshot = tokio::task::spawn_blocking(move || {
-                scan_tree(&root, &*accept, options.max_entries)
-            })
-            .await;
-            (snapshot.ok(), started.elapsed())
+            tokio::task::spawn_blocking(move || scan_tree(&root, &*accept, options.max_entries))
+                .await
+                .ok()
         };
-        let (mut prev, mut cost) = match scan(accept.clone(), root.clone()).await {
-            (Some(snapshot), cost) => (snapshot, cost),
-            (None, cost) => (TreeSnapshot::default(), cost),
-        };
-        loop {
-            tokio::time::sleep(options.poll.max(cost * 4)).await;
-            if stop_task.load(Ordering::SeqCst) {
-                break;
+        let mut known = scan(accept.clone(), root.clone()).await.unwrap_or_default();
+        while let Some(report) = rx.recv().await {
+            if !matters(&report, &root, &*accept, &known) {
+                continue;
             }
-            let (Some(next), elapsed) = scan(accept.clone(), root.clone()).await else {
-                tokio::time::sleep(Duration::from_millis(FS_WATCH_RETRY_DELAY_MS)).await;
+            // Settle: wait until the changes that matter pause, so a file
+            // being written is read once it is whole.
+            let started = tokio::time::Instant::now();
+            let mut quiet = started + options.debounce;
+            loop {
+                let deadline = quiet.min(started + options.max_settle);
+                tokio::select! {
+                    next = rx.recv() => match next {
+                        Some(report) => {
+                            if matters(&report, &root, &*accept, &known) {
+                                quiet = tokio::time::Instant::now() + options.debounce;
+                            }
+                        }
+                        None => return,
+                    },
+                    _ = tokio::time::sleep_until(deadline) => break,
+                }
+            }
+            let Some(next) = scan(accept.clone(), root.clone()).await else {
                 continue;
             };
-            cost = elapsed;
-            if diff_trees(&prev, &next).is_empty() {
-                continue;
-            }
-            // Settle: wait until a file being written stops changing.
-            let mut latest = next;
-            let settle_started = std::time::Instant::now();
-            loop {
-                tokio::time::sleep(options.debounce).await;
-                if stop_task.load(Ordering::SeqCst) {
-                    return;
-                }
-                let (Some(again), _) = scan(accept.clone(), root.clone()).await else {
-                    break;
-                };
-                let stable = again == latest;
-                latest = again;
-                if stable || settle_started.elapsed() >= options.max_settle {
-                    break;
-                }
-            }
-            let changes = diff_trees(&prev, &latest);
-            prev = latest;
+            let changes = diff_trees(&known, &next);
+            known = next;
             if !changes.is_empty() {
                 on_change(changes).await;
             }
         }
     });
-    WatchHandle {
-        stop,
-        join: Some(join),
-    }
+    Some(WatchHandle { join })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::atomic::AtomicUsize;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::Mutex;
 
     fn office(rel: &str) -> bool {
         rel.ends_with(".pptx")
@@ -397,82 +409,162 @@ mod tests {
     }
 
     #[test]
-    fn tree_watch_reports_a_settled_change_once() {
+    fn tree_scans_skip_tagged_cache_folders() {
+        // A Rust `target/` holds tens of thousands of files and a
+        // CACHEDIR.TAG; walking it kept each idle engine busy.
         let dir = tempfile::tempdir().unwrap();
-        let root = dir.path().to_path_buf();
-        let rt = tokio::runtime::Builder::new_multi_thread()
+        let root = dir.path();
+        std::fs::create_dir_all(root.join("target/debug/deps")).unwrap();
+        std::fs::write(
+            root.join("target/CACHEDIR.TAG"),
+            "Signature: 8a477f597d28d172789f06886806bc55\n",
+        )
+        .unwrap();
+        std::fs::write(root.join("target/debug/deps/x.pptx"), "1").unwrap();
+        // A folder of the person's that happens to be named `target` stays.
+        std::fs::create_dir_all(root.join("sub/target")).unwrap();
+        std::fs::write(root.join("sub/target/plan.pptx"), "1").unwrap();
+        let snapshot = scan_tree(root, &office, 1000);
+        assert!(!snapshot.contains("target/debug/deps/x.pptx"));
+        assert!(snapshot.contains("sub/target/plan.pptx"));
+        assert_eq!(snapshot.len(), 1);
+        assert!(snapshot.excluded("target/debug/deps/x.pptx"));
+        assert!(!snapshot.excluded("sub/target/plan.pptx"));
+        assert!(!snapshot.excluded("targets/a.pptx"));
+    }
+
+    /// A watch of `root` whose batches land in the returned list; `scans`
+    /// counts the walks (one `notes.txt` check per walk).
+    struct Probe {
+        batches: Arc<Mutex<Vec<Vec<TreeChange>>>>,
+        scans: Arc<AtomicUsize>,
+        handle: WatchHandle,
+    }
+
+    fn probe(root: &Path) -> Probe {
+        let batches = Arc::new(Mutex::new(Vec::new()));
+        let scans = Arc::new(AtomicUsize::new(0));
+        let (sink, counter) = (batches.clone(), scans.clone());
+        let options = TreeWatchOptions {
+            debounce: Duration::from_millis(80),
+            ..TreeWatchOptions::default()
+        };
+        let accept = move |rel: &str| {
+            if rel == "notes.txt" {
+                counter.fetch_add(1, Ordering::SeqCst);
+            }
+            office(rel)
+        };
+        let handle = watch_tree(root.to_path_buf(), accept, options, move |changes| {
+            let sink = sink.clone();
+            async move { sink.lock().unwrap().push(changes) }
+        })
+        .expect("the system watches a temporary folder");
+        Probe {
+            batches,
+            scans,
+            handle,
+        }
+    }
+
+    /// Wait (up to 5 s) until `probe` has `count` batches.
+    async fn batches(probe: &Probe, count: usize) -> Vec<Vec<TreeChange>> {
+        for _ in 0..100 {
+            if probe.batches.lock().unwrap().len() >= count {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        probe.batches.lock().unwrap().clone()
+    }
+
+    fn added(path: &str) -> TreeChange {
+        TreeChange {
+            kind: TreeChangeKind::Added,
+            path: path.into(),
+        }
+    }
+
+    fn runtime() -> tokio::runtime::Runtime {
+        tokio::runtime::Builder::new_multi_thread()
             .worker_threads(2)
             .enable_time()
             .build()
-            .unwrap();
-        let batches = Arc::new(std::sync::Mutex::new(Vec::new()));
-        rt.block_on(async {
-            let sink = batches.clone();
-            let options = TreeWatchOptions {
-                poll: Duration::from_millis(30),
-                debounce: Duration::from_millis(60),
-                ..TreeWatchOptions::default()
-            };
-            let handle = watch_tree(root.clone(), office, options, move |changes| {
-                let sink = sink.clone();
-                async move { sink.lock().unwrap().push(changes) }
-            });
-            tokio::time::sleep(Duration::from_millis(100)).await;
+            .unwrap()
+    }
+
+    #[test]
+    fn tree_watch_reports_a_settled_change_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().to_path_buf();
+        runtime().block_on(async {
+            let probe = probe(&root);
+            tokio::time::sleep(Duration::from_millis(150)).await;
             std::fs::write(root.join("deck.pptx"), "1").unwrap();
+            std::fs::write(root.join("deck.pptx"), "12").unwrap();
             std::fs::write(root.join("skip.txt"), "1").unwrap();
-            tokio::time::sleep(Duration::from_millis(400)).await;
-            handle.close();
+            let seen = batches(&probe, 1).await;
+            tokio::time::sleep(Duration::from_millis(300)).await;
+            assert_eq!(seen, vec![vec![added("deck.pptx")]]);
+            assert_eq!(probe.batches.lock().unwrap().len(), 1);
+            probe.handle.close();
         });
-        let batches = batches.lock().unwrap();
-        assert_eq!(
-            *batches,
-            vec![vec![TreeChange {
-                kind: TreeChangeKind::Added,
-                path: "deck.pptx".into()
-            }]]
-        );
     }
 
     #[test]
-    fn detects_content_change() {
+    fn an_idle_tree_and_a_busy_build_cache_cost_no_scans() {
         let dir = tempfile::tempdir().unwrap();
-        let file = dir.path().join("theme.json");
-        std::fs::write(&file, "a").unwrap();
-
-        let hits = Arc::new(AtomicUsize::new(0));
-        let hits_task = hits.clone();
-        let rt = tokio::runtime::Builder::new_current_thread()
-            .enable_time()
-            .build()
-            .unwrap();
-        rt.block_on(async {
-            let handle = watch_paths(vec![file.clone()], Duration::from_millis(20), move || {
-                hits_task.fetch_add(1, Ordering::SeqCst);
-            });
-            tokio::time::sleep(Duration::from_millis(60)).await;
-            std::fs::write(&file, "bb").unwrap();
-            // mtime resolution: ensure a visible change.
-            tokio::time::sleep(Duration::from_millis(120)).await;
-            handle.close();
+        let root = dir.path().to_path_buf();
+        std::fs::write(root.join("notes.txt"), "1").unwrap();
+        std::fs::create_dir_all(root.join("target/debug")).unwrap();
+        std::fs::write(root.join("target/CACHEDIR.TAG"), "Signature: x\n").unwrap();
+        runtime().block_on(async {
+            let probe = probe(&root);
+            tokio::time::sleep(Duration::from_millis(600)).await;
+            // The baseline walk only: no polling while nothing changes.
+            assert_eq!(probe.scans.load(Ordering::SeqCst), 1);
+            // A build writing its cache, Office-looking files included.
+            for n in 0..50 {
+                std::fs::write(root.join(format!("target/debug/out{n}.o")), "1").unwrap();
+            }
+            std::fs::write(root.join("target/debug/fake.pptx"), "1").unwrap();
+            tokio::time::sleep(Duration::from_millis(600)).await;
+            assert_eq!(probe.scans.load(Ordering::SeqCst), 1);
+            assert!(probe.batches.lock().unwrap().is_empty());
+            // A real change is still seen.
+            std::fs::write(root.join("deck.pptx"), "1").unwrap();
+            assert_eq!(batches(&probe, 1).await, vec![vec![added("deck.pptx")]]);
+            assert_eq!(probe.scans.load(Ordering::SeqCst), 2);
+            probe.handle.close();
         });
-        assert!(
-            hits.load(Ordering::SeqCst) >= 1,
-            "expected at least one change"
-        );
     }
 
     #[test]
-    fn close_stops_watch() {
+    fn folders_moved_in_or_removed_are_seen() {
+        let outside = tempfile::tempdir().unwrap();
         let dir = tempfile::tempdir().unwrap();
-        let file = dir.path().join("f");
-        std::fs::write(&file, "x").unwrap();
-        let rt = tokio::runtime::Builder::new_current_thread()
-            .enable_time()
-            .build()
-            .unwrap();
-        rt.block_on(async {
-            let handle = watch_path(file, || {});
-            handle.close();
+        let root = dir.path().to_path_buf();
+        std::fs::create_dir_all(outside.path().join("pack/inner")).unwrap();
+        std::fs::write(outside.path().join("pack/inner/deck.pptx"), "1").unwrap();
+        runtime().block_on(async {
+            let probe = probe(&root);
+            tokio::time::sleep(Duration::from_millis(150)).await;
+            // Same volume (both in the temp folder): a rename, no per-file events.
+            std::fs::rename(outside.path().join("pack"), root.join("pack")).unwrap();
+            assert_eq!(
+                batches(&probe, 1).await,
+                vec![vec![added("pack/inner/deck.pptx")]]
+            );
+            std::fs::remove_dir_all(root.join("pack")).unwrap();
+            let seen = batches(&probe, 2).await;
+            assert_eq!(
+                seen.get(1),
+                Some(&vec![TreeChange {
+                    kind: TreeChangeKind::Deleted,
+                    path: "pack/inner/deck.pptx".into()
+                }])
+            );
+            probe.handle.close();
         });
     }
 }

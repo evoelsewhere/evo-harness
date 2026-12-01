@@ -42,7 +42,7 @@ open decisions are settled.
 | The code intelligence catalog installs with npm, `go install`, rustup, `dotnet tool`, `gem` and GitHub releases. That covers rust-analyzer, scip-typescript, scip-python, scip-go, scip-dotnet, scip-ruby and scip-clang; scip-java (coursier, JVM), scip-dart (`dart pub global activate`) and scip-php (composer) need new install kinds | `crates/evo-lsp/src/catalog.rs` (`Install`) |
 | Project trust exists per folder (`TrustDecision`, kept in `.evo/trust.json`) | `crates/evo-engine/src/trust.rs` |
 | This repository has about 1,200 source files (`.rs`, `.ts`, `.tsx`, `.js`, `.py`, `.go`) | `git ls-files` |
-| File changes are watched by polling modification times (no native watcher) | `crates/evo-engine/src/fs_watch.rs` |
+| File changes are watched with the system's change reports (`notify`; no polling since 2026-12-01) | `crates/evo-engine/src/fs_watch.rs` |
 | A C compiler is already part of the build (`cc` for QuickJS) | `crates/evo-engine/Cargo.toml` (`rquickjs`) |
 | Evo is Apache-2.0; MIT and Apache-2.0 code can be reused with attribution | `LICENSE`, `NOTICE` |
 | Experimental features live under **Settings → Experimental**, off by default, reaching engines live | `apps/desktop/src/features/settings/sections/experimental-settings.tsx` |

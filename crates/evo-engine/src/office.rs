@@ -501,46 +501,39 @@ pub(crate) fn watch_office_files(
     }
     let root = chat.cwd.clone();
     let options = crate::fs_watch::TreeWatchOptions::default();
-    Some(crate::fs_watch::watch_tree(
-        root,
-        is_office_change,
-        options,
-        move |changes| {
-            let (chat, out) = (chat.clone(), out.clone());
-            async move {
-                let event = wire::OfficeFileChanged {
-                    changes: changes
-                        .iter()
-                        .map(|change| wire::OfficeFileChange {
-                            kind: match change.kind {
-                                crate::fs_watch::TreeChangeKind::Added => {
-                                    wire::OfficeChangeKind::Added
-                                }
-                                crate::fs_watch::TreeChangeKind::Modified => {
-                                    wire::OfficeChangeKind::Modified
-                                }
-                                crate::fs_watch::TreeChangeKind::Deleted => {
-                                    wire::OfficeChangeKind::Deleted
-                                }
-                            },
-                            path: change.path.clone(),
-                        })
-                        .collect(),
-                };
-                if let Ok(value) = serde_json::to_value(&event) {
-                    crate::rpc::writer::write_line(&out, &value).await;
-                }
-                let saved: Vec<String> = changes
-                    .into_iter()
-                    .filter(|c| c.kind != crate::fs_watch::TreeChangeKind::Deleted)
-                    .map(|c| c.path)
-                    .collect();
-                if !saved.is_empty() {
-                    let _ = tokio::task::spawn_blocking(move || record_saves(&chat, &saved)).await;
-                }
+    crate::fs_watch::watch_tree(root, is_office_change, options, move |changes| {
+        let (chat, out) = (chat.clone(), out.clone());
+        async move {
+            let event = wire::OfficeFileChanged {
+                changes: changes
+                    .iter()
+                    .map(|change| wire::OfficeFileChange {
+                        kind: match change.kind {
+                            crate::fs_watch::TreeChangeKind::Added => wire::OfficeChangeKind::Added,
+                            crate::fs_watch::TreeChangeKind::Modified => {
+                                wire::OfficeChangeKind::Modified
+                            }
+                            crate::fs_watch::TreeChangeKind::Deleted => {
+                                wire::OfficeChangeKind::Deleted
+                            }
+                        },
+                        path: change.path.clone(),
+                    })
+                    .collect(),
+            };
+            if let Ok(value) = serde_json::to_value(&event) {
+                crate::rpc::writer::write_line(&out, &value).await;
             }
-        },
-    ))
+            let saved: Vec<String> = changes
+                .into_iter()
+                .filter(|c| c.kind != crate::fs_watch::TreeChangeKind::Deleted)
+                .map(|c| c.path)
+                .collect();
+            if !saved.is_empty() {
+                let _ = tokio::task::spawn_blocking(move || record_saves(&chat, &saved)).await;
+            }
+        }
+    })
 }
 
 /// Record settled saves as versions.

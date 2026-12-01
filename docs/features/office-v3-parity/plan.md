@@ -213,8 +213,15 @@ stays in the Files preview.
 - **Live build**: plans are stamped with `EVO_CHAT_ID` (from `office::shell_env`); the scripts
   keep other custom document properties (v3 dropped them). Versions skip a live file only for the
   chat's own engine (one engine per chat).
-- **Events**: the engine polls the chat folder (no native watcher): 500 ms scans, 300 ms settle,
-  dot segments, `~$` and `node_modules` skipped.
+- **Events**: the engine watches the chat folder with the system's change reports
+  (`notify`: ReadDirectoryChangesW, FSEvents, inotify) and walks it only when a report can
+  matter (an Office file, a folder that held one, a folder created or renamed), after the
+  reports pause 300 ms (at most 10 s). Dot segments, `~$`, `node_modules` and folders holding a
+  `CACHEDIR.TAG` (Cargo's `target/`) are skipped, and reports inside them ignored. There is no
+  polling: a folder the system cannot watch is not watched (logged as
+  `folder_watch_unavailable`). Until 2026-12-01 the engine polled instead (500 ms – 2 s walks,
+  build caches included), which kept every idle engine at about a fifth of a core in a large
+  folder and made the desktop sluggish with several chats open.
 - **Widgets**: `sandbox="allow-scripts"` only (v3 also had `allow-same-origin`), theme
   variables posted in; no streamed `widget_delta`. Until 2026-11-25 the document was a `data:`
   URL; it inherited the app's CSP, so in release builds no widget script ran (debug builds load

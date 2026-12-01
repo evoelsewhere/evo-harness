@@ -63,6 +63,9 @@ evo-store = { workspace = true }
 # The code tool's interpreter: QuickJS with no std modules (ADR 0025,
 # docs/features/code-mode/plan.md).
 rquickjs = { version = "0.14", default-features = false, features = ["std"] }
+# The system's folder change reports for the Office watcher (fs_watch.rs):
+# ReadDirectoryChangesW, FSEvents, inotify. No polling.
+notify = "8.2.2"
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.59", features = [
