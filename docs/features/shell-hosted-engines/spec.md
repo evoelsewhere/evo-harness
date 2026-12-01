@@ -5,7 +5,7 @@
 | Status | Implemented |
 | Area | desktop shell · desktop UI · engine · protocol |
 | Created | 2026-11-11 |
-| Updated | 2026-11-11 |
+| Updated | 2026-12-01 |
 | Plan | [plan.md](plan.md) |
 | Tasks | [tasks.md](tasks.md) |
 | Related | [Session mesh protocol](../session-mesh-protocol/spec.md), [Subagents and nested sessions](../subagents-and-nested-sessions/spec.md), [Memory and the Scheduler](../memory-and-scheduler/spec.md), [Approval modes](../approval-modes/spec.md), [Nested sessions: roles, limits and mail](../session-roles-and-mail/spec.md), ADR [0018](../../architecture/decisions/0018-the-shell-hosts-engines-windows-attach.md) |
@@ -110,9 +110,9 @@ Acceptance scenarios:
   and rebuilds its view, including open questions and running agents.
 - An engine dies repeatedly. The shell restarts it at most 3 times in
   2 minutes for pending work, then leaves it stopped and notifies.
-- Too many idle engines. Engines with no work and no viewer are stopped,
-  oldest first, beyond the idle limit. Engines with work are never stopped
-  by this.
+- Idle engines. Engines with no work and no viewer are stopped once
+  unused for 10 minutes, and at once, oldest first, beyond the idle limit.
+  Engines with work are never stopped by this.
 - The person quits from the tray while work runs. Quit asks once ("3 chats
   are working. Quit anyway?") (FR-11).
 - The tray is off and the person closes the last window while work runs.
@@ -132,7 +132,7 @@ Acceptance scenarios:
 | --- | --- | --- |
 | FR-1 | The shell starts a chat's engine whenever the chat has work or a window asks for it, and gives it the same setup a window gives today: folder (worktree, workspace or home), flags, model, the session tools, app tools and connector tools. An engine started by the shell is indistinguishable from one started for a window. | Given a nested session started with no window open, then it runs with the session, browser, terminal and connector tools it would have had in a window. |
 | FR-2 | Windows attach to and detach from engines. Closing a window or reloading it detaches; it never stops an engine that has work. Attaching shows the chat as it is: running turn, running agents, open questions. | Given a chat window with a running turn, when it is closed, then the turn finishes and is recorded. |
-| FR-3 | "Work" is a running turn, running subagents, mail or notes waiting for the chat, a prompt waiting to be sent (scheduled run, a started session's brief) or an open question. An engine without work and without viewers is stopped after it settles, beyond an idle limit of 4 engines counted over the whole app, oldest first. | Given five idle engines with no viewers and a limit of 4, then the oldest is stopped; a chat with a running background agent is never stopped. |
+| FR-3 | "Work" is a running turn, running subagents, mail or notes waiting for the chat, a prompt waiting to be sent (scheduled run, a started session's brief) or an open question. An engine without work and without viewers is stopped after it settles once it has not been used for 10 minutes (the shell checks every minute), and at once beyond an idle limit of 2 engines counted over the whole app, oldest first. Used means shown, started, a run settled or a wake sent. | Given three idle engines with no viewers and a limit of 2, then the oldest is stopped; given one idle engine unused for 10 minutes, then it is stopped; a chat with a running background agent is never stopped. |
 | FR-4 | The hub's requests for a host (mesh FR-21 – FR-24) are answered by the shell, with no window: new nested sessions start, mail and notes are delivered, an exited engine with pending mail is restarted at most 3 times in 2 minutes, and at app start every chat with undelivered mail is hosted. | Given mail for a stopped child and no window, when it is sent, then the child's engine starts and gets it. |
 | FR-5 | Wakes for notes, background reports and mail (subagents FR-19, mesh FR-28) are decided by the shell with the same guard rails: a 2 s window that gathers notes, no wake while a draft is in the chat's composer or a question is open, at most 5 automated wakes in a row, never an archived chat. Windows tell the shell about drafts. | Given an idle parent with no window, when a child finishes a turn, then the parent is woken once. |
 | FR-6 | Each finished turn is recorded by the shell: turn count, cost (subagents included), tokens, preview, model, unread and last activity, whether or not a window watched it. A turn no window showed is unread. | Given a nested session that ran three turns with no window, when the person opens Evo, then its row shows three turns, their cost and unread. |
@@ -191,3 +191,6 @@ None.
   tasks section 2). The tray's own menu and Quit, the settings fan-out to an
   engine no window holds and the local-storage import were checked by unit
   tests only.
+- 2026-12-01 — FR-3: idle engines stop after 10 minutes unused, and the
+  idle limit is 2 (was 4, with no time limit). Each idle engine held
+  30 – 50 MB and, in a large folder, CPU (T42).

@@ -4,7 +4,7 @@
 | --- | --- |
 | Spec | [spec.md](spec.md) |
 | Tasks | [tasks.md](tasks.md) |
-| Updated | 2026-11-11 |
+| Updated | 2026-12-01 |
 | ADD sections | [4. Process view](../../architecture/README.md#4-process-view), [6. Runtime view](../../architecture/README.md#6-runtime-view), [9. Cross-cutting concepts](../../architecture/README.md#9-cross-cutting-concepts), [12. Risks and technical debt](../../architecture/README.md#12-risks-and-technical-debt) |
 | ADRs | [0018 The shell hosts engines; windows attach to them as viewers](../../architecture/decisions/0018-the-shell-hosts-engines-windows-attach.md), [0003](../../architecture/decisions/0003-engine-runs-as-a-child-process-per-chat.md), [0014](../../architecture/decisions/0014-agent-tools-by-layer.md), [0016](../../architecture/decisions/0016-memory-indexing-runs-in-a-short-lived-engine-process.md) |
 
@@ -288,10 +288,12 @@ the transcript from `get_messages`.
 - the hub holds mail or a prompt for it
 - it has an open question
 
-After each `agent_settled` and each `engine_detach`, trim runs. It takes the
-chats with no work and no viewer, sorts them by last activity, and keeps the
-newest 4. The rest stop (`stop_process`), which is not the person's
-`engine_stop`.
+After each `agent_settled` and each `engine_detach`, and every minute, trim
+runs. It takes the chats with no work and no viewer, stops those unused for
+10 minutes (`IDLE_TIMEOUT`), sorts the rest by last activity and keeps the
+newest 2. The others stop (`stop_process`), which is not the person's
+`engine_stop`. (Until 2026-12-01: the newest 4, with no time limit and no
+minute timer.)
 
 **Restart limiter (FR-4).** On exit with pending work, `ensure(chat,
 restart)` runs if the chat had fewer than 3 restarts in the last 120 s.
@@ -464,7 +466,8 @@ records.
 | `system.tray` | bool | `true` | `app_settings` (existing) | live; with it off, closing the last window asks when work runs |
 | `mesh.autoStartSessions` | bool | `false` | `app_settings` (moved) | live |
 | `connectors.chatOff` | object | `{}` | `app_settings` (moved) | next tool set-up of that chat |
-| idle engines kept | — | 4 | constant `IDLE_ENGINES` in `supervisor.rs` | — |
+| idle engines kept | — | 2 | constant `IDLE_ENGINES` in `supervisor.rs` | — |
+| idle engine lifetime | — | 10 min | constant `IDLE_TIMEOUT` in `supervisor.rs`, checked every minute (`TRIM_EVERY`) | — |
 
 The UI is unchanged: **Settings → Sandbox** (start sessions without asking),
 the connector menu in the composer, and **Settings → General** (tray).

@@ -29,9 +29,10 @@
 //! and a closed window shows none. Closing or reloading a window never
 //! stops an engine. A chat has work while a run is active, one of its
 //! agents works, reports or mail wait for it, or a question is open
-//! ([`questions`]). Engines with no work and no viewer are stopped after a
-//! run settles or a window lets go, beyond [`IDLE_ENGINES`] over the whole
-//! app, least recently used first (FR-3). The shell announces questions and
+//! ([`questions`]). Engines with no work and no viewer are stopped once
+//! unused for [`IDLE_TIMEOUT`], and beyond [`IDLE_ENGINES`] over the whole
+//! app, least recently used first; the trim runs after a run settles, when a
+//! window lets go and every [`TRIM_EVERY`] (FR-3). The shell announces questions and
 //! the ends of runs in chats no focused window shows ([`notices`], FR-9,
 //! FR-10); it never answers a question.
 //!
@@ -89,11 +90,19 @@ pub const RESTARTS: usize = 3;
 /// See [`RESTARTS`].
 pub const RESTART_WINDOW: Duration = Duration::from_secs(120);
 /// Engines kept running with no work and no viewer, over the whole app (FR-3).
-pub const IDLE_ENGINES: usize = 4;
+/// Each holds 30 – 50 MB; reopening a stopped chat takes 1 – 2 s.
+pub const IDLE_ENGINES: usize = 2;
 /// An engine used or set up this recently is not stopped as idle yet: a
 /// window may be about to send it a prompt (a scheduled task's first prompt,
 /// an automated wake) that the shell does not see coming.
 pub const IDLE_GRACE: Duration = Duration::from_secs(10);
+/// An engine with no work and no viewer, unused this long, is stopped
+/// whatever the limit (FR-3). Longer than a provider's prompt cache keeps a
+/// prefix (about 5 minutes), so stopping it costs no cache hit.
+pub const IDLE_TIMEOUT: Duration = Duration::from_secs(10 * 60);
+/// How often the trim runs by itself, so [`IDLE_TIMEOUT`] applies when no
+/// run settles and no window lets go.
+pub const TRIM_EVERY: Duration = Duration::from_secs(60);
 /// Connector changes come in bursts (a server connecting): tools are set up
 /// again once the burst is over.
 const CONNECTORS_SETTLE: Duration = Duration::from_millis(300);
@@ -1097,9 +1106,10 @@ impl EngineSupervisor {
         }
     }
 
-    /// Stop the engines with no work and no viewer beyond the newest
-    /// [`IDLE_ENGINES`], over the whole app (FR-3). Engines starting, or used
-    /// within [`IDLE_GRACE`] of `now`, are left for a later pass.
+    /// Stop the engines with no work and no viewer that went unused for
+    /// [`IDLE_TIMEOUT`], then those beyond the newest [`IDLE_ENGINES`], over
+    /// the whole app (FR-3). Engines starting, or used within [`IDLE_GRACE`]
+    /// of `now`, are left for a later pass.
     pub async fn trim<H: Host>(&self, host: &H, now: Instant) {
         let _gate = self.gate.lock().await;
         let ready: Vec<(String, u64)> = self
@@ -1108,19 +1118,35 @@ impl EngineSupervisor {
             .filter(|(_, hosted)| hosted.status == Status::Ready)
             .map(|(chat, hosted)| (chat.clone(), hosted.generation))
             .collect();
+        let mut expired = Vec::new();
         let mut idle = Vec::new();
         for (chat, generation) in ready {
             if self.has_viewer(&chat) || self.working(host, &chat) {
                 continue;
             }
             let (used, used_at) = self.follow(&chat, |follow| (follow.used, follow.used_at));
-            if used_at.is_some_and(|at| now.saturating_duration_since(at) < IDLE_GRACE) {
+            let unused = used_at.map(|at| now.saturating_duration_since(at));
+            if unused.is_some_and(|unused| unused < IDLE_GRACE) {
                 continue;
             }
-            idle.push((used, chat, generation));
+            if unused.is_some_and(|unused| unused >= IDLE_TIMEOUT) {
+                expired.push((used, chat, generation));
+            } else {
+                idle.push((used, chat, generation));
+            }
         }
-        idle.sort_by(|a, b| b.0.cmp(&a.0));
-        for (_, chat, generation) in idle.into_iter().skip(IDLE_ENGINES) {
+        // Oldest first among the expired; newest first among the rest, which
+        // keeps the newest within the limit.
+        expired.sort_by_key(|(used, ..)| *used);
+        idle.sort_by_key(|(used, ..)| std::cmp::Reverse(*used));
+        let expired = expired
+            .into_iter()
+            .map(|(_, chat, generation)| (chat, generation, "engine stopped: no work and no window for 10 minutes"));
+        let beyond = idle
+            .into_iter()
+            .skip(IDLE_ENGINES)
+            .map(|(_, chat, generation)| (chat, generation, "engine stopped: no work and no window, beyond the idle limit"));
+        for (chat, generation, why) in expired.chain(beyond) {
             if self.with_record(&chat, generation, |_| ()).is_none() {
                 continue;
             }
@@ -1128,7 +1154,7 @@ impl EngineSupervisor {
             self.rpc.fail_chat(&chat, "engine stopped");
             self.follow(&chat, Follow::engine_gone);
             host.stop(&chat).await;
-            host.log(&chat, "info", "engine stopped: no work and no window, beyond the idle limit".to_string());
+            host.log(&chat, "info", why.to_string());
             host.state(&chat, generation, "stopped", Some(Reason::Idle), false);
         }
     }
@@ -1655,6 +1681,19 @@ pub fn restart_for_mail(app: &AppHandle, chat: String) {
 pub fn setup(app: &AppHandle) {
     // The connectors switched off per chat, for every chat's tools (FR-8).
     crate::agent_tools::mcp::load_switches(app);
+    // Idle engines stop after IDLE_TIMEOUT even when no run settles and no
+    // window lets go (FR-3).
+    let ticker = app.clone();
+    tauri::async_runtime::spawn(async move {
+        let mut every = tokio::time::interval(TRIM_EVERY);
+        every.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        // The first tick is at once: the start has its own engines to set up.
+        every.tick().await;
+        loop {
+            every.tick().await;
+            ticker.state::<EngineSupervisor>().trim(&AppHost(ticker.clone()), Instant::now()).await;
+        }
+    });
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
         let pending = app.state::<Db>().with(|conn| evo_store::mail::chats_with_pending_mail(conn)).unwrap_or_default();
@@ -2266,9 +2305,9 @@ pub(crate) mod tests {
         })
     }
 
-    /// Well after every engine's grace.
+    /// Past every engine's grace, well within the idle timeout.
     fn later() -> Instant {
-        Instant::now() + Duration::from_secs(3600)
+        Instant::now() + Duration::from_secs(60)
     }
 
     #[test]
@@ -2332,8 +2371,8 @@ pub(crate) mod tests {
     }
 
     #[tokio::test]
-    async fn the_trim_keeps_the_newest_four_idle_engines_and_never_one_with_work_or_a_viewer() {
-        let chats = ["a", "b", "c", "d", "e", "f", "g"];
+    async fn the_trim_keeps_the_newest_two_idle_engines_and_never_one_with_work_or_a_viewer() {
+        let chats = ["a", "b", "c", "d", "e"];
         let mut fake = Fake::default();
         for chat in chats {
             fake = fake.with_row(chat, top(None));
@@ -2349,16 +2388,16 @@ pub(crate) mod tests {
         // Just used: none is stopped yet.
         supervisor.trim(&fake, Instant::now()).await;
         assert!(fake.lines("stop").is_empty(), "{:?}", fake.log());
-        // Five idle (c – g): the oldest goes.
+        // Three idle (c – e): the oldest goes.
         supervisor.trim(&fake, later()).await;
         assert_eq!(fake.lines("stop"), ["stop c"]);
         assert_eq!(fake.lines("state c").last().unwrap(), &format!("state c {} stopped idle", generations["c"]));
         assert_eq!(supervisor.attach_state(&fake, "c").status, "stopped");
-        // Four idle are kept.
+        // Two idle are kept.
         supervisor.trim(&fake, later()).await;
         assert_eq!(fake.lines("stop").len(), 1);
         // The window shows `a` now and its agent finished: `b` is idle again
-        // (just left, so the newest); of b, d – g the oldest, `d`, goes.
+        // (just left, so the newest); of b, d, e the oldest, `d`, goes.
         supervisor.attach("main", "a", Instant::now());
         supervisor.follow_line(&fake, "a", generations["a"], &node_state(4, "s_a/a_1", "agent", "settled", &[]), 1);
         supervisor.trim(&fake, later()).await;
@@ -2367,7 +2406,7 @@ pub(crate) mod tests {
 
     #[tokio::test]
     async fn a_chat_with_a_running_background_agent_is_never_stopped() {
-        let chats = ["old", "b", "c", "d", "e", "f"];
+        let chats = ["old", "b", "c", "d"];
         let mut fake = Fake::default();
         for chat in chats {
             fake = fake.with_row(chat, top(None));
@@ -2381,8 +2420,42 @@ pub(crate) mod tests {
         for _ in 0..3 {
             supervisor.trim(&fake, later()).await;
         }
-        // Five idle (b – f): one goes, never `old`.
+        // Three idle (b – d): one goes, never `old`.
         assert_eq!(fake.lines("stop"), ["stop b"]);
+        // Nor when every idle one has outlived the timeout.
+        supervisor.trim(&fake, Instant::now() + IDLE_TIMEOUT + Duration::from_secs(1)).await;
+        assert_eq!(fake.lines("stop"), ["stop b", "stop c", "stop d"]);
+        assert!(supervisor.working(&fake, "old"));
+    }
+
+    #[tokio::test]
+    async fn an_idle_engine_stops_after_ten_minutes_unused_and_use_restarts_the_clock() {
+        assert_eq!(IDLE_TIMEOUT, Duration::from_secs(600));
+        let fake = Fake::default().with_row("a", top(None)).with_row("b", top(None)).with_row("seen", top(None));
+        let supervisor = EngineSupervisor::default();
+        let start = Instant::now();
+        let a = set_up(&fake, &supervisor, "a").await;
+        set_up(&fake, &supervisor, "b").await;
+        set_up(&fake, &supervisor, "seen").await;
+        // `b` was shown until 8 minutes in; `seen` is still shown.
+        let minutes = |n: u64| start + Duration::from_secs(n * 60);
+        supervisor.attach("chat-b", "b", minutes(1));
+        supervisor.detach("chat-b", "b", minutes(8));
+        supervisor.attach("main", "seen", start);
+        // Within the limit of 2 and under 10 minutes: all stay.
+        supervisor.trim(&fake, minutes(9)).await;
+        assert!(fake.lines("stop").is_empty(), "{:?}", fake.log());
+        // 10 minutes unused: `a` goes, `b` (used at 8) stays.
+        supervisor.trim(&fake, minutes(10) + Duration::from_secs(1)).await;
+        assert_eq!(fake.lines("stop"), ["stop a"]);
+        assert_eq!(fake.lines("state a").last().unwrap(), &format!("state a {a} stopped idle"));
+        assert_eq!(fake.lines("log a info engine stopped: no work and no window for 10 minutes").len(), 1);
+        // `b` 10 minutes after its last use; a shown chat never.
+        supervisor.trim(&fake, minutes(18) + Duration::from_secs(1)).await;
+        assert_eq!(fake.lines("stop"), ["stop a", "stop b"]);
+        supervisor.trim(&fake, minutes(600)).await;
+        assert_eq!(fake.lines("stop").len(), 2);
+        assert_eq!(supervisor.attach_state(&fake, "seen").status, "ready");
     }
 
     #[tokio::test]

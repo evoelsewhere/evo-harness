@@ -4,7 +4,7 @@
 | --- | --- |
 | Spec | [spec.md](spec.md) |
 | Plan | [plan.md](plan.md) |
-| Updated | 2026-11-11 |
+| Updated | 2026-12-01 |
 
 ## 1. Phases
 
@@ -122,13 +122,19 @@ amended specs describe what was built.
 - [x] T40 [P] Amend specs ("a window" → "the shell"): mesh FR-21 – FR-24; subagents FR-19; Scheduler FR-12 – FR-16 and NFR-2; approval-modes (open questions with no window); each with a History line linking this feature — `docs/features/session-mesh-protocol/spec.md`, `docs/features/subagents-and-nested-sessions/spec.md`, `docs/features/memory-and-scheduler/spec.md`, `docs/features/approval-modes/spec.md` — check: review
 - [x] T41 Status `Implemented`, catalogue row, verification table filled — `docs/features/shell-hosted-engines/spec.md`, `tasks.md`, `docs/features/README.md` — check: the review checklist in `docs/README.md`
 
+### Phase 11 — Idle engines stop sooner (2026-12-01)
+
+Done when: idle engines stop after 10 minutes unused and at most 2 are kept.
+
+- [x] T42 [FR-3] Tests first (an engine unused for 10 minutes stops; one used 9 minutes ago stays; the third idle engine stops), then `IDLE_TIMEOUT`, `IDLE_ENGINES = 2` and a trim every minute from `setup` — `apps/desktop/src-tauri/src/supervisor.rs` — check: `bun run test:shell supervisor::`
+
 ## 2. Verification
 
 | Requirement | Test or check | Result |
 | --- | --- | --- |
 | FR-1 | `bun run test:shell supervisor::` (T1); a run in the app: a session started with no window has the shell's tools | passed (2026-11-12): `supervisor::` 62/62; run in the app: a new chat and two nested sessions started by the shell had the default model and their session, browser and terminal tools |
 | FR-2 | `bun run test:shell supervisor::` (T8); a run in the app: closing a chat window mid-turn (T10) | passed (2026-11-12): `supervisor::` (viewers); run in the app: a chat window closed mid-reply, the engine went on and the main window took it over |
-| FR-3 | `bun run test:shell supervisor::` trim tests (T8) | passed (2026-11-12): `supervisor::` trim tests (keeps 4; a chat with a background agent is never stopped) |
+| FR-3 | `bun run test:shell supervisor::` trim tests (T8, T42) | passed (2026-11-12): `supervisor::` trim tests (keeps 4; a chat with a background agent is never stopped). T42 passed (2026-12-01): `supervisor::` 73 tests (keeps 2; an engine unused 10 minutes stops, use restarts the clock; a background agent is never stopped, even past the timeout) |
 | FR-4 | `bun run test:shell supervisor:: mesh::` (T5); a run in the app with the main window hidden (T7) | passed (2026-11-12): `supervisor::`, `mesh::` 6/6; run in the app: mail waiting at quit delivered at the next start before the window loaded; a crashed receiver restarted |
 | FR-5 | `bun run test:shell supervisor::wakes` (T16); a run in the app (T18) | passed (2026-11-12): `supervisor::wakes` 7/7; run in the app: an idle parent with no window woken once per child turn (6 turns: 3 prompts, 3 wakes) |
 | FR-6 | `cargo test -p evo-engine turn_totals` (T19); `bun run test:shell supervisor::turns` (T21); parity (T24) | passed (2026-11-12): `cargo test -p evo-engine turn_totals` 3/3, `supervisor::turns` 4/4, parity `transcript.test.ts` 1/1; run in the app: three child turns recorded with cost and unread while no window watched |
