@@ -530,8 +530,13 @@ Details: [app database spec](../features/app-database/spec.md).
   host function is a tool call through the tool program capability, so every
   effect passes the whole tool-call chain (guards, hooks, plugin handlers, the
   approval gate with the call's real arguments, checkpoints, the sandbox) like
-  a direct call. Limits are enforced by the host: time (prompt time excluded),
-  memory and number of calls
+  a direct call. Its other host functions only carry output, `exit()` and
+  stored values; the engine saves those values and writes any files itself.
+  The host enforces the limits: time (prompt time excluded, or the
+  program's `@options`), memory and output size. Image models a program
+  calls (`models`) are code-only tools, so they pass the same chain. An
+  app tool may be exposed to code only: it is then not declared to the
+  model, and a direct call to it is refused
   ([ADR 0025](decisions/0025-model-written-code-runs-in-an-embedded-interpreter.md),
   [code mode](../features/code-mode/spec.md)).
 - **The person's own browser.** Evo Webbridge acts only in tabs of a chat's

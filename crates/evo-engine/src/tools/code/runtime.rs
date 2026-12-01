@@ -11,7 +11,7 @@
 //! stops the program when its time is up or when it is cancelled, and the
 //! runtime's memory limit stops a program that allocates without bound.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::mpsc;
@@ -30,6 +30,14 @@ const FILE: &str = "code.js";
 /// How often the worker wakes while waiting for a reply, to notice time and
 /// cancellation.
 const TICK: Duration = Duration::from_millis(20);
+/// The most characters of text and image data one program may output, and
+/// the most `text`, `image` and `console` calls (FR-28, pi's limits).
+pub const OUTPUT_CHARS: usize = 16 * 1024 * 1024;
+pub const OUTPUT_ITEMS: usize = 100_000;
+/// What a program that passes either output limit fails with.
+pub const OUTPUT_LIMIT_MESSAGE: &str = "script output exceeded the limit of 16777216 characters \
+     or 100000 text(), image(), and console calls. Print a summary instead, or write large data \
+     to a file with a tool.";
 
 /// Hard limits for one program (FR-13).
 #[derive(Clone, Debug)]
@@ -75,15 +83,24 @@ pub enum Limit {
     Memory,
     Calls,
     Cancelled,
+    /// FR-28: too much output.
+    Output,
 }
 
 impl Limit {
     pub fn message(self, limits: &Limits) -> String {
         match self {
+            Limit::Time if limits.time.subsec_millis() != 0 || limits.time.as_secs() == 0 => {
+                format!(
+                    "The program ran out of time ({} ms limit).",
+                    limits.time.as_millis()
+                )
+            }
             Limit::Time => format!(
                 "The program ran out of time ({} s limit).",
                 limits.time.as_secs()
             ),
+            Limit::Output => OUTPUT_LIMIT_MESSAGE.into(),
             Limit::Memory => format!(
                 "The program ran out of memory ({} MB limit).",
                 limits.memory_bytes / (1024 * 1024)
@@ -97,11 +114,29 @@ impl Limit {
     }
 }
 
+/// One piece of a program's output, in the order it was made (FR-28).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Item {
+    /// `text(value)`.
+    Text(String),
+    /// `image(value)`: base64 data and its type.
+    Image { data: String, mime_type: String },
+    /// A `console` line; `error` for `console.warn` / `console.error`.
+    Console { error: bool, line: String },
+}
+
 /// What a program produced.
 #[derive(Debug, Default)]
 pub struct Outcome {
     /// The value of the last expression, as JSON (`None` for `undefined`).
     pub value: Option<Json>,
+    /// Its output, in order (FR-28).
+    pub items: Vec<Item>,
+    /// It called `exit()`.
+    pub exited: bool,
+    /// `store()` writes in order: the key and the value's JSON, `None` to
+    /// delete (FR-31). The engine saves them when the run succeeds.
+    pub store_writes: Vec<(String, Option<String>)>,
     pub stdout: Vec<String>,
     pub stderr: Vec<String>,
     /// Why it failed, with its line when known.
@@ -138,9 +173,21 @@ struct Shared {
     next_id: u64,
     calls: usize,
     pending: HashMap<u64, (Persistent<Function<'static>>, Persistent<Function<'static>>)>,
+    items: Vec<Item>,
+    store_writes: Vec<(String, Option<String>)>,
+    /// Characters of text and image data output so far.
+    chars: usize,
     stdout: Vec<String>,
     stderr: Vec<String>,
     limit: Option<Limit>,
+}
+
+/// Why a program must end now, whatever it catches: the interrupt handler
+/// sees it and stops the interpreter.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Halt {
+    Exit,
+    Output,
 }
 
 /// Run `program` to completion. Blocking.
@@ -153,12 +200,17 @@ pub fn run(program: Program<'_>) -> Outcome {
     runtime.set_max_stack_size(1024 * 1024);
     let started = Instant::now();
     let interrupt = Rc::new(RefCell::new(None::<Limit>));
+    let halt = Rc::new(Cell::new(None::<Halt>));
     {
         let cancel = program.cancel.clone();
         let paused = program.paused.clone();
         let time = program.limits.time;
         let interrupt = interrupt.clone();
+        let halt = halt.clone();
         runtime.set_interrupt_handler(Some(Box::new(move || {
+            if halt.get().is_some() {
+                return true;
+            }
             let hit = over_limits(&cancel, paused.as_ref(), time, started);
             if let Some(limit) = hit {
                 interrupt.borrow_mut().get_or_insert(limit);
@@ -175,13 +227,16 @@ pub fn run(program: Program<'_>) -> Outcome {
         next_id: 1,
         calls: 0,
         pending: HashMap::new(),
+        items: Vec::new(),
+        store_writes: Vec::new(),
+        chars: 0,
         stdout: Vec::new(),
         stderr: Vec::new(),
         limit: None,
     }));
 
     let mut outcome = context.with(|ctx| {
-        if let Err(error) = install_host(&ctx, &shared, &program, reply_tx) {
+        if let Err(error) = install_host(&ctx, &shared, &halt, &program, reply_tx) {
             return failed(format!("Could not start the interpreter: {error}"));
         }
         let mut prelude_options = EvalOptions::default();
@@ -220,16 +275,35 @@ pub fn run(program: Program<'_>) -> Outcome {
             }
         };
         drive(
-            &ctx, &promise, &shared, &program, &reply_rx, &interrupt, started,
+            &ctx, &promise, &shared, &halt, &program, &reply_rx, &interrupt, started,
         )
     });
 
     // Persistent handles must go before the runtime does.
     let mut state = shared.borrow_mut();
     state.pending.clear();
+    outcome.items = std::mem::take(&mut state.items);
+    outcome.store_writes = std::mem::take(&mut state.store_writes);
     outcome.stdout = std::mem::take(&mut state.stdout);
     outcome.stderr = std::mem::take(&mut state.stderr);
     outcome.calls = state.calls;
+    if halt.get() == Some(Halt::Exit) {
+        // `exit()` ends the program successfully, with what it output so far.
+        outcome.exited = true;
+        outcome.error = None;
+        outcome.value = None;
+        return outcome;
+    }
+    // The value is output too, so it counts toward the limits.
+    let value_chars = outcome.value.as_ref().map_or(0, |value| match value {
+        Json::String(text) => text.chars().count(),
+        other => other.to_string().len(),
+    });
+    if outcome.value.is_some()
+        && (state.chars + value_chars > OUTPUT_CHARS || state.items.len() >= OUTPUT_ITEMS)
+    {
+        state.limit.get_or_insert(Limit::Output);
+    }
     let limit = interrupt.borrow().or(state.limit).or_else(|| {
         outcome
             .error
@@ -240,10 +314,13 @@ pub fn run(program: Program<'_>) -> Outcome {
     if let Some(limit) = limit {
         outcome.limit = Some(limit);
         let message = limit.message(&program.limits);
-        outcome.error = Some(ProgramError {
-            line: outcome.error.as_ref().and_then(|e| e.line),
-            message,
-        });
+        // An interrupt for time or a stop has no reliable line (QuickJS
+        // reports where the function began), so none is given.
+        let line = match limit {
+            Limit::Time | Limit::Cancelled => None,
+            _ => outcome.error.as_ref().and_then(|e| e.line),
+        };
+        outcome.error = Some(ProgramError { line, message });
         outcome.value = None;
     }
     outcome
@@ -284,21 +361,35 @@ fn failed(message: String) -> Outcome {
     }
 }
 
-/// `__evo_call(name, argsJson) -> Promise<replyJson>` and
-/// `__evo_log(stream, text)`: the only host functions a program has.
+/// Refuse anything more from a program that has ended (FR-28).
+fn halted(ctx: &Ctx<'_>, halt: &Cell<Option<Halt>>) -> rquickjs::Result<()> {
+    match halt.get() {
+        None => Ok(()),
+        Some(Halt::Exit) => Err(Exception::throw_message(ctx, "the program has exited")),
+        Some(Halt::Output) => Err(Exception::throw_range(ctx, OUTPUT_LIMIT_MESSAGE)),
+    }
+}
+
+/// `__evo_call(name, argsJson) -> Promise<replyJson>`,
+/// `__evo_log(kind, text)` (1 console, 2 console errors, 3 `text()`, 4
+/// `image()` as `{data, mimeType}` JSON) and `__evo_exit()`: the only host
+/// functions a program has.
 fn install_host<'js>(
     ctx: &Ctx<'js>,
     shared: &Rc<RefCell<Shared>>,
+    halt: &Rc<Cell<Option<Halt>>>,
     program: &Program<'_>,
     reply_tx: mpsc::Sender<(u64, Reply)>,
 ) -> rquickjs::Result<()> {
     let globals = ctx.globals();
     let call_shared = shared.clone();
+    let call_halt = halt.clone();
     let calls = program.calls.clone();
     let max_calls = program.limits.max_calls;
     let call = Function::new(
         ctx.clone(),
         move |ctx: Ctx<'js>, name: String, args: String| -> rquickjs::Result<Promise<'js>> {
+            halted(&ctx, &call_halt)?;
             let args: Json = serde_json::from_str(&args)
                 .map_err(|e| Exception::throw_type(&ctx, &format!("arguments: {e}")))?;
             let mut state = call_shared.borrow_mut();
@@ -335,24 +426,73 @@ fn install_host<'js>(
     )?;
     globals.set("__evo_call", call)?;
     let log_shared = shared.clone();
-    let log = Function::new(ctx.clone(), move |stream: i32, text: String| {
-        let mut state = log_shared.borrow_mut();
-        if stream == 2 {
-            state.stderr.push(text);
-        } else {
-            state.stdout.push(text);
-        }
-    })?;
+    let log_halt = halt.clone();
+    let log = Function::new(
+        ctx.clone(),
+        move |ctx: Ctx<'js>, kind: i32, text: String| -> rquickjs::Result<()> {
+            halted(&ctx, &log_halt)?;
+            if kind == 5 {
+                // A `store()` write: `[key, json | null]`, not output.
+                let write: (String, Option<String>) = serde_json::from_str(&text)
+                    .map_err(|e| Exception::throw_type(&ctx, &format!("store: {e}")))?;
+                log_shared.borrow_mut().store_writes.push(write);
+                return Ok(());
+            }
+            let item = match kind {
+                3 => Item::Text(text),
+                4 => {
+                    let block: Json = serde_json::from_str(&text)
+                        .map_err(|e| Exception::throw_type(&ctx, &format!("image: {e}")))?;
+                    Item::Image {
+                        data: block["data"].as_str().unwrap_or_default().to_owned(),
+                        mime_type: block["mimeType"].as_str().unwrap_or_default().to_owned(),
+                    }
+                }
+                _ => Item::Console {
+                    error: kind == 2,
+                    line: text,
+                },
+            };
+            let size = match &item {
+                Item::Text(text) | Item::Console { line: text, .. } => text.chars().count(),
+                Item::Image { data, .. } => data.len(),
+            };
+            let mut state = log_shared.borrow_mut();
+            if state.chars + size > OUTPUT_CHARS || state.items.len() >= OUTPUT_ITEMS {
+                state.limit.get_or_insert(Limit::Output);
+                log_halt.set(Some(Halt::Output));
+                return Err(Exception::throw_range(&ctx, OUTPUT_LIMIT_MESSAGE));
+            }
+            state.chars += size;
+            if let Item::Console { error, line } = &item {
+                if *error {
+                    state.stderr.push(line.clone());
+                } else {
+                    state.stdout.push(line.clone());
+                }
+            }
+            state.items.push(item);
+            Ok(())
+        },
+    )?;
     globals.set("__evo_log", log)?;
+    let exit_halt = halt.clone();
+    let exit = Function::new(ctx.clone(), move |ctx: Ctx<'js>| -> rquickjs::Result<()> {
+        exit_halt.set(Some(Halt::Exit));
+        Err(Exception::throw_message(&ctx, "the program has exited"))
+    })?;
+    globals.set("__evo_exit", exit)?;
     Ok(())
 }
 
 /// Run jobs and settle replies until `promise` settles, the program can no
 /// longer progress, or a limit stops it.
+#[allow(clippy::too_many_arguments)]
 fn drive<'js>(
     ctx: &Ctx<'js>,
     promise: &Promise<'js>,
     shared: &Rc<RefCell<Shared>>,
+    halt: &Cell<Option<Halt>>,
     program: &Program<'_>,
     replies: &mpsc::Receiver<(u64, Reply)>,
     interrupt: &Rc<RefCell<Option<Limit>>>,
@@ -360,6 +500,15 @@ fn drive<'js>(
 ) -> Outcome {
     loop {
         while ctx.execute_pending_job() {}
+        if halt.get().is_some() {
+            // `exit()` or the output limit: what the program does after does
+            // not count (FR-28).
+            let thrown = match promise.result::<Value>() {
+                Some(Err(_)) => thrown_outcome(ctx, ctx.catch()),
+                _ => Outcome::default(),
+            };
+            return thrown;
+        }
         match promise.result::<Value>() {
             Some(Ok(completion)) => return value_outcome(ctx, completion),
             Some(Err(_)) => {

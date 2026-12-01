@@ -245,6 +245,7 @@ mod tests {
             server: "app:microsoft365".into(),
             tool: "read_chat".into(),
             read_only: true,
+            instructions: None,
         };
         let named = vec![json!({"service": "microsoft365"})];
         let other = vec![json!({"service": "zapier"})];

@@ -2,7 +2,7 @@
 // its nested calls from the result and from live progress, its status after
 // a restart, and the reducer keeping progress while it runs.
 import { describe, expect, test } from "bun:test";
-import { codeCalls, codeRunMeta, codeRunSummary, withLiveCall } from "@/components/ai-elements/code-run-model";
+import { codeCalls, codeRunMeta, codeRunOutput, codeRunSummary, withLiveCall } from "@/components/ai-elements/code-run-model";
 import { ENGINE_EXITED, initialTranscript, transcriptFromMessages, transcriptReducer, type ToolPart, type TranscriptAction, type TranscriptState } from "./transcript";
 
 const engine = (message: Record<string, any>): TranscriptAction => ({ type: "engine", message: message as any });
@@ -108,5 +108,20 @@ describe("code row", () => {
     expect(rebuilt.name).toBe("run_code");
     expect(codeRunSummary(rebuilt)).toMatchObject({ description: "Rename the option", status: "done", calls: 3 });
     expect(codeCalls(rebuilt).map((call) => call.name)).toEqual(["read", "edit", "bash"]);
+  });
+});
+
+describe("code output (FR-28)", () => {
+  test("pi's layout splits into output, console and error", () => {
+    expect(
+      codeRunOutput("Script completed\nWall time 1.2 seconds\nOutput:\n\n==> text 1/2 <==\na\n==> text 2/2 <==\nb\n<console_output>\nx\ny\n</console_output>"),
+    ).toEqual({ output: "==> text 1/2 <==\na\n==> text 2/2 <==\nb", console: "x\ny", error: "" });
+    expect(
+      codeRunOutput("Script failed\nWall time 0.0 seconds\nOutput:\n\nScript error:\nError: boom\n    at code.js:2\n\nNo tool calls were made."),
+    ).toEqual({ output: "", console: "", error: "Error: boom\n    at code.js:2\n\nNo tool calls were made." });
+  });
+
+  test("an earlier run's text stays whole", () => {
+    expect(codeRunOutput('{"count":3}\n\n--- console ---\nhi')).toEqual({ output: '{"count":3}\n\n--- console ---\nhi', console: "", error: "" });
   });
 });

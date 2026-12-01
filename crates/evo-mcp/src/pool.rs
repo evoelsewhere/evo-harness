@@ -1049,6 +1049,9 @@ impl Pool {
                     // The server marks it as only reading (a read-only chat
                     // gets no other: docs/features/session-roles-and-mail/spec.md, FR-13).
                     "readOnly": tool.pointer("/annotations/readOnlyHint").and_then(Value::as_bool).unwrap_or(false),
+                    // What the server says about using its tools (code mode's
+                    // namespaces: docs/features/code-mode/spec.md, FR-26).
+                    "instructions": entry.info.get("instructions").cloned().unwrap_or(Value::Null),
                 }));
             }
         }

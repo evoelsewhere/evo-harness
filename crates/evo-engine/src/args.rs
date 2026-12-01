@@ -220,6 +220,10 @@ pub struct Args {
     /// `--code-mode`: offer `run_code` (docs/features/code-mode/spec.md,
     /// FR-1). The desktop passes it from the person's setting; off when absent.
     pub code_mode: bool,
+    /// `--code-mode-style on|only` (FR-24); `on` when absent.
+    pub code_mode_style: Option<String>,
+    /// `--code-inline-budget <tokens>` (FR-25); 3000 when absent.
+    pub code_inline_budget: Option<String>,
     /// `--index-after <entry id>` (index mode): the last transcript entry an
     /// earlier index run read; only what follows it is read now.
     pub index_after: Option<String>,
@@ -450,6 +454,12 @@ pub fn parse_args(args: &[String]) -> Args {
             "--no-context-files" | "-nc" => result.no_context_files = true,
             "--no-memory" => result.no_memory = true,
             "--code-mode" => result.code_mode = true,
+            "--code-mode-style" => {
+                result.code_mode_style = take_value(&mut result, "--code-mode-style")
+            }
+            "--code-inline-budget" => {
+                result.code_inline_budget = take_value(&mut result, "--code-inline-budget")
+            }
             "--index-after" => result.index_after = take_value(&mut result, "--index-after"),
             "--index-summary-only" => result.index_summary_only = true,
             "--task" => result.learn_task = take_value(&mut result, "--task"),

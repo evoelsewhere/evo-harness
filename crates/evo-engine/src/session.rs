@@ -196,6 +196,14 @@ pub fn default_system_prompt_with_tool_prompts(
     tools: &[String],
     overrides: &BTreeMap<String, ToolPromptMetadata>,
 ) -> String {
+    // Only the tools the model is told about (code mode's `only` style hides
+    // the ones a program reaches; docs/features/code-mode/spec.md, FR-24).
+    let declared: Vec<String> = tools
+        .iter()
+        .filter(|name| crate::code_mode::declared(name))
+        .cloned()
+        .collect();
+    let tools = &declared[..];
     let metadata: BTreeMap<_, _> = tools
         .iter()
         .map(|name| {
@@ -872,6 +880,8 @@ pub async fn build_prepared(
         ExecutionToolContext::new(env_dyn.clone(), Some(mut_env)).with_file_io(file_io.clone());
 
     let mut tools = build_tools(&ctx, args, &harness_cell);
+    // The code tool keeps its stored values in this chat's session (FR-31).
+    crate::code_mode::set_host(harness_cell.clone());
 
     // ---- Extensions (Part B2) ----
     // Load cdylib plugins from the resolved extension dirs, merge their tools
@@ -893,6 +903,9 @@ pub async fn build_prepared(
     } else {
         filter_active_tool_names(active_tool_names(&tools, args), args)
     };
+    // Code mode shapes the tools last, after every selection
+    // (docs/features/code-mode/spec.md, FR-3, FR-23 – FR-25).
+    let (tools, active) = crate::code_mode::shape(tools, active);
 
     // ---- Session storage ----
     // The root is the one `prepare_extensions` froze at startup, never a fresh
@@ -2479,6 +2492,7 @@ where
     // not built here: carry them over, or a reload would drop the app's
     // browser, terminal and past-chat tools until it configured them again.
     let (tools, active) = keep_external_tools(harness, tools, active).await;
+    let (tools, active) = crate::code_mode::shape(tools, active);
     let _ = harness
         .set_tools_for(
             tools,

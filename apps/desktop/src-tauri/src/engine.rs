@@ -264,12 +264,34 @@ pub const APPROVAL_MODE_KEY: &str = "approvalMode";
 /// project settings cannot turn it on.
 pub const CODE_MODE_KEY: &str = "experimental.codeMode";
 
+/// Code mode's style (**Settings → Experimental → Code mode style**): `on`
+/// (next to the tools) or `only` (code only), the engine's
+/// `--code-mode-style` (code-mode FR-24).
+pub const CODE_MODE_STYLE_KEY: &str = "experimental.codeModeStyle";
+/// The declarations' budget in tokens (**Declaration budget**), the engine's
+/// `--code-inline-budget` (code-mode FR-25).
+pub const CODE_INLINE_BUDGET_KEY: &str = "experimental.codeInlineBudget";
+
 /// Whether code mode is on; off when nothing is saved.
 pub fn code_mode(db: &Db) -> bool {
     db.with(|conn| evo_store::settings::all(conn))
         .ok()
         .and_then(|settings| settings.get(CODE_MODE_KEY).and_then(Value::as_bool))
         .unwrap_or(false)
+}
+
+/// What `set_code_mode` takes: `{ enabled, style?, inlineBudget? }` from the
+/// saved settings (code-mode FR-2, FR-24, FR-25).
+pub fn code_mode_config(db: &Db) -> Value {
+    let settings = db.with(|conn| evo_store::settings::all(conn)).ok().unwrap_or_default();
+    let mut config = serde_json::json!({ "enabled": settings.get(CODE_MODE_KEY).and_then(Value::as_bool).unwrap_or(false) });
+    if let Some(style) = settings.get(CODE_MODE_STYLE_KEY).and_then(Value::as_str).filter(|s| matches!(*s, "on" | "only")) {
+        config["style"] = serde_json::json!(style);
+    }
+    if let Some(tokens) = settings.get(CODE_INLINE_BUDGET_KEY).and_then(Value::as_u64) {
+        config["inlineBudget"] = serde_json::json!(tokens);
+    }
+    config
 }
 
 /// Auto-compact (**Settings → General**, the context panel): `{ enabled,
@@ -501,6 +523,8 @@ pub(crate) async fn start_process(
         .arg(chat_approval_mode(&db, &chat))
         // `run_code` for the agent (Settings → Experimental → Code mode).
         .args(code_mode(&db).then_some("--code-mode"))
+        .args(code_mode_config(&db).get("style").and_then(Value::as_str).into_iter().flat_map(|style| ["--code-mode-style".to_string(), style.to_string()]))
+        .args(code_mode_config(&db).get("inlineBudget").and_then(Value::as_u64).into_iter().flat_map(|tokens| ["--code-inline-budget".to_string(), tokens.to_string()]))
         // Auto-compact: when a chat compacts (Settings → General, the context panel).
         .args(compaction_config(&db).into_iter().flat_map(|config| ["--compaction-config".to_string(), config.to_string()]))
         .args(flags.engine_args())

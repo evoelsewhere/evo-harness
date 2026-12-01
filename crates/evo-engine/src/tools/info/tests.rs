@@ -46,8 +46,12 @@ const NOT_REGISTERED: &[&str] = &[
     "permission",
     "plan_mode_start",
     "plan_mode_complete",
-    // Registered only when code mode is on (docs/features/code-mode/spec.md, FR-3).
+    // Added by code mode's `shape`, not by `register_all`
+    // (docs/features/code-mode/spec.md, FR-3, FR-32, FR-33).
     "run_code",
+    "tool_search",
+    "model_list",
+    "model_generate_images",
 ];
 
 /// `approval.rs` `READ_TOOLS` before the table existed.
@@ -77,10 +81,16 @@ const OLD_READ_TOOLS: &[&str] = &[
 /// `ui_guide`: docs/features/rich-replies/spec.md FR-12.
 /// `run_code`: docs/features/code-mode/spec.md FR-10 (each call it makes is
 /// checked on its own, including by the read-only guard).
-const ADDED_SAFE_READS: &[&str] = &["ui_guide", "run_code"];
+const ADDED_SAFE_READS: &[&str] = &["ui_guide", "run_code", "tool_search", "model_list"];
 
 /// Reserved names added since the table: `run_code` (code-mode FR-3).
-const ADDED_RESERVED: &[&str] = &["run_code"];
+/// Code mode's own tools since (FR-32, FR-33).
+const ADDED_RESERVED: &[&str] = &[
+    "run_code",
+    "tool_search",
+    "model_list",
+    "model_generate_images",
+];
 
 /// `approval.rs` `EDIT_TOOLS` before the table existed.
 const OLD_EDIT_TOOLS: &[&str] = &["write", "edit"];

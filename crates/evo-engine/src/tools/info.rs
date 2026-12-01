@@ -102,6 +102,12 @@ pub const TOOLS: &[ToolInfo] = &[
     // The code tool: every call its program makes is checked one by one, so
     // the program itself is a read (docs/features/code-mode/spec.md, FR-10).
     row("run_code", Class::Read, true, true),
+    // Code mode: loads On-search tools for the next request (FR-33).
+    row("tool_search", Class::Read, true, true),
+    // Code mode: model calls from a program (FR-32). They send data to a
+    // provider and cost money, so they are commands.
+    row("model_list", Class::Read, true, true),
+    row("model_generate_images", Class::Command, false, true),
     // The session mesh.
     row("send_message", Class::Read, true, false),
     row("ask", Class::Read, true, false),
@@ -124,6 +130,8 @@ pub const TOOLS: &[ToolInfo] = &[
 /// computer and terminal tools are left out by [`NOT_FROM_CODE_PREFIXES`].
 pub const NOT_FROM_CODE: &[&str] = &[
     "run_code",
+    // Finding tools from code is `searchTools()` (FR-26, FR-33).
+    "tool_search",
     "ask_user",
     "agent",
     "message_agent",

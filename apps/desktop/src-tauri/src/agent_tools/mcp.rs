@@ -174,6 +174,9 @@ pub struct ChatTool {
     pub tool: String,
     /// The server marks it as only reading (`readOnlyHint`).
     pub read_only: bool,
+    /// What the server says about using it (MCP `instructions`), for code
+    /// mode's namespaces (code-mode FR-26).
+    pub instructions: Option<String>,
 }
 
 impl ChatTool {
@@ -187,6 +190,7 @@ impl ChatTool {
             server: text("server").unwrap_or_default(),
             tool: text("tool").unwrap_or_default(),
             read_only: value.get("readOnly").and_then(Value::as_bool).unwrap_or(false),
+            instructions: text("instructions").filter(|text| !text.trim().is_empty()),
         })
     }
 
@@ -227,6 +231,44 @@ pub fn is_mcp_tool(name: &str) -> bool {
 pub fn label(name: &str) -> (String, String) {
     let parts: Vec<&str> = name.split("__").collect();
     (parts.get(1).copied().unwrap_or("").to_string(), parts.get(2..).unwrap_or(&[]).join("__"))
+}
+
+// ── Code mode ───────────────────────────────────────────────────────────────
+
+/// Each connector's and each connector tool's exposure while code mode is on,
+/// `{ "<server>": "code", "<server>/<tool>": "direct" }`: `direct`, `code`
+/// (from code only), `deferred` (on search) or `hidden`. A tool's own setting
+/// wins over its connector's; the default is `code` (code-mode FR-23).
+pub const EXPOSURE_KEY: &str = "connectors.exposure";
+const EXPOSURES: &[&str] = &["direct", "code", "deferred", "hidden"];
+
+/// `tool`'s exposure under the saved `settings`.
+pub fn exposure_of(settings: &Value, tool: &ChatTool) -> &'static str {
+    let pick = |key: &str| settings.get(key).and_then(Value::as_str).and_then(|value| EXPOSURES.iter().find(|e| **e == value).copied());
+    pick(&format!("{}/{}", tool.server, tool.tool)).or_else(|| pick(&tool.server)).unwrap_or("code")
+}
+
+/// The definitions while code mode is on: every tool, with its `exposure` and
+/// its connector as `namespace` `{ name, description?, instructions? }`
+/// (code-mode FR-23, FR-26, FR-34). The description is the first line of the
+/// server's instructions.
+pub fn code_definitions(tools: &[ChatTool], settings: &Value) -> Vec<Value> {
+    tools
+        .iter()
+        .map(|tool| {
+            let mut definition = tool.definition();
+            definition["exposure"] = json!(exposure_of(settings, tool));
+            let mut namespace = json!({ "name": format!("mcp__{}", label(&tool.name).0) });
+            if let Some(instructions) = &tool.instructions {
+                namespace["instructions"] = json!(instructions);
+                if let Some(line) = instructions.lines().map(str::trim).find(|line| !line.is_empty()) {
+                    namespace["description"] = json!(line.chars().take(200).collect::<String>());
+                }
+            }
+            definition["namespace"] = namespace;
+            definition
+        })
+        .collect()
 }
 
 // ── Deferral and search ─────────────────────────────────────────────────────
@@ -525,6 +567,15 @@ impl Provider for Connectors {
             // read-only (session-roles-and-mail FR-13).
             if super::read_only_chat(&app, &chat) {
                 tools.retain(|tool| tool.read_only);
+            }
+            // With code mode on, every tool goes to the engine with its
+            // exposure and namespace, and no search pair (code-mode FR-23, FR-34).
+            let db = app.try_state::<crate::db::Db>();
+            if db.as_deref().is_some_and(crate::engine::code_mode) {
+                let settings = db
+                    .and_then(|db| db.with(|conn| evo_store::settings::get(conn, EXPOSURE_KEY)).ok().flatten())
+                    .unwrap_or(Value::Null);
+                return code_definitions(&tools, &settings);
             }
             definitions(&tools)
         })
@@ -835,7 +886,35 @@ mod tests {
             server: name.split("__").nth(1).unwrap_or("").into(),
             tool: label(name).1,
             read_only: false,
+            instructions: None,
         }
+    }
+
+    // docs/features/code-mode/spec.md (FR-23, FR-26, FR-34): with code mode on,
+    // every tool goes with its exposure (its own, its connector's, or code)
+    // and its connector as namespace; no search pair.
+    #[test]
+    fn code_mode_definitions_carry_exposure_and_namespace() {
+        let mut tools: Vec<ChatTool> = (0..50)
+            .map(|i| tool(&format!("mcp__gh__t{i}"), "d"))
+            .collect();
+        tools[0].instructions = Some("\nUse owner/repo names.\nMore.".into());
+        tools.push(tool("mcp__db__q", "d"));
+        let settings = json!({ "gh": "deferred", "gh/t1": "direct", "db": "nonsense" });
+        assert_eq!(exposure_of(&settings, &tools[0]), "deferred");
+        assert_eq!(exposure_of(&settings, &tools[1]), "direct");
+        assert_eq!(exposure_of(&settings, &tools[50]), "code");
+        assert_eq!(exposure_of(&Value::Null, &tools[0]), "code");
+        let defs = code_definitions(&tools, &settings);
+        assert_eq!(defs.len(), 51, "every tool, no search pair");
+        assert_eq!(defs[0]["name"], "mcp__gh__t0");
+        assert_eq!(defs[0]["exposure"], "deferred");
+        assert_eq!(
+            defs[0]["namespace"],
+            json!({ "name": "mcp__gh", "description": "Use owner/repo names.", "instructions": "\nUse owner/repo names.\nMore." })
+        );
+        assert_eq!(defs[50]["namespace"], json!({ "name": "mcp__db" }));
+        assert!(defs[0].get("permission").is_none());
     }
 
     // docs/features/session-roles-and-mail/spec.md (FR-13).

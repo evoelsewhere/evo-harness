@@ -63,6 +63,61 @@ Done when: FR-15, US-5 and SC-1 to SC-4 are checked.
 - [x] T44 [FR-18] TypeScript declarations from the tool schemas: write the mapping tests first (each JSON Schema form, quoted names, optional `args`, doc comments cut to one sentence), then render them in a `ts` block of the `run_code` description, and measure the size for the engine's real tool set — `crates/evo-engine/src/tools/code/declarations.rs`, `code_mode.rs` — check: the mapping tests failed before the change and pass after; the size test stays within its budget; the `tools::code` and `code_mode` tests pass
 - [x] T45 [FR-13] No call cap by default: make `max_calls` optional and add `ToolProgram::set_start_limit`, with tests (200 calls from one program; a host lifts the tool program's start budget) — `crates/evo-engine/src/tools/code/runtime.rs`, `mod.rs`, `declarations.rs`, `crates/evo-agent/src/tool_program.rs` — check: the new tests pass; the `tools::code` and `tool_program` tests pass
 
+### Phase 5 — Output, limits and `@options` (pi parity)
+
+Done when: FR-28, FR-29 and FR-30 pass with pi's strings, and FR-8's
+details tests still pass.
+
+- [x] T46 [FR-30] Write `source.rs` tests: each pi error message verbatim, the line kept as an empty line, `timeout_ms` and `max_output_tokens` read — `crates/evo-engine/src/tools/code/source.rs` — check: the 7 tests failed against a stub ("not implemented")
+- [x] T47 [FR-30] Implement the `@options` parser and use its `timeout_ms` as the run's time limit — `source.rs`, `mod.rs`, `runtime.rs` — check: the 7 `source` tests pass; `timeout_ms_sets_the_time_limit` (300 ms) and `a_bad_options_line_runs_nothing` pass
+- [x] T48 [FR-28, FR-29] Write output tests: format snapshots for success, failure (with the tool-call summary), several texts, a console block, an image line, the output limits, head and tail truncation, the full-output file, bounded `details` for a printing loop — `crates/evo-engine/src/tools/code/tests.rs` — check: the new tests failed on the old format and missing globals
+- [x] T49 [FR-28, FR-29] Implement output kinds on `__evo_log` with host-side limits, `__evo_exit`, `text`, `image`, `exit`, and `output.rs` (result text, temporary files, image saving, bounded details) — `runtime.rs`, `prelude.js`, `output.rs`, `mod.rs`, `declarations.rs` — check: the 68 `tools::code` tests pass
+- [x] T50 [P] [FR-28] Draw the output, images, console block and error of a run apart in the Code row; older runs unchanged — `apps/desktop/src/components/ai-elements/code-run.tsx`, `code-run-model.ts`, `code-run.test.ts`, `src/features/chat/transcript-code.test.ts` — check: `bun test` of both files (13 pass); `bun run typecheck`; the running app not checked
+
+### Phase 6 — Structured results, declarations and discovery
+
+Done when: FR-25, FR-26 and FR-27 pass, and the declarations are rebuilt
+when the tools change.
+
+- [x] T51 [FR-27] Write bridge tests: the shell object on success and on a non-zero exit for `bash` and `powershell`, 3 MB of output as head and tail with `full_output_path`, a missing file giving `full_output_error`, a timeout still rejecting, `read` image blocks, a connector `CallToolResult` with `isError` resolving — `crates/evo-engine/src/tools/code/tests.rs` — check: failed before the bridge change (the calls resolved to text)
+- [x] T52 [FR-27] Structured replies in the bridge, built from each call's text and `details` (as built: the shell tools are unchanged, so a direct call stays exactly as before; the bridge reads the exit status and the full-output notice from the text and reads up to 1 MiB of the file); connectors from `details.externalToolResult`, which the engine already kept — `bridge.rs`, `prelude.js` — check: `shell_calls_resolve_to_an_object`, `read_resolves_an_image_to_a_block`, `connector_calls_resolve_to_their_call_tool_result` pass; the FR-6 tests pass unchanged
+- [x] T53 [FR-25] Write declaration tests: pi's layout, identifiers, namespaces with "(some tools not listed)", the round-robin budget, 0 listing namespaces only, return types, the same text in any order — `declarations.rs` — check: failed before the new layout
+- [x] T54 [FR-25] The layout and the budget; `run_code` is built by `code_mode::shape`, called after every selection at start, on reload, on `configure_external_tools` and on `set_code_mode` (as built: `register_all` no longer adds it) — `declarations.rs`, `code_mode.rs`, `tools/mod.rs`, `session.rs`, `modes.rs` — check: `declarations::tests` (8) and `code_mode::tests` pass
+- [x] T55 [FR-26] BM25 in the prelude (`searchTools`, as built in JavaScript: no host function) and in Rust for `tool_search` (`tools/tool_search.rs`, same weights and stems); `ALL_TOOLS`, `describeTool`, `describeNamespace`; `ToolProgram::catalog()` gives a native host the whole catalog past the 1 MiB bound of `list` — `prelude.js`, `mod.rs`, `tool_search.rs`, `crates/evo-agent/src/tool_program.rs` — check: `programs_find_tools`, `tool_search::tests` pass
+
+### Phase 7 — Exposure, style and tool search
+
+Done when: FR-23, FR-24, FR-33 and FR-34 pass in the engine, and the
+settings work in the running app.
+
+- [x] T56 [FR-23, FR-24] Write tests: undeclared tools are absent from every request, a program still calls one, a direct call to one fails — `crates/evo-engine/src/tools/code/tests.rs` (as built: in the engine's loop tests, beside the tool), `code_mode_tests.rs` — check: `undeclared_tools_are_left_out_of_requests_but_programs_reach_them`, `exposure_decides_what_the_model_is_told` pass
+- [x] T57 [FR-23, FR-24] `AgentTool::declared` and `AgentTool::view_of` (defaults keep every tool as it was); the request and the prompt-prefix comparison take declared tools only — `crates/evo-agent/src/agent_tool.rs`, `agent_loop.rs`, `crates/evo-harness/src/agent_harness.rs` — check: `cargo test -p evo-agent -p evo-harness` pass
+- [x] T58 [FR-23, FR-24] Write engine tests: exposure from definitions, the `on` note, `only` hiding callable tools while `ask_user` stays, Hidden never registered, off restoring the originals, no note added twice — `code_mode_tests.rs` — check: failed before `shape`
+- [x] T59 [FR-23, FR-24] `shape` with `View`, `split_external`, `set_code_mode {enabled, style?, inlineBudget?}`, `get_state.codeModeStyle` / `codeInlineBudget`, `--code-mode-style`, `--code-inline-budget`; the protocol takes `exposure` and `namespace` beside a definition (`ExternalToolEntry`); the system prompt lists declared tools only — `code_mode.rs`, `modes.rs`, `rpc/protocol.rs`, `args.rs`, `host.rs`, `session.rs` — check: T58 passes; a real engine over RPC: configured exposure, Hidden dropped, `tool_search` added, style switch and a bad style refused (smoke script, 2026-12-01)
+- [x] T60 [FR-33] `tool_search` with `added_tool_names` and pi's text; it loads into code mode's state, which `declared()` reads on the next request. The connectors reached through code are told in a `<mcp_servers>` message appended to the conversation when the list changes (as built: always as an appended message, also the first time, so the system prompt never changes) — `tools/tool_search.rs`, `code_mode.rs` — check: `a_search_loads_its_matches`, `on_search_tools_bring_tool_search_and_connectors_are_named` pass
+- [x] T61 [FR-23, FR-26, FR-27, FR-34] Shell: with code mode on, every connector tool goes with `exposure` (`connectors.exposure`, default `code`) and `namespace` (the server's instructions), and no search pair; the pool's tool list carries `instructions`; code mode, its style and budget reach engines (`set_code_mode` with all three) and reconfigure their tools — `apps/desktop/src-tauri/src/agent_tools/mcp.rs`, `engine.rs`, `supervisor/settings.rs`, `crates/evo-mcp/src/pool.rs` — check: `cargo check`; `bun run test:shell`
+- [x] T62 [P] [FR-23, FR-24, FR-25] UI: Reach in code mode per connector and per tool (Customize → Connectors); Code mode style and Declaration budget (Settings → Experimental); UI map updated — `connectors-section.tsx`, `lib/connector-exposure.ts`, `experimental-settings.tsx`, `apps/desktop/README.md` — check: `bun run typecheck`; `bun test src/lib/connector-exposure.test.ts`; the running app not checked
+
+### Phase 8 — `store` / `load`
+
+Done when: FR-31 and US-9 pass.
+
+- [x] T63 [FR-31] Write tests: pi's limits and errors, delete with `undefined`, writes kept only on success, another branch without them — `crates/evo-engine/src/tools/code/tests.rs` — check: failed before `store.rs` (no `store` global)
+- [x] T64 [FR-31] `store.rs` (snapshot along the branch, one `evo.code_mode.store.v1` entry per successful run), the snapshot in the prelude, writes as output kind 5, the chat's harness from `code_mode::set_host` (as built: a subagent in the same engine uses its chat's store; a nested session, its own engine, has its own) — `store.rs`, `runtime.rs`, `prelude.js`, `mod.rs`, `code_mode.rs`, `session.rs` — check: `stored_values_reach_later_programs_on_their_branch` passes
+
+### Phase 9 — `models`
+
+Done when: FR-32 passes for image models.
+
+- [x] T65 [FR-32] `DevModel::output_image` and `output_text` from models.dev `modalities.output`; `ImagesOptions::aspect_ratio` / `size` as OpenRouter's `image_config` — `crates/evo-runtime/src/models_dev.rs`, `crates/evo-ai/src/images.rs` — check: `output_modalities_mark_image_models` passes
+- [x] T66 [FR-32] Write tests: the code-only tools refuse a direct call, image models come from models.dev on OpenRouter only, bad options throw and bad models are error results; through a program, values come back, at most four at once, usage reaches the run, unshown images get the note (as built: fake tools with the real names stand in for a provider, since a real call needs a key) — `crates/evo-engine/src/tools/models.rs`, `tools/code/tests.rs` — check: failed before the tools existed
+- [x] T67 [FR-32] `model_list` and `model_generate_images` and the `models` global with a queue of four; nested usage reaches `run_code` through the tool program's own accounting — `tools/models.rs`, `prelude.js`, `bridge.rs`, `mod.rs`, `code_mode.rs`, `tools/info.rs` — check: T66 passes; a real OpenRouter call not run
+- [x] T68 [FR-32] Dropped (spec 6.2, 2026-12-01): no classifier models, no `pi-decision` or System One API
+
+### Phase 10 — Measure again
+
+- [ ] T69 [SC-1] Run set B three times per arm with one fixed model; run set C. As built: `tasks-c.ts` (a tracker connector of 100 tools, 6 tasks; the runner answers the calls) and a one-word probe per arm that reports the fixed prompt per request — `scripts/bench/code-mode/` — check: the tasks' checks fail before any work and pass for the intended change (dry check, 2026-12-01); the runner bundles; the runs not done (they spend tokens; the owner starts them)
+
 ## 2. Verification
 
 | Requirement | Test or check | Result |
@@ -89,6 +144,18 @@ Done when: FR-15, US-5 and SC-1 to SC-4 are checked.
 | FR-20 | `approval::tests` (code rows); real subagent end to end | partly: approval rows passed (2026-11-22); subagent not run |
 | FR-21 | T1 `cargo test -p evo-hooks updated_tool_output`, T3 `cargo test -p evo-engine hooks::tests::output` | passed (2026-11-22) |
 | FR-22 | `crates/evo-engine/src/tools/lsp.rs` skips the wait for calls from code; benchmark `license-and-check` with code mode on: 420 s before, 11–12 s after | passed (2026-11-22) |
+| FR-23 | `code_mode::tests::{exposure_decides_what_the_model_is_told, on_search_tools_bring_tool_search_and_connectors_are_named}`, `tools::code::tests::undeclared_tools_are_left_out_of_requests_but_programs_reach_them`, shell `code_mode_definitions_carry_exposure_and_namespace`, `bun test src/lib/connector-exposure.test.ts`; RPC smoke against the real engine | passed (2026-12-01); Customize → Connectors in the running app not checked |
+| FR-24 | `code_mode::tests::{switching_adds_and_removes_the_code_tool, the_only_style_moves_tools_into_run_code}`; RPC smoke (`set_code_mode` with style and budget, a bad style refused) | passed (2026-12-01); the style switch in the running app not checked |
+| FR-25 | `tools::code::declarations::tests` (8), `code_mode::tests::the_only_style_moves_tools_into_run_code` | passed (2026-12-01) |
+| FR-26 | `tools::code::tests::{programs_find_tools, connector_calls_resolve_to_their_call_tool_result}`, `tools::tool_search::tests::ranking_puts_exact_names_then_coverage_first` | passed (2026-12-01) |
+| FR-27 | `tools::code::tests::{shell_calls_resolve_to_an_object, read_resolves_an_image_to_a_block, connector_calls_resolve_to_their_call_tool_result}`; the FR-6 tests unchanged | passed (2026-12-01) |
+| FR-28 | `tools::code::tests::{a_program_calls_tools_and_returns_its_last_value, several_texts_get_headers, a_failure_keeps_partial_output_and_lists_calls, exit_ends_the_program_successfully, images_are_saved_and_named, the_output_limits_stop_a_printing_loop, details_stay_bounded, a_hook_can_hide_a_secret_and_a_malformed_copy_is_ignored}`; `bun test code-run.test.ts transcript-code.test.ts` | passed (2026-12-01); the running app not checked |
+| FR-29 | `tools::code::tests::long_output_keeps_start_and_end_and_a_full_copy` | passed (2026-12-01) |
+| FR-30 | `tools::code::source::tests` (7), `tools::code::tests::{timeout_ms_sets_the_time_limit, a_bad_options_line_runs_nothing}` | passed (2026-12-01) |
+| FR-31 | `tools::code::tests::stored_values_reach_later_programs_on_their_branch` | passed (2026-12-01) |
+| FR-32 | `tools::models::tests` (3), `tools::code::tests::models_generate_images_through_their_tools`, `models_dev::tests::output_modalities_mark_image_models` | passed (2026-12-01); a real image generation not run (needs an OpenRouter key) |
+| FR-33 | `tools::tool_search::tests::a_search_loads_its_matches`, `code_mode::tests::on_search_tools_bring_tool_search_and_connectors_are_named` | passed (2026-12-01) |
+| FR-34 | shell `code_mode_definitions_carry_exposure_and_namespace` (51 tools, no search pair) | passed (2026-12-01) |
 | NFR-1 | `runtime::tests::a_program_starts_quickly` (under 500 ms in a debug build; the 50 ms release target not measured) | passed (2026-11-22) (debug bound) |
 | NFR-2 | CI on three platforms | not run |
 | NFR-3 | T24 benchmark | not run |

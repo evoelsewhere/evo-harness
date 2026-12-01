@@ -1069,6 +1069,7 @@ mod tests {
             server: gate::KEY.into(),
             tool: name.into(),
             read_only: false,
+            instructions: None,
         }
     }
 

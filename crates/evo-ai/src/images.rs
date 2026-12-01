@@ -144,6 +144,12 @@ pub struct ImagesOptions {
     pub timeout_ms: Option<u64>,
     pub max_retries: Option<u32>,
     pub max_retry_delay_ms: Option<u64>,
+    /// Desired aspect ratio, such as `16:9` (pi's `aspectRatio`; OpenRouter's
+    /// `image_config.aspect_ratio`).
+    pub aspect_ratio: Option<String>,
+    /// Desired resolution: `1K`, `2K` or `4K` (pi's `size`; OpenRouter's
+    /// `image_config.image_size`).
+    pub size: Option<String>,
 }
 
 /// `Debug` redacts credentials: `api_key` is shown only as present or absent,
@@ -158,6 +164,8 @@ impl fmt::Debug for ImagesOptions {
             timeout_ms,
             max_retries,
             max_retry_delay_ms,
+            aspect_ratio,
+            size,
         } = self;
         f.debug_struct("ImagesOptions")
             .field("api_key", &api_key.as_ref().map(|_| "<redacted>"))
@@ -165,6 +173,8 @@ impl fmt::Debug for ImagesOptions {
             .field("timeout_ms", timeout_ms)
             .field("max_retries", max_retries)
             .field("max_retry_delay_ms", max_retry_delay_ms)
+            .field("aspect_ratio", aspect_ratio)
+            .field("size", size)
             .finish()
     }
 }
@@ -263,7 +273,17 @@ async fn openrouter_generate_images(
     };
 
     let url = format!("{}/chat/completions", model.base_url.trim_end_matches('/'));
-    let payload = build_openrouter_payload(&model, &context);
+    let mut payload = build_openrouter_payload(&model, &context);
+    let mut image_config = serde_json::Map::new();
+    if let Some(ratio) = &options.aspect_ratio {
+        image_config.insert("aspect_ratio".into(), serde_json::json!(ratio));
+    }
+    if let Some(size) = &options.size {
+        image_config.insert("image_size".into(), serde_json::json!(size));
+    }
+    if !image_config.is_empty() {
+        payload["image_config"] = serde_json::Value::Object(image_config);
+    }
     let idle = options.timeout_ms.map(|ms| ms as i64);
     let client = match crate::http::build_client(&model.base_url, idle, None) {
         Ok(c) => c,
@@ -544,6 +564,7 @@ mod tests {
             timeout_ms: Some(1500),
             max_retries: Some(2),
             max_retry_delay_ms: Some(900),
+            ..Default::default()
         };
         let debug = format!("{options:?}");
         assert!(!debug.contains("SECRET-KEY"), "{debug}");

@@ -39,9 +39,16 @@ fn assistant(content: Vec<Content>, stop: StopReason) -> AssistantMessage {
     }
 }
 
+/// The tool names of each model request, in order.
+static SEEN_TOOLS: Mutex<Vec<Vec<String>>> = Mutex::new(Vec::new());
+
 fn stream(messages: Vec<AssistantMessage>) -> evo_agent::StreamFn {
     let queue = Arc::new(Mutex::new(VecDeque::from(messages)));
-    evo_agent::stream_fn(move |_model, _ctx, _opts| {
+    evo_agent::stream_fn(move |_model, ctx, _opts| {
+        SEEN_TOOLS
+            .lock()
+            .unwrap()
+            .push(ctx.tools.iter().map(|t| t.name.clone()).collect());
         let (mut producer, stream) = create_assistant_message_event_stream();
         let next = queue.lock().unwrap().pop_front();
         tokio::spawn(async move {
@@ -190,6 +197,19 @@ fn details(result: &ToolResultMessage) -> Value {
     result.details.clone().unwrap_or(Value::Null)
 }
 
+/// The text blocks the agent reads, with the wall time as `N`.
+fn blocks(result: &ToolResultMessage) -> Vec<String> {
+    let wall = regex::Regex::new(r"Wall time \d+\.\d seconds").unwrap();
+    result
+        .content
+        .iter()
+        .filter_map(|c| match c {
+            Content::Text(t) => Some(wall.replace(&t.text, "Wall time N seconds").into_owned()),
+            _ => None,
+        })
+        .collect()
+}
+
 // ── Fake tools ──────────────────────────────────────────────────────────────
 
 type Behaviour = Arc<
@@ -329,12 +349,14 @@ async fn a_program_calls_tools_and_returns_its_last_value() {
     assert_eq!(d["stdout"], "got \"hi\"");
     assert_eq!(d["toolsUsed"], json!(["echo"]));
     assert_eq!(d["calls"][0]["ok"], true);
-    let shown = text(&result);
-    assert!(shown.starts_with(r#"{"a":"\"hi\"","n":2}"#), "{shown}");
-    assert!(shown.contains("--- console ---\ngot \"hi\""), "{shown}");
-    assert!(
-        shown.contains("--- tools used: echo (1 call) ---"),
-        "{shown}"
+    // FR-28: pi's layout.
+    assert_eq!(
+        blocks(&result),
+        [
+            "Script completed\nWall time N seconds\nOutput:\n",
+            r#"{"a":"\"hi\"","n":2}"#,
+            "<console_output>\ngot \"hi\"\n</console_output>",
+        ]
     );
 }
 
@@ -359,7 +381,11 @@ async fn failed_calls_throw_tool_errors() {
     assert_eq!(d["error"], "ToolError: tool error: it broke");
     assert_eq!(d["line"], 2);
     assert_eq!(d["toolsUsed"], json!(["echo", "fail"]));
-    assert!(text(&uncaught).contains("--- error (line 2) ---\nToolError: tool error: it broke"));
+    assert_eq!(
+        blocks(&uncaught).last().unwrap(),
+        "Script error:\nToolError: tool error: it broke\n    at code.js:2\n\n\
+         Tool calls made before the failure (they are not undone): echo (ok), fail (error)"
+    );
 }
 
 // FR-12: excluded and unknown tools.
@@ -460,17 +486,230 @@ async fn a_program_has_no_call_cap_by_default() {
     assert_eq!(details(&result)["result"], 200);
 }
 
-// FR-13: the result is cut to the usual limit.
+// ── Output, as pi shapes it (FR-28 – FR-30) ────────────────────────────────
+
+/// The path in a `[Full output: …]` or `[Image saved to …]` line.
+fn path_in(line: &str, open: &str, close: &str) -> std::path::PathBuf {
+    let start = line.find(open).expect(open) + open.len();
+    let end = start + line[start..].find(close).expect(close);
+    std::path::PathBuf::from(&line[start..end])
+}
+
+// FR-28: each text() is an item; several get pi's headers, and a top-level
+// return is the last one.
 #[tokio::test]
-async fn a_large_result_is_cut() {
-    let result = run("'x'.repeat(200000)").await;
-    let shown = text(&result);
-    assert!(shown.len() < 60_000, "{}", shown.len());
-    assert!(
-        shown.contains("[Output cut to"),
-        "{}",
-        &shown[shown.len() - 200..]
+async fn several_texts_get_headers() {
+    let result = run("text('a');\ntext({ b: 1 });\nreturn 'c';").await;
+    assert!(!result.is_error, "{}", text(&result));
+    assert_eq!(
+        blocks(&result)[1..],
+        [
+            "==> text 1/3 <==\na",
+            "==> text 2/3 <==\n{\"b\":1}",
+            "==> text 3/3 <==\nc"
+        ]
     );
+}
+
+// FR-28: a failure keeps what was shown and names the calls that ran.
+#[tokio::test]
+async fn a_failure_keeps_partial_output_and_lists_calls() {
+    let failed =
+        run("text('partial');\nawait tools.echo({ value: 'x' });\n\nawait tools.fail({});").await;
+    assert!(failed.is_error);
+    assert_eq!(
+        blocks(&failed),
+        [
+            "Script failed\nWall time N seconds\nOutput:\n",
+            "partial",
+            "Script error:\nToolError: tool error: it broke\n    at code.js:4\n\n\
+             Tool calls made before the failure (they are not undone): echo (ok), fail (error)",
+        ]
+    );
+    let thrown = run("console.log('before');\nthrow new Error('boom');").await;
+    assert_eq!(
+        blocks(&thrown)[1..],
+        [
+            "<console_output>\nbefore\n</console_output>",
+            "Script error:\nError: boom\n    at code.js:2\n\nNo tool calls were made."
+        ]
+    );
+}
+
+// FR-28: exit() ends the program successfully, even inside a try.
+#[tokio::test]
+async fn exit_ends_the_program_successfully() {
+    for code in [
+        "text('a');\nexit();\ntext('b');",
+        "text('a');\ntry { exit() } catch {}\ntext('b');\nfor (;;) {}",
+    ] {
+        let result = run(code).await;
+        assert!(!result.is_error, "{code}: {}", text(&result));
+        assert_eq!(blocks(&result)[1..], ["a"], "{code}");
+    }
+}
+
+// FR-28: images are shown in order, each saved once to a file named before it.
+#[tokio::test]
+async fn images_are_saved_and_named() {
+    let result = run("image('data:image/png;base64,aGk=');\n\
+         image({ type: 'image', data: 'aGk=', mimeType: 'image/png' });\n\
+         image({ image_url: { url: 'data:image/jpeg;base64,/9j/' } });\n\
+         const errors = [];\n\
+         for (const bad of ['https://example.com/a.png', 'data:image/bmp;base64,AA==', 42]) {\n\
+           try { image(bad) } catch (e) { errors.push(e.message) }\n\
+         }\n\
+         return errors;")
+    .await;
+    assert!(!result.is_error, "{}", text(&result));
+    let images: Vec<&ImageContent> = result
+        .content
+        .iter()
+        .filter_map(|c| match c {
+            Content::Image(image) => Some(image),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(images.len(), 3);
+    assert_eq!(images[0].mime_type, "image/png");
+    assert_eq!(images[2].mime_type, "image/jpeg");
+    let shown = blocks(&result);
+    assert!(shown[1].starts_with("[Image saved to "), "{shown:?}");
+    assert!(shown[1].ends_with(" (image/png, 2B)]"), "{shown:?}");
+    assert_eq!(shown[1], shown[2], "the same image is saved once");
+    let saved = path_in(&shown[1], "[Image saved to ", " (");
+    assert_eq!(std::fs::read(&saved).unwrap(), b"hi");
+    assert!(saved.to_string_lossy().ends_with(".png"));
+    assert!(path_in(&shown[3], "[Image saved to ", " (")
+        .to_string_lossy()
+        .ends_with(".jpg"));
+    assert_eq!(
+        details(&result)["result"],
+        json!([
+            "image() takes a base64 data: URL, { image_url } or an image block; remote URLs are not supported",
+            "image() supports PNG, JPEG, GIF and WebP images, not image/bmp",
+            "image() takes a base64 data: URL, { image_url } or an image block; remote URLs are not supported",
+        ])
+    );
+}
+
+const OUTPUT_LIMIT: &str = "script output exceeded the limit of 16777216 characters or 100000 \
+     text(), image(), and console calls. Print a summary instead, or write large data to a file \
+     with a tool.";
+
+// FR-28: the output limits stop a program that prints without end, even
+// when it catches the error; `details` stays bounded.
+#[tokio::test]
+async fn the_output_limits_stop_a_printing_loop() {
+    for code in [
+        "for (;;) console.log('x'.repeat(1000));",
+        "for (;;) text('');",
+        "for (;;) { try { console.log('x'.repeat(100000)) } catch {} }",
+    ] {
+        let started = Instant::now();
+        let result = run(code).await;
+        assert!(result.is_error, "{code}");
+        let d = details(&result);
+        assert_eq!(d["limit"], "output", "{code}");
+        assert!(
+            d["error"].as_str().unwrap().contains(OUTPUT_LIMIT),
+            "{code}: {}",
+            d["error"]
+        );
+        assert!(
+            d.to_string().len() < 512 * 1024,
+            "{code}: details of {} bytes",
+            d.to_string().len()
+        );
+        assert!(started.elapsed() < Duration::from_secs(30), "{code}");
+    }
+}
+
+// FR-29: long output keeps its start and end; the whole of it is in a file.
+#[tokio::test]
+async fn long_output_keeps_start_and_end_and_a_full_copy() {
+    let result = run("'a'.repeat(30000) + 'b'.repeat(30000)").await;
+    assert!(!result.is_error, "{}", text(&result));
+    let shown = blocks(&result);
+    assert_eq!(shown.len(), 2, "{shown:?}");
+    let body = &shown[1];
+    let expected_start = format!(
+        "Warning: truncated output (original token count: 15000)\nTotal output lines: 1\n\n{}…5000 tokens truncated…{}\n\n[Full output: ",
+        "a".repeat(20000),
+        "b".repeat(20000)
+    );
+    assert!(body.starts_with(&expected_start), "{}", &body[..200]);
+    assert!(
+        body.ends_with(" (read with offset/limit)]"),
+        "{}",
+        &body[body.len() - 200..]
+    );
+    let file = path_in(body, "[Full output: ", " (read with");
+    let saved = std::fs::read_to_string(&file).unwrap();
+    assert_eq!(saved, format!("{}{}", "a".repeat(30000), "b".repeat(30000)));
+
+    // FR-30: the budget is the program's to set.
+    let small = run("// @options: {\"max_output_tokens\": 10}\n'x'.repeat(100)").await;
+    let body = &blocks(&small)[1];
+    assert!(
+        body.starts_with(&format!(
+            "Warning: truncated output (original token count: 25)\nTotal output lines: 1\n\n{}…15 tokens truncated…{}\n\n",
+            "x".repeat(20),
+            "x".repeat(20)
+        )),
+        "{body}"
+    );
+}
+
+// FR-30: `timeout_ms` is this run's time limit.
+#[tokio::test]
+async fn timeout_ms_sets_the_time_limit() {
+    let started = Instant::now();
+    let result = run("// @options: {\"timeout_ms\": 300}\nfor (;;) {}").await;
+    assert!(started.elapsed() < Duration::from_secs(5));
+    assert!(result.is_error);
+    let d = details(&result);
+    assert_eq!(d["limit"], "time");
+    assert_eq!(
+        blocks(&result).last().unwrap(),
+        "Script error:\nScript timed out: The program ran out of time (300 ms limit).\n\n\
+         No tool calls were made."
+    );
+}
+
+// FR-30: a bad options line runs nothing.
+#[tokio::test]
+async fn a_bad_options_line_runs_nothing() {
+    let result = run("// @options: {\"x\": 1}\nawait tools.echo({ value: 'a' });").await;
+    assert!(result.is_error);
+    assert_eq!(details(&result)["calls"], json!([]));
+    assert_eq!(
+        blocks(&result),
+        [
+            "Script failed\nWall time N seconds\nOutput:\n",
+            "Script error:\n@options only supports `max_output_tokens` and `timeout_ms`; got `x`\n\n\
+             No tool calls were made."
+        ]
+    );
+}
+
+// FR-28: `details` keeps bounded copies, whatever the program printed.
+#[tokio::test]
+async fn details_stay_bounded() {
+    let result =
+        run("for (let i = 0; i < 200; i++) console.log('y'.repeat(2000));\n'z'.repeat(200000)")
+            .await;
+    assert!(!result.is_error, "{}", text(&result));
+    let d = details(&result);
+    for key in ["result", "stdout"] {
+        let kept = d[key].as_str().unwrap();
+        assert!(
+            kept.chars().count() <= 64 * 1024 + 16,
+            "{key}: {}",
+            kept.len()
+        );
+        assert!(kept.ends_with("…[cut]"), "{key}");
+    }
 }
 
 // FR-14: stopping the turn stops the program and its calls.
@@ -644,8 +883,7 @@ fn sample() -> AgentToolResult {
                 }],
                 ..Default::default()
             },
-            stopped: None,
-            limits: runtime::Limits::default(),
+            ..Default::default()
         },
     )
 }
@@ -669,12 +907,17 @@ fn a_hook_can_hide_a_secret_and_a_malformed_copy_is_ignored() {
     let mut copy = hook_view(&original).unwrap();
     copy["result"] = json!("deploy token: [hidden]");
     let changed = hook_apply(&original, &copy).unwrap();
-    let shown = match &changed.content[0] {
-        TextContentOrImage::Text(t) => t.text.clone(),
-        _ => unreachable!(),
-    };
-    assert!(shown.starts_with("deploy token: [hidden]"), "{shown}");
-    assert!(!shown.contains("abc123"));
+    let shown: Vec<String> = changed
+        .content
+        .iter()
+        .filter_map(|part| match part {
+            TextContentOrImage::Text(t) => Some(t.text.clone()),
+            _ => None,
+        })
+        .collect();
+    assert!(shown[0].starts_with("Script completed\n"), "{shown:?}");
+    assert_eq!(shown[1], "deploy token: [hidden]");
+    assert!(!shown.concat().contains("abc123"));
     assert_eq!(changed.details["result"], "deploy token: [hidden]");
 
     for bad in [
@@ -811,6 +1054,506 @@ async fn shell_and_file_shortcuts() {
     // One ordinary call per shortcut.
     assert_eq!(d["toolsUsed"], json!(["bash", "read", "write", "edit"]));
     assert_eq!(d["calls"].as_array().unwrap().len(), 7);
+}
+
+// ── Structured results (FR-27) ─────────────────────────────────────────────
+
+/// A shell tool named `name` that answers each test command like the real
+/// one: text, the exit status at the end, the cut and its file in `details`.
+fn shell_like(name: &'static str, full: std::path::PathBuf) -> Arc<dyn AgentTool> {
+    let status = if name == "bash" {
+        "Command exited with code"
+    } else {
+        "PowerShell exited with code"
+    };
+    fake(
+        name,
+        Arc::new(move |args, _| {
+            let command = args["command"].as_str().unwrap_or_default().to_owned();
+            let full = full.display().to_string();
+            Box::pin(async move {
+                match command.as_str() {
+                    "ok" => Ok(AgentToolResult::text("hello")),
+                    "fail" => Err(AgentError::Tool(format!("partial\n\n{status} 3"))),
+                    "big" | "gone" => {
+                        let path = if command == "big" {
+                            full
+                        } else {
+                            format!("{full}.missing")
+                        };
+                        Ok(AgentToolResult {
+                            content: vec![TextContentOrImage::text(format!(
+                                "tail\n\n[Showing lines 9-9 of 9 (50.0KB limit). Full output: {path}]"
+                            ))],
+                            details: json!({ "truncation": { "truncated": true }, "full_output_path": path }),
+                            ..Default::default()
+                        })
+                    }
+                    _ => Err(AgentError::Tool("Command timed out after 2s".into())),
+                }
+            })
+        }),
+    )
+}
+
+// FR-27: a shell call resolves to pi's object, also on a non-zero exit; a
+// long output is its file's head and tail; a timeout still rejects.
+#[tokio::test]
+async fn shell_calls_resolve_to_an_object() {
+    let dir = tempfile::tempdir().unwrap();
+    let full = dir.path().join("full.txt");
+    std::fs::write(
+        &full,
+        format!("{}{}", "A".repeat(1_500_000), "B".repeat(1_500_000)),
+    )
+    .unwrap();
+    for shell in ["bash", "powershell"] {
+        let result = run_with(
+            &format!(
+                "const call = (command) => tools.{shell}({{ command }});\n\
+                 const ok = await call('ok');\n\
+                 const failed = await call('fail');\n\
+                 const big = await call('big');\n\
+                 const gone = await call('gone');\n\
+                 let timedOut = '';\n\
+                 try {{ await call('slow') }} catch (e) {{ timedOut = e.name }}\n\
+                 return {{ ok, failed, gone, timedOut, big: {{ length: big.output.length, truncated: big.truncated,\n\
+                   path: big.full_output_path, head: big.output.slice(0, 3), tail: big.output.slice(-3),\n\
+                   omitted: big.output.includes('bytes omitted'), exit: big.exit_code }} }};"
+            ),
+            runtime::Limits::default(),
+            vec![shell_like(shell, full.clone())],
+            None,
+            CancellationToken::new(),
+        )
+        .await;
+        assert!(!result.is_error, "{shell}: {}", text(&result));
+        let r = &details(&result)["result"];
+        assert_eq!(r["ok"]["output"], "hello", "{shell}");
+        assert_eq!(r["ok"]["exit_code"], 0);
+        assert_eq!(r["ok"]["truncated"], false);
+        assert!(r["ok"]["wall_time_seconds"].is_number());
+        assert!(r["ok"].get("full_output_path").is_none());
+        assert_eq!(r["failed"]["output"], "partial", "{shell}");
+        assert_eq!(r["failed"]["exit_code"], 3, "{shell}");
+        let big = &r["big"];
+        assert_eq!(big["truncated"], true);
+        assert_eq!(big["path"], full.display().to_string());
+        assert_eq!(big["head"], "AAA");
+        assert_eq!(big["tail"], "BBB");
+        assert_eq!(big["omitted"], true);
+        assert_eq!(big["exit"], 0);
+        let length = big["length"].as_u64().unwrap();
+        assert!((1_048_576..1_048_576 + 100).contains(&length), "{length}");
+        assert_eq!(r["gone"]["output"], "tail");
+        assert_eq!(r["gone"]["truncated"], true);
+        assert!(r["gone"]["full_output_error"].is_string(), "{}", r["gone"]);
+        assert_eq!(r["timedOut"], "ToolError");
+    }
+}
+
+// FR-27: `read` of an image resolves to an image block, which the program
+// shows with image(); it is not attached on its own.
+#[tokio::test]
+async fn read_resolves_an_image_to_a_block() {
+    let read = fake(
+        "read",
+        Arc::new(|_, _| {
+            Box::pin(async {
+                Ok(AgentToolResult {
+                    content: vec![
+                        TextContentOrImage::text("Read image file [image/png]"),
+                        TextContentOrImage::Image(ImageContent {
+                            kind: ImageContentType,
+                            data: "aGk=".into(),
+                            mime_type: "image/png".into(),
+                        }),
+                    ],
+                    ..Default::default()
+                })
+            })
+        }),
+    );
+    let hidden = run_with(
+        "const img = await tools.read({ path: 'a.png' });\n[img.type, img.mimeType, img.data, img.note]",
+        runtime::Limits::default(),
+        vec![read.clone()],
+        None,
+        CancellationToken::new(),
+    )
+    .await;
+    assert_eq!(
+        details(&hidden)["result"],
+        json!(["image", "image/png", "aGk=", "Read image file [image/png]"])
+    );
+    let images = |result: &ToolResultMessage| {
+        result
+            .content
+            .iter()
+            .filter(|c| matches!(c, Content::Image(_)))
+            .count()
+    };
+    assert_eq!(images(&hidden), 0, "not shown, not attached");
+    let shown = run_with(
+        "image(await tools.read({ path: 'a.png' }));",
+        runtime::Limits::default(),
+        vec![read],
+        None,
+        CancellationToken::new(),
+    )
+    .await;
+    assert_eq!(images(&shown), 1);
+}
+
+// FR-27, FR-25: a connector call resolves to its CallToolResult, also when
+// it is an error; a name with `-` is called by its identifier.
+#[tokio::test]
+async fn connector_calls_resolve_to_their_call_tool_result() {
+    let made = fake(
+        "mcp__dev-radius__create",
+        Arc::new(|_, _| {
+            Box::pin(async {
+                let raw = json!({
+                    "content": [{ "type": "text", "text": "made #1" }],
+                    "structuredContent": { "number": 1 }
+                });
+                Ok(AgentToolResult {
+                    content: vec![TextContentOrImage::text("made #1")],
+                    details: json!({ "externalToolResult": raw }),
+                    ..Default::default()
+                })
+            })
+        }),
+    );
+    let bad = fake(
+        "mcp__dev-radius__delete",
+        Arc::new(|_, _| {
+            Box::pin(async {
+                let kept = json!({ "content": [{ "type": "text", "text": "no such issue" }], "isError": true });
+                Err(AgentError::StructuredTool(Box::new(AgentToolResult {
+                    content: vec![TextContentOrImage::text("no such issue")],
+                    details: json!({ "externalToolResult": kept }),
+                    ..Default::default()
+                })))
+            })
+        }),
+    );
+    let result = run_with(
+        "const made = await tools.mcp__dev_radius__create({});\n\
+         const bad = await tools.mcp__dev_radius__delete({});\n\
+         return { made, bad, names: ALL_TOOLS.map(t => t.name) };",
+        runtime::Limits::default(),
+        vec![made, bad],
+        None,
+        CancellationToken::new(),
+    )
+    .await;
+    assert!(!result.is_error, "{}", text(&result));
+    let r = &details(&result)["result"];
+    assert_eq!(
+        r["made"],
+        json!({ "content": [{ "type": "text", "text": "made #1" }], "structuredContent": { "number": 1 }, "isError": false })
+    );
+    assert_eq!(r["bad"]["isError"], true);
+    assert_eq!(r["bad"]["content"][0]["text"], "no such issue");
+    assert_eq!(
+        r["names"],
+        json!(["mcp__dev_radius__create", "mcp__dev_radius__delete"])
+    );
+}
+
+/// A tool that answers `ok`, with `description` and one `query` field.
+fn described(name: &'static str, description: &'static str) -> Arc<dyn AgentTool> {
+    Arc::new(Fake {
+        schema: Tool {
+            name: name.into(),
+            description: description.into(),
+            parameters: Schema::new(json!({ "type": "object", "properties": {
+                "query": { "type": "string", "description": "What to look for" }
+            } })),
+            constrained_sampling: None,
+        },
+        behaviour: Arc::new(|_, _| Box::pin(async { Ok(AgentToolResult::text("ok")) })),
+    })
+}
+
+// FR-26: searchTools ranks by BM25 (an exact name first, then the query
+// terms covered); describeTool gives a section; describeNamespace gives the
+// connector's description, instructions and tools.
+#[tokio::test]
+async fn programs_find_tools() {
+    let _lock = crate::code_mode::TEST_LOCK.lock().await;
+    crate::code_mode::reset();
+    crate::code_mode::set_external(
+        Vec::new(),
+        vec![crate::tools::code::declarations::Namespace {
+            name: "mcp__git-hub".into(),
+            description: Some("GitHub issues".into()),
+            instructions: Some("Use owner/repo.".into()),
+        }],
+    );
+    let tools = vec![
+        described(
+            "mcp__git-hub__create_issue",
+            "Create an issue in a repository.",
+        ),
+        described(
+            "mcp__git-hub__list_issues",
+            "List the issues of a repository.",
+        ),
+        described(
+            "mcp__db__run_query",
+            "Run a SQL query against the database.",
+        ),
+        described("read", "Read a file."),
+    ];
+    let result = run_with(
+        "const names = (found) => found.map((t) => t.name);\n\
+         let bad = '';\n\
+         try { await searchTools('x', { limit: 0 }) } catch (e) { bad = e.message }\n\
+         return {\n\
+           create: names(await searchTools('create issue')),\n\
+           issues: names(await searchTools('issues', { limit: 1 })),\n\
+           exact: names(await searchTools('read'))[0],\n\
+           scoped: names(await searchTools('query', { namespace: 'git_hub' })),\n\
+           sql: names(await searchTools('sql database')),\n\
+           described: await describeTool('mcp__git_hub__create_issue'),\n\
+           missing: await describeTool('nope'),\n\
+           space: await describeNamespace('git-hub'),\n\
+           all: ALL_TOOLS.length,\n\
+           bad,\n\
+         };",
+        runtime::Limits::default(),
+        tools,
+        None,
+        CancellationToken::new(),
+    )
+    .await;
+    crate::code_mode::reset();
+    assert!(!result.is_error, "{}", text(&result));
+    let r = &details(&result)["result"];
+    assert_eq!(r["create"][0], "mcp__git_hub__create_issue", "{r}");
+    assert_eq!(r["issues"].as_array().unwrap().len(), 1);
+    assert_eq!(r["exact"], "read");
+    assert!(r["scoped"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|name| name.as_str().unwrap().starts_with("mcp__git_hub__")));
+    assert_eq!(r["sql"][0], "mcp__db__run_query");
+    let described = r["described"].as_str().unwrap();
+    assert!(
+        described
+            .starts_with("Create an issue in a repository.\n\ncodemode tool declaration:\n```ts\n"),
+        "{described}"
+    );
+    assert!(r.get("missing").is_none() || r["missing"].is_null());
+    assert_eq!(
+        r["space"],
+        json!({
+            "name": "mcp__git-hub", "description": "GitHub issues", "instructions": "Use owner/repo.",
+            "tools": ["mcp__git_hub__create_issue", "mcp__git_hub__list_issues"]
+        })
+    );
+    assert_eq!(r["all"], 4);
+    assert_eq!(r["bad"], "searchTools() limit must be a positive integer");
+}
+
+// FR-31: stored values reach later programs of the chat, on their branch;
+// a failed program's writes are gone; pi's limits and errors.
+#[tokio::test]
+async fn stored_values_reach_later_programs_on_their_branch() {
+    let _lock = crate::code_mode::TEST_LOCK.lock().await;
+    crate::code_mode::reset();
+    let harness = evo_harness::agent_harness::AgentHarness::create(Default::default())
+        .await
+        .unwrap();
+    let fork = harness
+        .append_custom_entry("evo.test.mark", None)
+        .await
+        .unwrap();
+    let cell: crate::tools::agent::HarnessCell = Default::default();
+    let _ = cell.set(harness.downgrade());
+    crate::code_mode::set_host(cell);
+    let value = |result: &ToolResultMessage| details(result)["result"].clone();
+
+    let first = run("store('seen', [1, 2]);
+store('gone', 1);
+store('gone', undefined);
+'ok'")
+    .await;
+    assert!(!first.is_error, "{}", text(&first));
+    assert_eq!(
+        value(&run("[load('seen'), load('gone') === undefined, load('nope') === undefined]").await),
+        json!([[1, 2], true, true])
+    );
+
+    let failed = run("store('seen', 'changed');
+throw new Error('x');")
+    .await;
+    assert!(failed.is_error);
+    assert_eq!(value(&run("load('seen')").await), json!([1, 2]));
+
+    let errors = run("const errors = [];
+\n         for (const [k, v] of [[1, 1], ['big', 'x'.repeat(300000)], ['f', () => 1]]) {
+\n           try { store(k, v) } catch (e) { errors.push(e.message) }
+\n         }
+errors")
+    .await;
+    let hint = "store() is for small state such as IDs or summaries. Show images with image(), keep large data in variables, or write it to a file with a tool.";
+    assert_eq!(
+        value(&errors),
+        json!([
+            "store() key must be a string",
+            format!("store(\"big\") value has 300002 characters of JSON, more than the limit of 262144. {hint}"),
+            "store(\"f\") value is not JSON-serializable",
+        ])
+    );
+    let full = run("let error = '';
+\n         try { for (let i = 0; i < 5; i++) store('k' + i, 'x'.repeat(250000)) } catch (e) { error = e.message }
+error").await;
+    assert!(value(&full).as_str().unwrap().starts_with("store is full: stored values would exceed 1048576 characters of JSON. Delete keys with store(key, undefined). "));
+
+    // Another branch, from before anything was stored, has none of it.
+    harness
+        .lane("main")
+        .navigate_tree(Some(&fork), false, None, None)
+        .await
+        .unwrap();
+    assert_eq!(value(&run("load('seen') === undefined").await), json!(true));
+    crate::code_mode::reset();
+}
+
+// FR-32: `models` goes through its code-only tools: values come back, at most
+// four run at once, their usage reaches the run's result, and images the
+// program did not show get pi's note.
+#[tokio::test]
+async fn models_generate_images_through_their_tools() {
+    use base64::Engine as _;
+    let peak = Arc::new(AtomicUsize::new(0));
+    let running = Arc::new(AtomicUsize::new(0));
+    let made = Arc::new(AtomicUsize::new(0));
+    let list = fake(
+        crate::tools::models::LIST,
+        Arc::new(|args, _| {
+            Box::pin(async move {
+                assert_eq!(args["type"], "image");
+                Ok(AgentToolResult {
+                    details: json!([{ "type": "image", "provider": "openrouter", "id": "img", "name": "Img",
+                        "api": "openrouter-images", "input": ["text"] }]),
+                    ..AgentToolResult::text("1 model(s)")
+                })
+            })
+        }),
+    );
+    let generate = {
+        let (peak, running, made) = (peak.clone(), running.clone(), made.clone());
+        fake(
+            crate::tools::models::GENERATE,
+            Arc::new(move |args, _| {
+                let (peak, running, made) = (peak.clone(), running.clone(), made.clone());
+                Box::pin(async move {
+                    let now = running.fetch_add(1, Ordering::SeqCst) + 1;
+                    peak.fetch_max(now, Ordering::SeqCst);
+                    tokio::time::sleep(Duration::from_millis(150)).await;
+                    running.fetch_sub(1, Ordering::SeqCst);
+                    let n = made.fetch_add(1, Ordering::SeqCst);
+                    let data = base64::engine::general_purpose::STANDARD.encode(format!("img{n}"));
+                    let mut usage = evo_ai::types::Usage::zero();
+                    usage.output = 10;
+                    usage.total_tokens = 10;
+                    usage.cost.total = 0.01;
+                    Ok(AgentToolResult {
+                        details: json!({ "provider": args["provider"], "model": args["id"], "stopReason": "stop",
+                            "output": [{ "type": "image", "data": data, "mimeType": "image/png" }] }),
+                        usage: Some(usage),
+                        ..AgentToolResult::text("1 image(s)")
+                    })
+                })
+            }),
+        )
+    };
+    let result = run_with(
+        "const [model] = await models.getAvailableOfType('image');\n\
+         const same = await models.getModelOfType('image', 'openrouter', 'img');\n\
+         const results = await Promise.all(Array.from({ length: 6 }, () =>\n\
+           models.generateImages(model, { input: [{ type: 'text', text: 'a cat' }] })));\n\
+         image(results[0].output[0]);\n\
+         let bad = '';\n\
+         try { await models.getModelsOfType('classifier') } catch (e) { bad = e.message }\n\
+         return { count: results.length, stop: results[0].stopReason, same: same.id, bad };",
+        runtime::Limits::default(),
+        vec![list, generate],
+        None,
+        CancellationToken::new(),
+    )
+    .await;
+    assert!(!result.is_error, "{}", text(&result));
+    assert_eq!(
+        details(&result)["result"],
+        json!({ "count": 6, "stop": "stop", "same": "img", "bad": "models: the type is \"chat\" or \"image\"" })
+    );
+    let peak = peak.load(Ordering::SeqCst);
+    assert!((2..=4).contains(&peak), "peak {peak}");
+    let usage = result
+        .usage
+        .clone()
+        .expect("the run carries its calls' usage");
+    assert!(
+        (usage.cost.total - 0.06).abs() < 1e-9,
+        "{}",
+        usage.cost.total
+    );
+    assert!(
+        text(&result).contains(
+            "Note: models.generateImages() returned 5 image(s) that the script did not show. \
+             Show each image block of result.output with image(block)."
+        ),
+        "{}",
+        text(&result)
+    );
+}
+
+// FR-23, FR-24: the model is told only about declared tools; a program still
+// calls an undeclared one, and the model calling it directly is refused.
+#[tokio::test]
+async fn undeclared_tools_are_left_out_of_requests_but_programs_reach_them() {
+    let undeclared = crate::tools::models::create_model_list();
+    let marker = fake(
+        "marker_for_undeclared",
+        Arc::new(|_, _| Box::pin(async { Ok(AgentToolResult::text("ok")) })),
+    );
+    let program = run_with(
+        "const models = await tools.call('model_list', { type: 'image' });\nArray.isArray(models)",
+        runtime::Limits::default(),
+        vec![undeclared.clone(), marker],
+        None,
+        CancellationToken::new(),
+    )
+    .await;
+    assert!(!program.is_error, "{}", text(&program));
+    assert_eq!(details(&program)["result"], true);
+    // This test's requests only: other tests run beside it.
+    let seen: Vec<Vec<String>> = SEEN_TOOLS
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|names| names.contains(&"marker_for_undeclared".to_string()))
+        .cloned()
+        .collect();
+    assert!(!seen.is_empty());
+    assert!(
+        seen.iter()
+            .any(|names| names.contains(&NAME.to_string())
+                && !names.contains(&"model_list".to_string())),
+        "{seen:?}"
+    );
+    assert!(seen
+        .iter()
+        .all(|names| !names.contains(&"model_list".to_string())));
+    assert!(undeclared
+        .prepare_arguments(json!({ "type": "image" }))
+        .is_err());
 }
 
 // FR-6: grep / glob need the grep / find tools.

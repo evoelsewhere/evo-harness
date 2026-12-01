@@ -1884,12 +1884,37 @@ where
             }
             // Code mode (docs/features/code-mode/spec.md, FR-2): `run_code`
             // is offered, or not, from the next model request.
+            // The style and the declarations' budget come with it when the
+            // person changed them (FR-24, FR-25); absent ones stay.
             "set_code_mode" => match msg.get("enabled").and_then(serde_json::Value::as_bool) {
                 Some(on) => {
-                    crate::code_mode::set(on);
-                    crate::code_mode::apply(harness)
-                        .await
-                        .map(|()| serde_json::json!({ "codeMode": on }))
+                    let style = match msg.get("style").and_then(serde_json::Value::as_str) {
+                        None => Ok(None),
+                        Some(text) => crate::code_mode::Style::parse(text)
+                            .map(Some)
+                            .ok_or_else(|| "style must be on or only".to_string()),
+                    };
+                    match style {
+                        Err(error) => Err(error),
+                        Ok(style) => {
+                            crate::code_mode::set(on);
+                            if let Some(style) = style {
+                                crate::code_mode::set_style(style);
+                            }
+                            if let Some(tokens) =
+                                msg.get("inlineBudget").and_then(serde_json::Value::as_u64)
+                            {
+                                crate::code_mode::set_inline_budget(tokens as usize);
+                            }
+                            crate::code_mode::apply(harness).await.map(|()| {
+                                serde_json::json!({
+                                    "codeMode": on,
+                                    "codeModeStyle": crate::code_mode::style().as_str(),
+                                    "codeInlineBudget": crate::code_mode::inline_budget(),
+                                })
+                            })
+                        }
+                    }
                 }
                 None => Err("enabled must be true or false".to_string()),
             },
@@ -2721,6 +2746,8 @@ async fn rpc_get_state(lane: &Arc<dyn AgentLane>, harness: &AgentHarness) -> ser
         "sessionId": harness.session().storage().metadata().id,
         "approval": crate::approval::global().snapshot(),
         "codeMode": crate::code_mode::enabled(),
+        "codeModeStyle": crate::code_mode::style().as_str(),
+        "codeInlineBudget": crate::code_mode::inline_budget(),
         "activeOperation": active_operation,
         "queue": {
             // Text-only view: these consumers render a single-line pending row.
@@ -4050,8 +4077,11 @@ async fn rpc_configure_external_tools(
     {
         return Err("cannot configure external tools while a run is active".into());
     }
+    // Code mode's fields ride beside each definition (docs/features/code-mode/
+    // spec.md, FR-23, FR-26); the definition itself takes no unknown field.
+    let (raw_tools, exposure, namespaces) = crate::code_mode::split_external(&msg["tools"]);
     let mut definitions: Vec<ExternalToolDefinition> =
-        serde_json::from_value(msg["tools"].clone()).map_err(|e| e.to_string())?;
+        serde_json::from_value(raw_tools).map_err(|e| e.to_string())?;
     // A stable order, whatever order the app sends them in, so the prompt
     // prefix does not change with it (docs/features/prompt-cache/spec.md, FR-5).
     definitions.sort_by(|a, b| a.name.cmp(&b.name));
@@ -4077,6 +4107,8 @@ async fn rpc_configure_external_tools(
             .into_iter()
             .map(|def| HarnessTool::new(create_external_tool(def, backend.clone()))),
     );
+    crate::code_mode::set_external(exposure, namespaces);
+    let (registry, active) = crate::code_mode::shape(registry, active);
     harness
         .set_tools_for(
             registry,
@@ -4086,6 +4118,7 @@ async fn rpc_configure_external_tools(
         .await
         .map_err(|e| e.to_string())?;
     *old_names = names.clone();
+    crate::code_mode::tell_connectors(harness).await;
     // The app gates the tools it runs (approval modes spec, section 2.2).
     crate::approval::global().set_external_tools(names.clone());
     Ok(serde_json::json!({"tools": names, "activeTools": active}))

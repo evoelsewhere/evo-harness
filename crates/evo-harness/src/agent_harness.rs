@@ -5864,6 +5864,8 @@ fn offered_tools(tools: &[HarnessTool], active: &[String]) -> Vec<evo_ai::types:
     tools
         .iter()
         .filter(|tool| active.is_empty() || active.contains(&tool.tool.schema().name))
+        // What the model is told about (`AgentTool::declared`).
+        .filter(|tool| tool.tool.declared())
         .map(|tool| tool.tool.schema().clone())
         .collect()
 }

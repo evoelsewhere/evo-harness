@@ -59,8 +59,8 @@ pub const PROVIDER_COMMANDS: &[&str] = &["set_api_key", "set_provider", "remove_
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Pending {
     pub approval: Option<String>,
-    /// Code mode on or off (code-mode FR-2).
-    pub code_mode: Option<bool>,
+    /// Code mode: `{ enabled, style?, inlineBudget? }` (code-mode FR-2, FR-24, FR-25).
+    pub code_mode: Option<Value>,
     /// Auto-compact `{ enabled, triggerPercent }` (auto-compact-threshold FR-3).
     pub compaction: Option<Value>,
     pub providers: bool,
@@ -74,8 +74,8 @@ pub struct Pending {
 pub enum Change {
     /// The approval mode (`ask`, `auto-edits`, `auto`).
     Approval(String),
-    /// Code mode on or off.
-    CodeMode(bool),
+    /// Code mode: `{ enabled, style?, inlineBudget? }`.
+    CodeMode(Value),
     /// Auto-compact: `{ enabled, triggerPercent }`.
     Compaction(Value),
     /// Providers or keys changed; `from` already follows them.
@@ -140,12 +140,12 @@ impl EngineSupervisor {
                         self.mark(&chat, generation, |pending| pending.approval = Some(mode.clone()));
                     }
                 }
-                Change::CodeMode(on) => {
+                Change::CodeMode(config) => {
                     // An engine offers `run_code`, or not, from its next request.
                     if ready {
-                        self.send_code_mode(host, &chat, *on).await;
+                        self.send_code_mode(host, &chat, config).await;
                     } else {
-                        self.mark(&chat, generation, |pending| pending.code_mode = Some(*on));
+                        self.mark(&chat, generation, |pending| pending.code_mode = Some(config.clone()));
                     }
                 }
                 Change::Compaction(config) => {
@@ -204,8 +204,8 @@ impl EngineSupervisor {
         if let Some(mode) = &pending.approval {
             self.send_approval(host, chat, mode).await;
         }
-        if let Some(on) = pending.code_mode {
-            self.send_code_mode(host, chat, on).await;
+        if let Some(config) = &pending.code_mode {
+            self.send_code_mode(host, chat, config).await;
         }
         if let Some(config) = &pending.compaction {
             self.send_compaction(host, chat, config).await;
@@ -232,8 +232,8 @@ impl EngineSupervisor {
         }
     }
 
-    async fn send_code_mode<H: Host>(&self, host: &H, chat: &str, on: bool) {
-        match host.request(chat, "set_code_mode", json!({ "enabled": on })).await {
+    async fn send_code_mode<H: Host>(&self, host: &H, chat: &str, config: &Value) {
+        match host.request(chat, "set_code_mode", config.clone()).await {
             Ok(_) => host.reloaded(chat, "codeMode"),
             // An older engine without the command takes it at its next start.
             Err(error) => host.log(chat, "info", format!("set_code_mode: {error}")),
@@ -351,7 +351,15 @@ pub fn on_setting(app: &AppHandle, key: &str, value: &Value) {
                 spawn_change(app, Change::Approval(mode.to_string()));
             }
         }
-        crate::engine::CODE_MODE_KEY => spawn_change(app, Change::CodeMode(value.as_bool().unwrap_or(false))),
+        // Code mode and its style and budget go together; connector tools
+        // are exposed differently with it on (code-mode FR-23, FR-34).
+        crate::engine::CODE_MODE_KEY | crate::engine::CODE_MODE_STYLE_KEY | crate::engine::CODE_INLINE_BUDGET_KEY => {
+            if let Some(db) = app.try_state::<Db>() {
+                spawn_change(app, Change::CodeMode(crate::engine::code_mode_config(&db)));
+            }
+            crate::supervisor::tools_changed(app);
+        }
+        crate::agent_tools::mcp::EXPOSURE_KEY => crate::supervisor::tools_changed(app),
         crate::engine::COMPACTION_KEY => {
             if value.is_object() {
                 spawn_change(app, Change::Compaction(value.clone()));
@@ -492,7 +500,7 @@ mod tests {
         // A run does not hold it back: it applies from the next request.
         start_run(&supervisor, &fake, "a", a);
         let b = supervisor.ensure(&fake, viewer("b", Some("/w"), true)).await.unwrap().generation;
-        supervisor.setting_changed(&fake, Change::CodeMode(true)).await;
+        supervisor.setting_changed(&fake, Change::CodeMode(json!({ "enabled": true }))).await;
         assert_eq!(fake.lines("request a set_code_mode"), [r#"request a set_code_mode {"enabled":true}"#]);
         assert!(fake.lines("request b set_code_mode").is_empty());
         assert_eq!(fake.lines("reloaded a codeMode"), ["reloaded a codeMode"]);

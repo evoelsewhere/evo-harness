@@ -1,36 +1,60 @@
-//! What the agent is told about `run_code`: when to use it, the API, and
-//! TypeScript declarations of each tool a program can call, generated from
-//! its JSON Schema (docs/features/code-mode/spec.md, FR-18; plan section 5).
-//! Doc comments keep only the first sentence of a description: the text
-//! rides on every request next to the direct tools, which carry the full
-//! descriptions, and `tools.describe(name)` gives a tool's whole schema.
+//! What the agent is told about `run_code`, laid out as pi's codemode does
+//! (docs/features/code-mode/spec.md, FR-18, FR-24, FR-25; pi's
+//! `packages/coding-agent/src/extensions/codemode/tool.ts`): the intro and the
+//! globals, then `Nested tools:` with one section per tool a program can call
+//! that the model has no direct declaration of. A section is the tool's
+//! description and a TypeScript declaration generated from its JSON Schema.
+//! Sections share a token budget; what does not fit is found with
+//! `searchTools()`. A tool the model does have gets a line saying what a
+//! program's call to it resolves to.
 
 use evo_ai::types::Tool;
 use serde_json::{Map, Value};
 
 use crate::tools::info::callable_from_code;
 
-/// The tool's description, without the declarations.
+/// The intro and the globals: what a program is and what it has.
 pub const DESCRIPTION: &str = "\
-Run one JavaScript program that does a whole multi-step task and returns a short summary. \
-Use it instead of separate calls whenever a task needs more than one tool call: find, read, \
-change, run the check and collect what your answer needs in the same program, then answer \
-from its result without checking again. Use a direct call only when one call is enough.
+Run JavaScript that calls other tools, to do a whole multi-step task in one call and return a \
+short summary: find, read, change, run the check and collect what your answer needs in the same \
+program. The `code` is raw JavaScript (not JSON, no code fence), run as an async function body \
+in a QuickJS sandbox: top-level `await` and `return` work. No Node, file system, network, or \
+timers.
+- `await tools.<name>({ ...args })` resolves to a string, or an object if the tool's declaration \
+says so, and rejects with an Error on failure. A tool whose declaration returns an object \
+resolves on failure too when it returned that object; check its fields. Calls still running when \
+the script ends are cancelled. Up to 8 run at once (`Promise.all`).
+- Optional first line: `// @options: {\"max_output_tokens\": 10000, \"timeout_ms\": 60000}`
+- `text(value)`, `image(dataUrlOrImageBlock)`, `console.log(...)`, and top-level `return` add \
+output; `exit()` ends the script. With several text items, each starts with a `==> text N/M <==` \
+line, and `console` lines follow the other output in one `<console_output>` block. `image()` \
+also saves the image to a temp file and the result names its path.
+- `ALL_TOOLS`, `await searchTools(query, { limit?, namespace? })`, `await describeTool(name)`, \
+`await describeNamespace(name)`: find unlisted tools, such as MCP tools.
+- Shortcuts: $`cmd ${value}` runs the shell (values quoted; throws on a non-zero exit; .text() \
+.lines() .json() .nothrow()); read(path) gives a whole file; write(path, text); edit(path, \
+oldText, newText); files(dir, ext?) lists files.
+Decide in code instead of printing samples to look at first. Example: const changed = []; for \
+(const f of await files(\"src\", \".js\")) { const t = await read(f); if (t.includes(\"old\")) { \
+await edit(f, \"old\", \"new\"); changed.push(f); } } return { changed, check: await $`sh \
+scripts/check.sh`.nothrow() };
+Calls are checked like direct calls (approvals, hooks, sandbox). Time limit: 10 min unless \
+`timeout_ms` sets another.";
 
-Plain JavaScript with top-level await; `return x` or the last expression is the result. \
-There is no require, import, fs or process: use these instead.
-- files(dir, ext?) -> sorted relative paths; read(path) -> the whole file's text (all pages; \
-throws if it cannot); read(path, {offset, limit}) -> that range; write(path, text); \
-edit(path, oldText, newText).
-- $`cmd ${value}` runs bash (values quoted; throws on non-zero exit); .lines() .json() \
-.nothrow() -> {exitCode, output, ok, truncated}. Use grep -rl / find, not rg.
-- tools.<name>(args) -> Promise<string> for any other tool; a refused call throws ToolError.
-- Promise.all([...]) runs up to 8 calls at once; console.log lines come back.
-Inspect and act in the same program: read inside it and decide in code instead of printing \
-samples to look at first. Example: const changed = []; for (const f of await files(\"src\", \
-\".js\")) { const t = await read(f); if (t.includes(\"old\")) { await edit(f, \"old\", \"new\"); \
-changed.push(f); } } return { changed, check: await $`sh scripts/check.sh`.nothrow() };
-Calls are checked like direct calls (approvals, hooks, sandbox). Time limit: 10 min.";
+/// The globals line for `store` / `load` (FR-31).
+pub const STORE_LINE: &str =
+    "- `store(key, value)` and `load(key)` keep JSON values across run_code calls.";
+
+/// The globals line for `models` (FR-32).
+pub const MODELS_LINE: &str = "- `models`: image generation. `await models.getAvailableOfType(\"image\")` \
+lists the image models you can use; `await models.generateImages(model, { input: [{ type: \"text\", \
+text }] }, { aspectRatio?, size? })` gives `{ output, stopReason, errorMessage? }`; show each image \
+block of `output` with image().";
+
+/// The declarations' token budget when the person has not set one (FR-25).
+pub const DEFAULT_INLINE_BUDGET: usize = 3000;
+/// Pi counts a token as four characters.
+const CHARS_PER_TOKEN: usize = 4;
 
 /// Nesting past this depth is `unknown`; it also ends `$ref` cycles.
 const MAX_DEPTH: usize = 6;
@@ -39,16 +63,75 @@ const DOC_CHARS: usize = 160;
 /// An object whose fields have no docs stays on one line up to this width.
 const INLINE_WIDTH: usize = 72;
 
-/// The description with the declarations of `tools` appended.
-pub fn description_with(tools: &[&Tool]) -> String {
-    let declarations = render(tools);
-    if declarations.is_empty() {
-        DESCRIPTION.to_owned()
-    } else {
-        format!(
-            "{DESCRIPTION}\n\nThe tools a program can call (each resolves to the tool's text output):\n```ts\n{declarations}\n```"
-        )
+/// A group of tools, such as one MCP server (FR-25, FR-26).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Namespace {
+    pub name: String,
+    pub description: Option<String>,
+    pub instructions: Option<String>,
+}
+
+/// The namespace a tool belongs to: `mcp__<server>` for a connector tool.
+pub fn namespace_of(name: &str) -> Option<String> {
+    let rest = name.strip_prefix("mcp__")?;
+    let server = rest.split("__").next().filter(|s| !s.is_empty())?;
+    rest.contains("__").then(|| format!("mcp__{server}"))
+}
+
+/// A tool's name as a JavaScript identifier: each character that cannot be
+/// in one becomes `_` (FR-25, pi's `toCodemodeIdentifier`).
+pub fn identifier(name: &str) -> String {
+    let mut out: String = name
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '_' || c == '$' {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    if out.is_empty() || out.starts_with(|c: char| c.is_ascii_digit()) {
+        out.insert(0, '_');
     }
+    out
+}
+
+/// What a program's call to the tool resolves to, as a TypeScript type
+/// (FR-27).
+pub fn returns(name: &str) -> &'static str {
+    match name {
+        "bash" | "powershell" => {
+            "{ output: string; truncated: boolean; full_output_path?: string; full_output_error?: string; exit_code: number; wall_time_seconds: number }"
+        }
+        "read" => "string | { type: \"image\"; data: string; mimeType: string; note: string }",
+        _ if name.starts_with("mcp__") => {
+            "{ content: ({ type: \"text\"; text: string } | { type: \"image\"; data: string; mimeType: string })[]; structuredContent?: { [key: string]: unknown }; isError: boolean }"
+        }
+        _ => "string",
+    }
+}
+
+/// The same, as pi's `describeOutput` says it in a sentence.
+fn resolves_to(name: &str) -> &'static str {
+    match name {
+        "bash" | "powershell" => {
+            "`{ output, truncated, full_output_path?, full_output_error?, exit_code, wall_time_seconds }`"
+        }
+        "read" => "a string, or `{ type: \"image\", data, mimeType, note }` for an image",
+        _ if name.starts_with("mcp__") => "`{ content, structuredContent?, isError }`",
+        _ => "a string",
+    }
+}
+
+/// The line appended to a declared tool's description in the `on` style
+/// (FR-24).
+pub fn note(name: &str) -> String {
+    format!(
+        "\n\nCodemode: `tools.{}(args)` resolves to {}.",
+        identifier(name),
+        resolves_to(name)
+    )
 }
 
 /// `declare const tools: { … }` with a method per tool a program may call;
@@ -57,7 +140,7 @@ pub fn render(tools: &[&Tool]) -> String {
     let methods: String = tools
         .iter()
         .filter(|tool| callable_from_code(&tool.name))
-        .map(|tool| method(tool))
+        .map(|tool| method(tool, true))
         .collect();
     if methods.is_empty() {
         String::new()
@@ -66,16 +149,152 @@ pub fn render(tools: &[&Tool]) -> String {
     }
 }
 
-/// One tool's method: its doc comment and signature.
-fn method(tool: &Tool) -> String {
+/// One tool's method: its doc comment (when `doc`) and signature.
+fn method(tool: &Tool, doc: bool) -> String {
     let mut out = String::new();
-    push_doc(&mut out, 1, &tool.description);
+    if doc {
+        push_doc(&mut out, 1, &tool.description);
+    }
     out.push_str(&format!(
-        "  {}({}): Promise<string>;\n",
-        key(&tool.name),
-        arguments(&tool.parameters.0)
+        "  {}({}): Promise<{}>;\n",
+        identifier(&tool.name),
+        arguments(&tool.parameters.0),
+        returns(&tool.name)
     ));
     out
+}
+
+/// What `describeTool()` gives and a section shows: the description, then
+/// the declaration (pi's `renderToolSample`).
+pub fn sample(tool: &Tool) -> String {
+    format!(
+        "{}\n\ncodemode tool declaration:\n```ts\ndeclare const tools: {{\n{}}};\n```",
+        tool.description.trim(),
+        method(tool, false)
+    )
+}
+
+/// A tool's section in the description.
+pub fn section(tool: &Tool) -> String {
+    let id = identifier(&tool.name);
+    let heading = if id == tool.name {
+        format!("### `{id}`")
+    } else {
+        format!("### `{id}` (`{}`)", tool.name)
+    };
+    format!("{heading}\n{}", sample(tool))
+}
+
+/// A namespace (`None`: tools without one) and its tools' `(name, section)`.
+type Group = (Option<String>, Vec<(String, String)>);
+
+/// The whole description: [`DESCRIPTION`] with `extra` global lines, then
+/// the sections of `listed` within `budget` tokens (`None`: all of them),
+/// grouped by namespace (FR-25).
+pub fn description(
+    listed: &[&Tool],
+    namespaces: &[Namespace],
+    budget: Option<usize>,
+    extra: &[&str],
+) -> String {
+    let mut intro = DESCRIPTION.to_owned();
+    for line in extra {
+        let at = intro.find("\n- Shortcuts:").unwrap_or(intro.len());
+        intro.insert_str(at, &format!("\n{line}"));
+    }
+    let mut tools: Vec<&Tool> = listed
+        .iter()
+        .copied()
+        .filter(|tool| callable_from_code(&tool.name))
+        .collect();
+    tools.sort_by(|a, b| a.name.cmp(&b.name));
+    tools.dedup_by(|a, b| a.name == b.name);
+    if tools.is_empty() {
+        return intro;
+    }
+    // Groups: tools without a namespace first, then namespaces by name.
+    let mut groups: Vec<Group> = Vec::new();
+    for tool in &tools {
+        let space = namespace_of(&tool.name);
+        let at = match groups.iter().position(|(name, _)| *name == space) {
+            Some(at) => at,
+            None => {
+                groups.push((space.clone(), Vec::new()));
+                groups.len() - 1
+            }
+        };
+        groups[at].1.push((tool.name.clone(), section(tool)));
+    }
+    groups.sort_by(|a, b| match (&a.0, &b.0) {
+        (None, None) => std::cmp::Ordering::Equal,
+        (None, _) => std::cmp::Ordering::Less,
+        (_, None) => std::cmp::Ordering::Greater,
+        (Some(a), Some(b)) => a.cmp(b),
+    });
+    // Pi's `selectCatalog`: groups take turns placing their cheapest
+    // remaining section; a group whose next one does not fit stops.
+    let cost = |text: &str| text.chars().count().div_ceil(CHARS_PER_TOKEN);
+    let mut placed: Vec<Vec<bool>> = groups.iter().map(|(_, s)| vec![false; s.len()]).collect();
+    if let Some(mut left) = budget {
+        let mut open: Vec<bool> = vec![true; groups.len()];
+        while open.iter().any(|o| *o) {
+            for (at, (_, sections)) in groups.iter().enumerate() {
+                if !open[at] {
+                    continue;
+                }
+                let next = sections
+                    .iter()
+                    .enumerate()
+                    .filter(|(i, _)| !placed[at][*i])
+                    .min_by_key(|(_, (_, text))| cost(text));
+                match next {
+                    Some((i, (_, text))) if cost(text) <= left => {
+                        left -= cost(text);
+                        placed[at][i] = true;
+                    }
+                    _ => open[at] = false,
+                }
+            }
+        }
+    } else {
+        placed = groups.iter().map(|(_, s)| vec![true; s.len()]).collect();
+    }
+    let mut parts = vec![intro, "Nested tools:".to_owned()];
+    for (at, (space, sections)) in groups.iter().enumerate() {
+        let shown = placed[at].iter().filter(|p| **p).count();
+        if let Some(space) = space {
+            let mut heading = format!("## {space}");
+            if shown == 0 {
+                heading.push_str(" (tools not listed)");
+            } else if shown < sections.len() {
+                heading.push_str(" (some tools not listed)");
+            }
+            let about = namespaces
+                .iter()
+                .find(|n| &n.name == space)
+                .and_then(|n| n.description.clone())
+                .filter(|d| !d.trim().is_empty());
+            if let Some(about) = about {
+                heading.push_str(&format!("\n{}", about.trim()));
+            }
+            parts.push(heading);
+        }
+        for (i, (_, text)) in sections.iter().enumerate() {
+            if placed[at][i] {
+                parts.push(text.clone());
+            }
+        }
+    }
+    if parts.len() == 2 {
+        parts.pop();
+    }
+    parts.join("\n\n")
+}
+
+/// The description for a session whose listed tools are `tools`, with the
+/// default budget (FR-25).
+pub fn description_with(tools: &[&Tool]) -> String {
+    description(tools, &[], Some(DEFAULT_INLINE_BUDGET), &[])
 }
 
 /// `args: {…}`, `args?: {…}` when every field is optional, or nothing for a
@@ -509,10 +728,13 @@ mod tests {
         let ask = tool("ask_user", "Ask.", json!({ "type": "object" }));
         assert_eq!(
             render(&[&issue, &docs, &find, &ask]),
-            "declare const tools: {
+            format!(
+                "declare const tools: {{
   /** Create an issue */
-  \"mcp__gh__create-issue\"(args: { title: string }): Promise<string>;
-  docs(): Promise<string>;
+  mcp__gh__create_issue(args: {{ title: string }}): Promise<{}>;
+  docs(): Promise<string>;",
+                returns("mcp__gh__create-issue")
+            ) + "
   /** Find files. */
   find(args?: { pattern?: string }): Promise<string>;
 };"
@@ -536,21 +758,107 @@ mod tests {
             .contains("  pick(args?: { a?: string; b?: string }): Promise<string>;\n"));
     }
 
+    // FR-25: pi's layout: the intro, `Nested tools:`, a section per tool.
     #[test]
-    fn the_description_carries_the_declarations_and_stays_short() {
+    fn the_description_lists_sections_after_the_intro() {
         let read = tool(
             "read",
             "Read a file.",
             json!({ "type": "object", "properties": { "path": { "type": "string" } }, "required": ["path"] }),
         );
         let text = description_with(&[&read]);
-        assert!(text.starts_with(DESCRIPTION));
-        assert!(text.ends_with(
-            "```ts\ndeclare const tools: {\n  /** Read a file. */\n  read(args: { path: string }): Promise<string>;\n};\n```"
-        ));
+        assert_eq!(
+            text,
+            format!(
+                "{DESCRIPTION}\n\nNested tools:\n\n### `read`\nRead a file.\n\ncodemode tool declaration:\n```ts\n\
+                 declare const tools: {{\n  read(args: {{ path: string }}): Promise<{}>;\n}};\n```",
+                returns("read")
+            )
+        );
+        // Nothing listed: the intro alone. It rides on every request.
         assert_eq!(description_with(&[]), DESCRIPTION);
-        // It rides on every request (first benchmark run, tasks.md SC-1).
-        assert!(DESCRIPTION.len() < 1_700, "{}", DESCRIPTION.len());
+        assert!(DESCRIPTION.len() < 3_200, "{}", DESCRIPTION.len());
+        // Extra globals go before the shortcuts.
+        let with_store = description(&[], &[], None, &[STORE_LINE]);
+        assert!(with_store.contains(&format!("{STORE_LINE}\n- Shortcuts:")));
+    }
+
+    // FR-25: groups take turns placing their cheapest section within the
+    // budget; namespaces say what was left out; the order of the tools does
+    // not change the text.
+    #[test]
+    fn the_budget_is_shared_by_groups_and_namespaces_say_what_is_missing() {
+        let schema = json!({ "type": "object" });
+        let a = tool("a", "Short.", schema.clone());
+        let b = tool("b", &"Long. ".repeat(200), schema.clone());
+        let x = tool("mcp__gh__x", "Short.", schema.clone());
+        let y = tool("mcp__gh__y", &"Long. ".repeat(200), schema.clone());
+        let z = tool("mcp__db__z", "Short.", schema);
+        let spaces = [Namespace {
+            name: "mcp__gh".into(),
+            description: Some("GitHub issues and pull requests".into()),
+            instructions: None,
+        }];
+        let text = description(&[&y, &a, &x, &b, &z], &spaces, Some(200), &[]);
+        let nested = &text[text.find("Nested tools:").unwrap()..];
+        assert!(nested.contains("### `a`"), "{nested}");
+        assert!(!nested.contains("### `b`"));
+        assert!(
+            nested.contains("## mcp__db\n\n### `mcp__db__z`"),
+            "{nested}"
+        );
+        assert!(nested.contains(
+            "## mcp__gh (some tools not listed)\nGitHub issues and pull requests\n\n### `mcp__gh__x`"
+        ));
+        assert!(!nested.contains("mcp__gh__y"));
+        // Tools without a namespace come first, then namespaces by name.
+        assert!(nested.find("### `a`") < nested.find("## mcp__db"));
+        assert!(nested.find("## mcp__db") < nested.find("## mcp__gh"));
+        assert_eq!(
+            text,
+            description(&[&a, &b, &x, &y, &z], &spaces, Some(200), &[])
+        );
+        // 0 lists only the namespaces.
+        let none = description(&[&a, &x], &spaces, Some(0), &[]);
+        assert!(
+            none.ends_with(
+                "Nested tools:\n\n## mcp__gh (tools not listed)\nGitHub issues and pull requests"
+            ),
+            "{none}"
+        );
+        // No budget lists everything.
+        assert!(description(&[&a, &b, &y], &[], None, &[]).contains("### `mcp__gh__y`"));
+    }
+
+    // FR-25: identifiers, namespaces and the `on` note.
+    #[test]
+    fn names_become_identifiers_and_notes() {
+        assert_eq!(
+            identifier("mcp__dev-radius__search"),
+            "mcp__dev_radius__search"
+        );
+        assert_eq!(identifier("9lives.v2"), "_9lives_v2");
+        assert_eq!(
+            namespace_of("mcp__dev-radius__search").as_deref(),
+            Some("mcp__dev-radius")
+        );
+        assert_eq!(namespace_of("read"), None);
+        assert_eq!(namespace_of("mcp__alone"), None);
+        assert_eq!(
+            note("bash"),
+            "\n\nCodemode: `tools.bash(args)` resolves to `{ output, truncated, full_output_path?, full_output_error?, exit_code, wall_time_seconds }`."
+        );
+        assert_eq!(
+            note("edit"),
+            "\n\nCodemode: `tools.edit(args)` resolves to a string."
+        );
+        let section = section(&tool("mcp__a-b__c", "Do it.", json!({ "type": "object" })));
+        assert!(
+            section.starts_with(
+                "### `mcp__a_b__c` (`mcp__a-b__c`)\nDo it.\n\ncodemode tool declaration:\n"
+            ),
+            "{section}"
+        );
     }
 
     // The declarations for the engine's real tools ride on every request next

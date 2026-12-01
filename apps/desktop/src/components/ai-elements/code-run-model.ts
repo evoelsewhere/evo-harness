@@ -103,6 +103,45 @@ export function codeRunSummary(part: ToolPart): CodeRunSummary {
   };
 }
 
+export interface CodeRunOutput {
+  /** What the program output: its texts, image lines and returned value. */
+  output: string;
+  /** Its console lines. */
+  console: string;
+  /** What ended it, after "Script error:". */
+  error: string;
+}
+
+const HEADER = /^Script (?:completed|failed)\nWall time [\d.]+ seconds\nOutput:\n\n?/;
+
+/** `rest` split at the last `marker` (at its start or after a line end). */
+function splitLast(rest: string, marker: string): [string, string] | null {
+  if (rest.startsWith(marker) && rest.lastIndexOf(`\n${marker}`) === -1) return ["", rest.slice(marker.length)];
+  const at = rest.lastIndexOf(`\n${marker}`);
+  return at === -1 ? null : [rest.slice(0, at), rest.slice(at + 1 + marker.length)];
+}
+
+/**
+ * A run's text in its parts (FR-28): the header goes, the console block and
+ * the error come apart from the output. The error and the console block are
+ * the last parts, so the last of each is taken. Text from runs before this
+ * layout stays whole as the output.
+ */
+export function codeRunOutput(text: string): CodeRunOutput {
+  if (!HEADER.test(text)) return { output: text, console: "", error: "" };
+  let rest = text.replace(HEADER, "");
+  let error = "";
+  const failed = splitLast(rest, "Script error:\n");
+  if (failed) [rest, error] = failed;
+  let console = "";
+  const printed = splitLast(rest, "<console_output>\n");
+  if (printed && printed[1].endsWith("\n</console_output>")) {
+    rest = printed[0];
+    console = printed[1].slice(0, -"\n</console_output>".length);
+  }
+  return { output: rest.trim(), console, error };
+}
+
 /** "3 calls · 1.2 s · stopped" */
 export function codeRunMeta(summary: CodeRunSummary): string {
   const parts: string[] = [];

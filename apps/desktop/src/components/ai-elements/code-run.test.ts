@@ -5,7 +5,7 @@ import { describe, expect, test } from "bun:test";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { type ToolPart } from "@/features/chat/transcript";
-import { CodeRun } from "./code-run";
+import { CodeRun, CodeRunResult } from "./code-run";
 
 const calls = [
   { name: "bash", ok: true, ms: 41, args: { command: "rg -l retryPolicy src" }, output: "src/net/fetch.ts", details: null },
@@ -49,6 +49,42 @@ describe("CodeRun", () => {
     expect(html).toContain("src/net/fetch.ts");
     expect(html).toContain("git push");
     expect(html).toContain("The user stopped the code.");
+  });
+
+  test("a pi-shaped result shows its output, images and console apart (FR-28)", () => {
+    // A finished run opens closed, so its result is drawn on its own here.
+    const html = renderToStaticMarkup(
+      createElement(CodeRunResult, {
+        part: part({
+          output: 'Script completed\nWall time 0.4 seconds\nOutput:\n\n{"edited":1}\n<console_output>\nchecked 3 files\n</console_output>',
+          images: ["data:image/png;base64,aGk="],
+        }),
+        failed: false,
+      }),
+    );
+    expect(html).toContain("{&quot;edited&quot;:1}");
+    expect(html).toContain("Console");
+    expect(html).toContain("checked 3 files");
+    expect(html).not.toContain("Wall time");
+    expect(html).not.toContain("console_output");
+    expect(html).toContain('src="data:image/png;base64,aGk="');
+  });
+
+  test("a failed pi-shaped result shows what it output and its error", () => {
+    const html = renderToStaticMarkup(
+      createElement(CodeRun, {
+        part: part({
+          phase: "error",
+          output: "Script failed\nWall time 0.1 seconds\nOutput:\n\npartial\nScript error:\nError: boom\n    at code.js:2\n\nNo tool calls were made.",
+          details: { calls, error: "Error: boom" },
+        }),
+        streaming: false,
+      }),
+    );
+    expect(html).toContain("partial");
+    expect(html).toContain("Error: boom");
+    expect(html).toContain("No tool calls were made.");
+    expect(html).not.toContain("Script error:");
   });
 
   test("while the model writes it, only the line shows", () => {

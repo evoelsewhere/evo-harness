@@ -46,6 +46,21 @@ pub trait AgentTool: Send + Sync {
         Ok(args)
     }
 
+    /// Whether the model is told about this tool. An undeclared tool stays in
+    /// the context, so a running tool can still call it (the tool program
+    /// capability), but it is left out of the model's tool list. Asked on
+    /// every request, so it may change between requests. Default: declared.
+    fn declared(&self) -> bool {
+        true
+    }
+
+    /// When this tool is a view of another (the same behaviour under another
+    /// schema or declaration), the tool it shows, so a host can rebuild its
+    /// views from the original. Default: none.
+    fn view_of(&self) -> Option<Arc<dyn AgentTool>> {
+        None
+    }
+
     /// Execute the tool call. Throw via `Err(AgentError)` on failure — the loop
     /// encodes the error message into an error `ToolResultMessage`.
     ///

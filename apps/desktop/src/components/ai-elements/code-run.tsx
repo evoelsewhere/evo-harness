@@ -10,12 +10,45 @@ import {
   TraceTitle,
 } from "@/components/ui/trace";
 import { type ToolPart } from "@/features/chat/transcript";
-import { codeCalls, codeRunMeta, codeRunSummary } from "./code-run-model";
+import { codeCalls, codeRunMeta, codeRunOutput, codeRunSummary } from "./code-run-model";
 import { Tool } from "./tool";
 
 // A `run_code` call as one Code row (docs/features/code-mode/spec.md, FR-15):
 // what the program was for, its status, calls and time; open, the code and
 // each call it made as its usual card, then what it returned.
+
+function TextBlock({ title, text, destructive }: { title: string; text: string; destructive?: boolean }) {
+  return (
+    <CodeBlock size="sm" variant={destructive ? "destructive" : "default"}>
+      <CodeBlockHeader>
+        <CodeBlockTitle className="font-mono">{title}</CodeBlockTitle>
+      </CodeBlockHeader>
+      <CodeBlockContent wrap className="max-h-64" data-selectable>
+        {text}
+      </CodeBlockContent>
+    </CodeBlock>
+  );
+}
+
+/**
+ * What a finished run returned (FR-28): its output, the images it showed,
+ * its console lines and its error, each apart. An earlier run's text shows
+ * whole, as Result or Error.
+ */
+export function CodeRunResult({ part, failed }: { part: ToolPart; failed: boolean }) {
+  const shown = codeRunOutput(part.output);
+  const split = shown.output !== part.output;
+  return (
+    <>
+      {shown.output && <TextBlock title={!split && failed ? "Error" : "Result"} text={shown.output} destructive={!split && failed} />}
+      {part.images?.map((src, index) => (
+        <img key={index} src={src} alt="Image from code" className="max-h-96 w-auto self-start rounded-md ring-1 ring-border" />
+      ))}
+      {shown.console && <TextBlock title="Console" text={shown.console} />}
+      {shown.error && <TextBlock title="Error" text={shown.error} destructive />}
+    </>
+  );
+}
 
 export function CodeRun({ part, streaming, lineOnly }: { part: ToolPart; streaming: boolean; lineOnly?: boolean }) {
   const summary = codeRunSummary(part);
@@ -58,16 +91,7 @@ export function CodeRun({ part, streaming, lineOnly }: { part: ToolPart; streami
               ))}
             </div>
           )}
-          {summary.status !== "running" && part.output && (
-            <CodeBlock size="sm" variant={failed ? "destructive" : "default"}>
-              <CodeBlockHeader>
-                <CodeBlockTitle className="font-mono">{failed ? "Error" : "Result"}</CodeBlockTitle>
-              </CodeBlockHeader>
-              <CodeBlockContent wrap className="max-h-64" data-selectable>
-                {part.output}
-              </CodeBlockContent>
-            </CodeBlock>
-          )}
+          {summary.status !== "running" && <CodeRunResult part={part} failed={failed} />}
         </div>
       </TraceCollapsibleContent>
     </TraceCollapsible>

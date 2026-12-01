@@ -13,7 +13,9 @@ pub mod interaction;
 pub mod lsp;
 pub mod memory;
 pub mod mesh;
+pub mod models;
 pub mod skill;
+pub mod tool_search;
 pub mod ui_guide;
 pub mod visualize;
 pub mod web;
@@ -237,15 +239,7 @@ pub fn register_all(
     #[cfg(target_os = "windows")]
     all.push(("powershell", HarnessTool::new(create_powershell_tool(ctx))));
 
-    // The code tool, when code mode is on (docs/features/code-mode/spec.md,
-    // FR-3, FR-18): its description declares the tools above.
-    if crate::code_mode::enabled() {
-        let schemas: Vec<evo_ai::types::Tool> = all
-            .iter()
-            .map(|(_, tool)| tool.tool.schema().clone())
-            .collect();
-        all.push((code::NAME, crate::code_mode::code_tool(&schemas)));
-    }
-
+    // The code tool is added by `code_mode::shape` once the session's tools
+    // are chosen (docs/features/code-mode/spec.md, FR-3, FR-25).
     all
 }

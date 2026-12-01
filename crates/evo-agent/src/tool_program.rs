@@ -230,6 +230,18 @@ impl ToolProgram {
             .map(|t| t.schema().name.clone())
             .collect()
     }
+    /// The schemas of the tools a native host may start: the effective set
+    /// without this tool's ancestors, whole. JSON callers page through `list`,
+    /// which bounds the catalog to 1 MiB; a native host reads it here, so a
+    /// large connector set still gives a full catalog.
+    pub fn catalog(&self) -> Vec<evo_ai::types::Tool> {
+        self.context
+            .tools
+            .iter()
+            .filter(|t| !self.ancestors.contains(&t.schema().name))
+            .map(|t| t.schema().clone())
+            .collect()
+    }
     /// Cancellation stops admission. Cleanup/poll remain available to the binding.
     pub fn cancel_all(&self) {
         self.signal.cancel();

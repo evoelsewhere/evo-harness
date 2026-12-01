@@ -61,6 +61,9 @@ pub struct Served {
     pub calls: Vec<CallRecord>,
     /// Images the calls returned, for the program's result (FR-8).
     pub images: Vec<TextContentOrImage>,
+    /// The data of each image `models.generateImages` returned (FR-32), to
+    /// tell the agent about those the program did not show.
+    pub generated: Vec<String>,
     /// Bytes of kept copies so far.
     pub(crate) kept: usize,
 }
@@ -165,6 +168,18 @@ async fn one(
             }
         }
         served.images.extend(images);
+        if call.name == crate::tools::models::GENERATE {
+            let output = reply["details"]["output"]
+                .as_array()
+                .cloned()
+                .unwrap_or_default();
+            served.generated.extend(
+                output
+                    .iter()
+                    .filter(|part| part["type"] == "image")
+                    .filter_map(|part| part["data"].as_str().map(str::to_owned)),
+            );
+        }
     }
     let _ = call.reply.send((call.id, Ok(reply)));
 }
@@ -206,14 +221,147 @@ async fn dispatch(
         }
         Err(error) => return (failure(error), Vec::new()),
     };
+    let started = Instant::now();
     let done = program.wait(&id).await;
     let _ = program
         .handle(json!({ "op": "dispose", "requestId": id }))
         .await;
     match done {
-        Ok(done) => shape(&done),
+        Ok(done) => {
+            let (mut reply, mut images) = shape(&done);
+            structure(
+                name,
+                &mut reply,
+                &mut images,
+                started.elapsed().as_secs_f64(),
+            );
+            (reply, images)
+        }
         Err(error) => (failure(error), Vec::new()),
     }
+}
+
+/// The most of a shell's whole output a program gets: its first and last
+/// halves (FR-27, pi's 1 MiB).
+const SHELL_OUTPUT_BYTES: usize = 1024 * 1024;
+
+/// What a call resolves to when its tool has a structured shape (FR-27):
+/// `reply.value`, and `reply.resolves` when it resolves even though the call
+/// failed (a non-zero exit, a connector's `isError`). A `read` image becomes
+/// a value instead of an attachment.
+pub(crate) fn structure(
+    name: &str,
+    reply: &mut Value,
+    images: &mut Vec<TextContentOrImage>,
+    wall: f64,
+) {
+    let ok = reply["ok"] == true;
+    let text = reply["text"].as_str().unwrap_or_default().to_owned();
+    match name {
+        "bash" | "powershell" => {
+            if let Some(value) = shell_value(&text, ok, &reply["details"], wall) {
+                reply["value"] = value;
+                reply["resolves"] = json!(true);
+            }
+        }
+        "read" if ok => {
+            if let Some(TextContentOrImage::Image(image)) = images.first() {
+                reply["value"] = json!({
+                    "type": "image", "data": &*image.data, "mimeType": image.mime_type, "note": text,
+                });
+                images.clear();
+            }
+        }
+        crate::tools::models::LIST | crate::tools::models::GENERATE if ok => {
+            reply["value"] = reply["details"].clone();
+            reply["resolves"] = json!(true);
+        }
+        _ if name.starts_with("mcp__") => {
+            let raw = &reply["details"]["externalToolResult"];
+            if raw.is_object() {
+                let mut value = json!({
+                    "content": raw.get("content").cloned().unwrap_or_else(|| json!([])),
+                    "isError": raw["isError"] == true,
+                });
+                if let Some(structured) = raw.get("structuredContent").filter(|s| !s.is_null()) {
+                    value["structuredContent"] = structured.clone();
+                }
+                reply["value"] = value;
+                reply["resolves"] = json!(true);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// A shell call as pi gives it:
+/// `{output, truncated, full_output_path?, full_output_error?, exit_code,
+/// wall_time_seconds}`. `None` when the call failed some other way (a
+/// timeout, an abort, a refusal), which still rejects.
+fn shell_value(text: &str, ok: bool, details: &Value, wall: f64) -> Option<Value> {
+    static STATUS: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+    static NOTICE: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+    let status = STATUS.get_or_init(|| {
+        regex::Regex::new(r"(?:\n\n)?(?:Command|PowerShell) exited with code (-?\d+)\s*$").unwrap()
+    });
+    let notice = NOTICE.get_or_init(|| {
+        regex::Regex::new(r"\n\n\[Showing [^\]\n]*?(?:\. |\) )?(?:Full output: ([^\]\n]*))?\]\s*$")
+            .unwrap()
+    });
+    let mut output = text.strip_prefix("tool error: ").unwrap_or(text).to_owned();
+    let exit_code: i64 = if ok {
+        0
+    } else {
+        let found = status.captures(&output)?;
+        let code = found[1].parse().ok()?;
+        let at = found.get(0).map_or(output.len(), |m| m.start());
+        output.truncate(at);
+        code
+    };
+    let mut path = details["full_output_path"].as_str().map(str::to_owned);
+    if let Some(found) = notice.captures(&output) {
+        if path.is_none() {
+            path = found
+                .get(1)
+                .map(|m| m.as_str().trim().to_owned())
+                .filter(|p| !p.is_empty() && p != "?");
+        }
+        let at = found.get(0).map_or(output.len(), |m| m.start());
+        output.truncate(at);
+    }
+    if output == "(no output)" {
+        output.clear();
+    }
+    let mut value = json!({
+        "output": output,
+        "truncated": false,
+        "exit_code": exit_code,
+        "wall_time_seconds": (wall * 1000.0).round() / 1000.0,
+    });
+    if let Some(path) = path {
+        value["full_output_path"] = json!(path);
+        match std::fs::read(&path) {
+            Ok(bytes) if bytes.len() <= SHELL_OUTPUT_BYTES => {
+                value["output"] = json!(String::from_utf8_lossy(&bytes));
+            }
+            Ok(bytes) => {
+                let half = SHELL_OUTPUT_BYTES / 2;
+                value["output"] = json!(format!(
+                    "{}\n\n…{} bytes omitted…\n\n{}",
+                    String::from_utf8_lossy(&bytes[..half]),
+                    bytes.len() - SHELL_OUTPUT_BYTES,
+                    String::from_utf8_lossy(&bytes[bytes.len() - half..])
+                ));
+                value["truncated"] = json!(true);
+            }
+            Err(error) => {
+                // What the tool showed is the tail; say why the rest is missing.
+                value["full_output_error"] = json!(error.to_string());
+                value["truncated"] = json!(true);
+            }
+        }
+    }
+    Some(value)
 }
 
 /// `{ ok, text, details, images }` from a finished request; images go to the

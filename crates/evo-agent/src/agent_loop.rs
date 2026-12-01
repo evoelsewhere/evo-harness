@@ -702,7 +702,14 @@ async fn stream_assistant_response(
             Some(context.system_prompt.clone())
         },
         messages: llm_messages,
-        tools: context.tools.iter().map(|t| t.schema().clone()).collect(),
+        // Only declared tools reach the model; undeclared ones stay callable
+        // from a running tool (`AgentTool::declared`).
+        tools: context
+            .tools
+            .iter()
+            .filter(|t| t.declared())
+            .map(|t| t.schema().clone())
+            .collect(),
     };
     if let Some(started) = context_build_started {
         diagnostics.context_build_ns = AssistantRequestDiagnostics::elapsed_ns(started);

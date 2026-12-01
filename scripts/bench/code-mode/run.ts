@@ -9,7 +9,7 @@
 // person's configured model and credentials (`~/.evo/agent`), so it spends
 // real tokens: run it on purpose.
 //
-//   bun scripts/bench/code-mode/run.ts [--set a|b] [--provider p] [--model m] [--only id,id]
+//   bun scripts/bench/code-mode/run.ts [--set a|b|c] [--provider p] [--model m] [--only id,id]
 //       [--runs n] [--arms off,on] [--out report.json]
 //
 // EVO_ENGINE_BIN overrides the engine (default: target/debug/evo-engine).
@@ -18,6 +18,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { TASKS, writeProject, type Task } from "./tasks";
 import { TASKS_B, writeProjectB } from "./tasks-b";
+import { TASKS_C, Tracker, trackerTools } from "./tasks-c";
 
 interface Run {
   task: string;
@@ -38,6 +39,8 @@ interface Run {
   tools: string[];
   /** First lines of each run_code result, to see why a program needed a retry. */
   programs: string[];
+  /** Set C: calls the tracker answered. */
+  trackerCalls?: number;
   error?: string;
 }
 
@@ -50,7 +53,7 @@ const repo = resolve(import.meta.dir, "..", "..", "..");
 const engine = process.env.EVO_ENGINE_BIN ?? join(repo, "target", "debug", process.platform === "win32" ? "evo-engine.exe" : "evo-engine");
 const only = flag("--only")?.split(",");
 /** `--set b`: the multi-step tasks of `tasks-b.ts`; set A (`tasks.ts`) by default. */
-const set = flag("--set") === "b" ? "b" : "a";
+const set = flag("--set") === "b" ? "b" : flag("--set") === "c" ? "c" : "a";
 /** Repeats per task and arm (prompt-cache FR-12: at least 3). */
 const repeats = Math.max(1, Number(flag("--runs") ?? 3));
 /** `--arms off` or `--arms on` runs one arm only (to compare engine builds). */
@@ -64,9 +67,15 @@ const textOf = (message: any): string =>
     .map((part: any) => part.text)
     .join("\n");
 
+/** Set C: the tracker the runner answers for, as it was and as it is. */
+let tracker = new Tracker();
+let trackerBefore = new Tracker();
+
 async function runTask(task: Task, codeMode: boolean, repeat: number): Promise<Run> {
   const dir = mkdtempSync(join(tmpdir(), `evo-bench-${task.id}-`));
   (set === "b" ? writeProjectB : writeProject)(dir);
+  tracker = new Tracker();
+  trackerBefore = new Tracker();
   const started = Date.now();
   const run: Run = { task: task.id, codeMode, repeat, passed: false, turns: 0, input: 0, cacheRead: 0, cacheWrite: 0, output: 0, costUsd: 0, ms: 0, codeRuns: 0, tools: [], programs: [] };
   const child = Bun.spawn(
@@ -92,7 +101,14 @@ async function runTask(task: Task, codeMode: boolean, repeat: number): Promise<R
         const message = JSON.parse(line);
         if (message.type === "ready" && !sent) {
           sent = true;
+          // Set C: the app's connector tools first, as the desktop gives them.
+          if (set === "c") child.stdin.write(JSON.stringify({ type: "configure_external_tools", id: 2, tools: trackerTools(codeMode) }) + "\n");
           child.stdin.write(JSON.stringify({ type: "prompt", id: 1, message: task.prompt }) + "\n");
+          child.stdin.flush();
+        } else if (message.type === "external_tool_request") {
+          const tool = String(message.toolName).replace(/^mcp__tracker__/, "");
+          const result = tracker.handle(tool, message.arguments ?? {});
+          child.stdin.write(JSON.stringify({ type: "external_tool_response", id: 3, requestId: message.requestId, result }) + "\n");
           child.stdin.flush();
         } else if (message.type === "message_end" && message.message?.role === "assistant") {
           run.turns += 1;
@@ -117,6 +133,7 @@ async function runTask(task: Task, codeMode: boolean, repeat: number): Promise<R
       }
     }
     run.passed = task.check(dir, answer);
+    if (set === "c") run.trackerCalls = tracker.calls.length;
   } catch (error) {
     run.error = String(error);
   } finally {
@@ -136,8 +153,23 @@ async function runTask(task: Task, codeMode: boolean, repeat: number): Promise<R
   return run;
 }
 
-const tasks = (set === "b" ? TASKS_B : TASKS).filter((task) => !only || only.includes(task.id));
+// Set C's tasks check the tracker the runner held, not files.
+const tasksC: Task[] = TASKS_C.map((task) => ({
+  id: task.id,
+  prompt: task.prompt,
+  check: (_dir: string, answer: string) => task.check(trackerBefore, tracker, answer),
+}));
+const tasks = (set === "b" ? TASKS_B : set === "c" ? tasksC : TASKS).filter((task) => !only || only.includes(task.id));
 const runs: Run[] = [];
+// The fixed prompt each request carries (system prompt and tools), per arm:
+// one turn that answers a single word, so its whole prompt is that overhead
+// (tasks.md T69). Left out of the sums.
+const probe: Record<string, number> = {};
+for (const codeMode of arms) {
+  const run = await runTask({ id: "probe", prompt: "Reply with the single word OK. Do not call any tool.", check: () => true }, codeMode, 0);
+  probe[codeMode ? "on" : "off"] = run.input + run.cacheRead + run.cacheWrite;
+  console.log(`fixed prompt ${codeMode ? "on " : "off"}: ${probe[codeMode ? "on" : "off"]} tokens per request (${run.turns} turn)`);
+}
 for (let repeat = 0; repeat < repeats; repeat++) {
   for (const task of tasks) {
     for (const codeMode of arms) {
@@ -188,4 +220,4 @@ if (arms.includes(false) && arms.includes(true)) {
 const out = flag("--out");
 const models = [...new Set(runs.map((run) => run.model).filter(Boolean))];
 console.log(`model: ${models.join(", ") || "unknown"}`);
-if (out) writeFileSync(out, JSON.stringify({ engine, model: modelArgs, models, repeats, runs, off, on }, null, 2));
+if (out) writeFileSync(out, JSON.stringify({ engine, model: modelArgs, models, repeats, set, probe, runs, off, on }, null, 2));

@@ -20,6 +20,10 @@ import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 import { cn } from "@/lib/utils";
+import { db, log } from "@/lib/db";
+import { inTauri } from "@/lib/platform";
+import { EXPOSURE_KEY, exposureMap, exposureOf, exposures, hasOwnExposure, withExposure, type Exposure, type ExposureMap } from "@/lib/connector-exposure";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { connectorLabel, mcp, type Connector, type ConnectorConfig, type ConnectorStatus, type ProjectState, type ToolPermission } from "@/lib/mcp";
 import {
   AppsCatalogue,
@@ -302,6 +306,93 @@ function ConnectorForm({ editing, onDone }: { editing: Connector | null; onDone(
 // ── Detail ──────────────────────────────────────────────────────────────────
 
 /** `toolsOnly`: a built-in connector's tools under its own page (no header, no properties). */
+/**
+ * How code mode reaches this connector's tools (docs/features/code-mode/spec.md,
+ * FR-23): one choice for the connector and, under it, any tool that differs.
+ * Shown while code mode is on.
+ */
+function CodeModeReach({ connector }: { connector: Connector }) {
+  const [codeMode, setCodeMode] = React.useState(false);
+  const [map, setMap] = React.useState<ExposureMap>({});
+  React.useEffect(() => {
+    if (!inTauri) return;
+    void db
+      .settings()
+      .then((all) => {
+        setCodeMode(all["experimental.codeMode"] === true);
+        setMap(exposureMap(all[EXPOSURE_KEY]));
+      })
+      .catch((error) => log("warn", "ui", `could not read connector exposure: ${String(error)}`));
+  }, []);
+  if (!codeMode) return null;
+  const save = (key: string, exposure: Exposure | null) => {
+    const before = map;
+    const next = withExposure(map, key, exposure);
+    setMap(next);
+    void db.setSetting(EXPOSURE_KEY, next).catch((error) => {
+      setMap(before);
+      log("error", "ui", `could not save connector exposure: ${String(error)}`);
+    });
+  };
+  const own = exposureOf(map, connector.key);
+  const differing = connector.tools.filter((tool) => hasOwnExposure(map, connector.key, tool.name));
+  const pick = (value: Exposure, onChange: (value: Exposure) => void, label: string) => (
+    <Select value={value} onValueChange={(next) => next && onChange(next as Exposure)}>
+      <SelectTrigger aria-label={label} className="h-7 w-32 text-xs">
+        <SelectValue />
+      </SelectTrigger>
+      <SelectContent alignItemWithTrigger={false}>
+        {exposures.map((e) => (
+          <SelectItem key={e.id} value={e.id}>
+            {e.label}
+          </SelectItem>
+        ))}
+      </SelectContent>
+    </Select>
+  );
+  return (
+    <section className="flex flex-col gap-2" aria-label="Reach in code mode">
+      <div className="flex items-center justify-between gap-3">
+        <div className="min-w-0">
+          <h3 className="text-xs font-medium text-muted-foreground">Reach in code mode</h3>
+          <p className="text-xs text-muted-foreground">{exposures.find((e) => e.id === own)?.hint}</p>
+        </div>
+        {pick(own, (value) => save(connector.key, value), `${connectorLabel(connector)} in code mode`)}
+      </div>
+      {connector.tools.length > 0 && (
+        <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+          A tool that differs:
+          <Select value="" onValueChange={(name) => name && save(`${connector.key}/${name}`, own === "code" ? "direct" : "code")}>
+            <SelectTrigger aria-label="Add a tool that differs" className="h-7 w-48 text-xs">
+              <SelectValue placeholder="Choose a tool" />
+            </SelectTrigger>
+            <SelectContent alignItemWithTrigger={false}>
+              {connector.tools
+                .filter((tool) => !hasOwnExposure(map, connector.key, tool.name))
+                .map((tool) => (
+                  <SelectItem key={tool.name} value={tool.name}>
+                    {tool.name}
+                  </SelectItem>
+                ))}
+            </SelectContent>
+          </Select>
+        </div>
+      )}
+      {differing.map((tool) => (
+        <div key={tool.name} className="flex items-center justify-between gap-3 rounded-lg border border-border/70 px-3 py-1.5">
+          <span className="truncate font-mono text-xs">{tool.name}</span>
+          <div className="flex items-center gap-1">
+            {pick(exposureOf(map, connector.key, tool.name), (value) => save(`${connector.key}/${tool.name}`, value), `${tool.name} in code mode`)}
+            <Button variant="ghost" size="sm" className="h-7 text-xs" onClick={() => save(`${connector.key}/${tool.name}`, null)}>
+              Same as connector
+            </Button>
+          </div>
+        </div>
+      ))}
+    </section>
+  );
+}
+
 function ConnectorDetail({ connector, onEdit, toolsOnly }: { connector: Connector; onEdit(): void; toolsOnly?: boolean }) {
   const [confirmRemove, setConfirmRemove] = React.useState(false);
   const on = connector.status !== "off";
@@ -384,6 +475,8 @@ function ConnectorDetail({ connector, onEdit, toolsOnly }: { connector: Connecto
       </div>
         </>
       )}
+
+      <CodeModeReach connector={connector} />
 
       {connector.instructions && (
         <section className="flex flex-col gap-2">

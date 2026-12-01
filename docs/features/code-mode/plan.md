@@ -4,7 +4,7 @@
 | --- | --- |
 | Spec | [spec.md](spec.md) |
 | Tasks | [tasks.md](tasks.md) |
-| Updated | 2026-11-22 |
+| Updated | 2026-12-01 |
 | ADD sections | [5.1 Crate layers](../../architecture/README.md#51-crate-layers), [8. Interfaces](../../architecture/README.md#8-interfaces), [9. Cross-cutting concepts](../../architecture/README.md#9-cross-cutting-concepts) |
 | ADRs | [0025 Model-written code runs in an embedded interpreter](../../architecture/decisions/0025-model-written-code-runs-in-an-embedded-interpreter.md), [0010 The engine enforces the approval mode](../../architecture/decisions/0010-engine-enforces-approval-mode.md), [0014 Agent tools by layer](../../architecture/decisions/0014-agent-tools-by-layer.md) |
 
@@ -46,6 +46,41 @@ External constraint: QuickJS through `rquickjs` (ADR 0025). Its MSRV must
 be at most the workspace's 1.89, and it must build on the three CI
 platforms (task T20).
 
+What exists for the pi-parity requirements (FR-23 – FR-34, 2026-12-01).
+The reference is pi's source
+(`github.com/earendil-works/pi`: `packages/codemode/src/{source,declarations}.ts`,
+`packages/coding-agent/src/extensions/codemode/{tool,execute}.ts`,
+`extensions/tool-search/tool.ts`, `packages/ai/src/api/*`).
+
+- `AgentToolResult` already has `usage` and `added_tool_names`
+  (`crates/evo-agent/src/types.rs:42`). These are the fields pi uses for
+  model costs and for `tool_search`.
+- The agent loop declares every tool of the context
+  (`crates/evo-agent/src/agent_loop.rs:705`). The tool program resolves
+  calls in the same list (`tool_program.rs:396`).
+- The tool program refuses a catalog over 1 MiB or 4096 tools
+  (`tool_program.rs:363-367`). With many connectors, `run_code`'s catalog
+  call (`tools/code/mod.rs:205`) can fail and leave an empty catalog.
+- The shell builds connector definitions (`apps/desktop/src-tauri/src/agent_tools/mcp.rs:292`).
+  - Past 40 tools or 60,000 characters it swaps them for
+    `mcp_search_tools` / `mcp_call_tool` (`should_defer`, line 240).
+  - `ChatTool` knows the server, the tool's own name and `readOnlyHint`.
+  - The pool keeps each server's `instructions` (`crates/evo-mcp/src/pool.rs:1010`).
+  - `shape_result` keeps `structuredContent` (mcp.rs:510).
+- The engine takes the app's tools in `configure_external_tools`
+  (`crates/evo-engine/src/modes.rs:4053`). It does not rebuild `run_code`
+  (finding 1 of the comparison). `register_all` builds the declarations
+  before `defaultTools` filters the tools (`tools/mod.rs:242`,
+  `session.rs:2978`).
+- The shell tool keeps the whole output in a file (`full_output_path`,
+  `crates/evo-tools/src/shell_output.rs:50`).
+- The harness appends custom entries (`AgentHarness::append_custom_entry`)
+  and finds them along the branch (`session/session.rs:529`,
+  `find_entries_on_branch`).
+- `evo-ai` has pi's image API registry with OpenRouter images
+  (`crates/evo-ai/src/images.rs`), and nothing calls it yet. It has no
+  classifier API, and needs none (spec 6.2). `models_dev::DevModel` has no output modalities.
+
 ## 2. Architecture check
 
 | Rule | Result | Notes |
@@ -57,6 +92,11 @@ platforms (task T20).
 | Real engine in the app; settings and credentials reload live | ok | The code mode setting reaches running engines live (FR-2), like the approval mode. |
 | Untrusted input stays untrusted; permissions, sandbox and project trust stay in the path | ok | Deviation covered by ADR 0025 (a new trust boundary). Every effect is a tool call through the same chain (FR-10). Project settings cannot enable code mode (FR-1). |
 | Desktop UI structure and `DESIGN.md` | ok | The **Code** row and the Experimental group use existing components and store selectors. |
+| Pi parity (FR-23 – FR-34) | ok | Each part below is checked against the same rules. |
+| ↳ Layers | ok | `evo-agent` gains a generic "declared to the model" flag on tools, and nothing about JavaScript or connectors. Connector exposure is decided in the shell and carried in the tool definition; the engine applies it. `evo-ai` is used as it is, through its images API. |
+| ↳ ADR 0025 | ok | `models.*` are code-only engine tools reached through the bridge, not new host bindings. `store` / `load` take a snapshot in and give writes out; the engine saves them. `text` / `image` only collect output. Temporary files are written by the engine after the run, never by the program. |
+| ↳ Models from models.dev | ok | Image models come from models.dev output modalities. There are no classifier models (spec 6.2). |
+| ↳ ADD and ADR | ok | No new crate, process, protocol plane or persistent store: the store lives in session entries and temporary files are caches. No ADR is needed. The ADD's trust section gains one line: programs can call models through tools. |
 
 ## 3. Design
 
@@ -109,6 +149,27 @@ transcript and the benchmark.
 | desktop UI | `apps/desktop/src/features/settings/` (Experimental group), `stores/ui-store.ts`, `stores/engine-store.ts` | The **Code mode** switch, the setting and the broadcast. | FR-1, FR-2 |
 | desktop UI | `apps/desktop/src/features/chat/transcript.ts` and a `code-run` tool card | The **Code** row: description, status, duration, number of calls, the code, and the nested calls as their usual cards, from the journal entries. | FR-15, FR-16 |
 | tests | `crates/evo-engine/tests/code_mode*.rs`, `scripts/bench/code-mode/` | The FR-10 check matrix, limits, faux-provider runs, and the SC-1 benchmark. | FR-10, SC-1 |
+| crate | `crates/evo-agent/src/agent_tool.rs`, `agent_loop.rs` | `AgentTool::declared() -> bool` (default true). A request declares only declared tools. A model-issued call to an undeclared tool fails with "<name> can only be called from run_code". Nested calls see every tool. | FR-23, FR-24 |
+| crate | `crates/evo-agent/src/tool_program.rs` | `list` pages without the 1 MiB whole-catalog bound for native hosts (`list_native`), so a large connector set still gives a catalog. | FR-26 |
+| engine | `crates/evo-engine/src/code_mode.rs` | State: on/off, style (`on` / `only`), declaration budget. `shape(tools)` sets each tool's declared flag (exposure, style) and appends the FR-24 note. It rebuilds `run_code` from the listed tools. It runs on `set_code_mode`, on `configure_external_tools`, on reload and after `defaultTools`. | FR-23 – FR-25 |
+| engine | `crates/evo-engine/src/tools/code/source.rs` (new) | Parse `// @options:` with pi's messages. The line becomes an empty line. | FR-30 |
+| engine | `crates/evo-engine/src/tools/code/declarations.rs` | Pi's layout: intro, globals, `Nested tools:`, sections, namespaces, the budget, identifiers, return shapes. `ALL_TOOLS` / section text for `describeTool`. | FR-25, FR-27 |
+| engine | `crates/evo-engine/src/tools/code/search.rs` (new) | BM25 ranker as pi's `tool-search/tool.ts`: k1 1.2, b 0.75, name weight 3, namespace weight 0.5, the whole-name bonus, stop words and simple stems. | FR-26, FR-33 |
+| engine | `crates/evo-engine/src/tools/code/bridge.rs` | Structured replies: shell objects (head and tail of up to 1 MiB from `full_output_path`), `read` image blocks, connector `CallToolResult`. A failure resolves when the tool returned its object. Nested `usage` is summed for the result. | FR-27, FR-32 |
+| engine | `crates/evo-engine/src/tools/code/prelude.js` | Pi's globals (`text`, `image`, `exit`, `store`, `load`, `ALL_TOOLS`, `searchTools`, `describeTool`, `describeNamespace`, `models`) with pi's limits and messages. The FR-6 shortcuts are built on the new shapes. | FR-26 – FR-28, FR-31, FR-32 |
+| engine | `crates/evo-engine/src/tools/code/runtime.rs` | `__evo_out(kind, payload)` replaces `__evo_log`, with host-side output limits. `exit()` support, store snapshot in and writes out, per-run time from `@options`. | FR-28, FR-30, FR-31 |
+| engine | `crates/evo-engine/src/tools/code/output.rs` (new) | The result text of FR-28 / FR-29, temporary files in `<temp>/evo-code/`, image saving, bounded `details`. | FR-28, FR-29 |
+| engine | `crates/evo-engine/src/tools/code/store.rs` (new) | Read the branch's `evo.code_mode.store.v1` entries into a snapshot, and append `{set, delete}` after a successful run. | FR-31 |
+| engine | `crates/evo-engine/src/tools/models.rs` (new) | Code-only tools `model_list` and `model_generate_images`, at most 4 at once per program, with usage on their results. | FR-32 |
+| engine | `crates/evo-engine/src/tools/tool_search.rs` (new) | `tool_search`: BM25 over On search tools. It returns `added_tool_names` and pi's result text. | FR-33 |
+| engine | `crates/evo-engine/src/session.rs` | The connectors section of the system prompt (FR-33). A change after the first request is appended as a message, as the prompt-cache spec allows. | FR-33 |
+| engine | `crates/evo-engine/src/modes.rs`, `rpc/protocol.rs`, `args.rs` | `configure_external_tools` reads each definition's `exposure` and `namespace` and calls `code_mode::shape`. Arguments `--code-mode-style`, `--code-inline-budget`, and `set_code_mode {enabled, style?, inlineBudget?}`. | FR-23 – FR-25 |
+| crate | `crates/evo-runtime/src/models_dev.rs` | `DevModel::output_image`, read from `modalities.output`. | FR-32 |
+| crate | `crates/evo-tools/src/tools/bash.rs`, `powershell.rs` | `details.exitCode` and `details.wallTimeSeconds` on every result. | FR-27 |
+| desktop shell | `apps/desktop/src-tauri/src/agent_tools/mcp.rs`, connector settings | Each definition carries `exposure` and `namespace {name, description, instructions}`, plus `structuredContent` in the result details. With code mode on, no `mcp_search_tools` swap for Code / On search tools. | FR-23, FR-26, FR-27, FR-34 |
+| desktop UI | `apps/desktop/src/features/customize/connectors-section.tsx` | Exposure per connector and per tool: Direct, From code, On search, Hidden. | FR-23 |
+| desktop UI | `apps/desktop/src/features/settings/sections/experimental-settings.tsx` | **Code mode style** and **Declaration budget**. | FR-24, FR-25 |
+| desktop UI | `apps/desktop/src/components/ai-elements/code-run.tsx`, `code-run-model.ts` | Text items, images and the console block. Older runs render as before. | FR-28 |
 
 ### 3.3 Interfaces
 
@@ -184,6 +245,51 @@ Command `{"type":"set_code_mode","id":n,"enabled":true}` returns
 `{"ok":true}`. `get_state` gains `codeMode: bool`. An older engine answers
 an unknown command, and the store logs it once (as for `set_approval_mode`).
 
+**Pi parity (FR-23 – FR-34).**
+
+```rust
+// evo-agent
+pub trait AgentTool { /* … */ fn declared(&self) -> bool { true } }
+// evo-engine code_mode.rs
+pub enum Style { On, Only }
+pub enum Exposure { Direct, Code, OnSearch, Hidden }
+pub struct Settings { pub on: bool, pub style: Style, pub inline_budget: usize /* 3000 */ }
+/// Declared flags, the FR-24 notes and a fresh run_code, from the registry.
+pub fn shape(tools: Vec<HarnessTool>, exposure: &HashMap<String, Exposure>,
+             namespaces: &[Namespace], settings: &Settings) -> (Vec<HarnessTool>, Vec<String> /* active */);
+```
+
+Connector definition, from the shell to `configure_external_tools`.
+Older engines ignore the new fields.
+
+```json
+{ "name": "mcp__github__create_issue", "description": "…", "inputSchema": {},
+  "exposure": "code",
+  "namespace": { "name": "mcp__github", "description": "GitHub", "instructions": "…" } }
+```
+
+The connector result keeps `structuredContent` in
+`details.structuredContent`. The bridge gives it to the program as
+`{content, structuredContent, isError}`.
+
+Command: `{"type":"set_code_mode","enabled":true,"style":"only","inlineBudget":3000}`.
+Missing fields keep their values. `get_state` gains `codeModeStyle` and
+`codeInlineBudget`.
+
+Store entry: `customType: "evo.code_mode.store.v1"`, `data: {"set": {"k":
+<json>}, "delete": ["k2"]}`.
+
+Model tools. They are code-only and never declared. The prelude builds
+`models.*` on them.
+
+- `model_list {type, provider?, available?}` gives `ModelInfo[]`.
+- `model_generate_images {provider, id, context, options?}` gives
+  `ImagesResult`.
+
+The result text format, the truncation text, the `@options` errors and the
+store errors are pi's strings (spec FR-28 – FR-31). The tests compare them
+verbatim.
+
 ### 3.4 Data and storage
 
 - App setting `experimental.codeMode` (bool, default false) in the app
@@ -191,6 +297,16 @@ an unknown command, and the store logs it once (as for `set_approval_mode`).
 - Nested calls are already journaled. `run_code`'s own result `details`
   goes in the transcript like any tool result.
 - Interpreter state lives only for one call (FR-1 of ADR 0025, spec 2.2).
+- Stored values (FR-31) are session entries of type
+  `evo.code_mode.store.v1`, appended only after a successful run, and
+  replayed from the root along the current branch.
+- App settings `experimental.codeModeStyle` (`on` / `only`),
+  `experimental.codeInlineBudget` (number) and the connectors'
+  `exposure` (per connector and per tool, next to the connector
+  permissions). No migration: settings are key/value.
+- Temporary files: `<system temp>/evo-code/<run id>-output.txt` and
+  `<run id>-<n>.<ext>` for images. Files older than seven days are removed
+  when a code run starts.
 
 ### 3.5 Behaviour
 
@@ -239,6 +355,17 @@ an unknown command, and the store logs it once (as for `set_approval_mode`).
   surface cannot reach them.
 - The setting is person-level. Project `.evo/settings.json` has no key for
   it (FR-1).
+- Exposure only changes what the model is told. Every call from code
+  still passes the connector permission (Allow / Ask / Block) and the
+  approval gate. A Hidden tool is never registered.
+- Model calls from code are tools, so the approval mode governs them.
+  They are classed `command`: they send data to a provider and cost
+  money. Their requests use the person's credentials from `evo-runtime`,
+  which the program never sees.
+- The store holds what a program chose to keep. It is session data like
+  the transcript, and is never shared between chats.
+- Temporary files are written by the engine, with names it chooses, in
+  its own folder. The program never names a path.
 
 ### 3.8 Configuration
 
@@ -249,6 +376,13 @@ an unknown command, and the store logs it once (as for `set_approval_mode`).
 
 UI: **Settings → Experimental → Code mode**.
 
+| Key | Type | Default | Where | Applies |
+| --- | --- | --- | --- | --- |
+| `experimental.codeModeStyle` | `on` / `only` | `on` | app database | live, next request |
+| `experimental.codeInlineBudget` | number (tokens) | 3000 | app database | live, next request |
+| connector `exposure` (server and tool) | `direct` / `code` / `deferred` / `hidden` | `code` | app database, Customize → Connectors | next `configure_external_tools` |
+| `--code-mode-style`, `--code-inline-budget` | engine arguments | `on`, 3000 | engine start | at start |
+
 ## 4. Alternatives considered
 
 | Option | Why not |
@@ -258,8 +392,127 @@ UI: **Settings → Experimental → Code mode**.
 | Keep the 120 s nested timeout | `npm test` and builds would fail from code (FR-13). The cap stays for plugins. |
 | Stop code via the result's `terminate` flag | It would also end the turn, because `terminate` merges into the outer result. A separate `stop` ends only the program. |
 | Deno subprocess, V8, Boa | See ADR 0025. |
+| `models.*` and `store` as host functions, as pi does | ADR 0025 allows no host binding other than a tool call. Model calls as code-only tools keep approvals and hooks on them. |
+| List connector namespaces in the `run_code` description | Connecting a server would change the prompt prefix. Pi lists them in the system prompt and appends changes; so does this plan. |
+| Keep the desktop's `mcp_search_tools` when code mode is on | It hides tools behind one direct tool that programs would also have to go through. Code exposure reaches them straight from code (FR-34). |
+| Pi's worker pool, 256 MB and no default timeout | The owner kept Evo's limits (spec 6.2). |
 
 ## 5. As-built notes
+
+- 2026-12-01 — Phases 6 – 10 (pi parity; T51 – T69). Classifier models
+  were dropped by the owner (spec 6.2), and the `pi-decision` / System One
+  rows of this plan with them.
+  - **Shapes (FR-27).** The bridge builds each structured value from the
+    call's text and `details`. The shell tools are unchanged, so a direct
+    call reads exactly as before.
+    - The exit status comes from the status line `bash` / `powershell`
+      write (`Command exited with code N`, `PowerShell exited with code N`).
+    - The whole output comes from `full_output_path`, or from the path in
+      the tool's `Full output:` notice.
+    - Connector values come from `details.externalToolResult`, which the
+      engine already kept for every app tool.
+    - A non-zero exit and a connector `isError` resolve (`reply.resolves`);
+      a timeout, an abort or a refusal still reject.
+    - Found on the way: on PowerShell `.nothrow().exitCode` was `null`,
+      since the prelude only knew bash's status line. The object API reads
+      both.
+  - **Exposure (FR-23, FR-24).** `evo-agent` gains two default trait
+    methods, `AgentTool::declared` and `view_of`. The request and the
+    prompt-prefix comparison (`offered_tools`) take declared tools only.
+    - `code_mode::shape` rebuilds `View`s from the originals, so a note is
+      never added twice. `declared()` reads code mode's state on every
+      request, so a style change or a `tool_search` load needs no rebuild
+      of the views.
+    - `View::prepare_arguments` refuses a direct call to an undeclared tool
+      (no `nested_parent`) before any hook or prompt.
+    - `register_all` no longer adds `run_code`. `shape` adds it, along with
+      `tool_search` (when On-search tools exist) and the two model tools,
+      after every selection: start, reload, `configure_external_tools` and
+      `set_code_mode`.
+    - The system prompt's tool lines list declared tools only.
+  - **Protocol.** `configure_external_tools` takes `ExternalToolEntry`, a
+    definition plus `exposure` and `namespace`. `split_external` takes those
+    apart before `ExternalToolDefinition`, which refuses unknown fields, is
+    read. This plan's note that older engines ignore the fields was wrong:
+    they refuse them. The shell and the engine ship together, so it does
+    not matter.
+  - **Declarations (FR-25).** Pi's layout, with these differences:
+    - Evo's tools carry no prompt guidelines at this layer, so sections
+      have none.
+    - In the `on` style nothing is listed, because every tool a program
+      can call is declared with its note. The description is then only the
+      intro and the globals. This is pi's text plus Evo's shortcuts and
+      example: about 2.4 KB (measured), plus one line on each declared tool (about 1.3 KB for the built-in tools), against 7.5 KB of description and declarations before.
+    - The 1,700-character bound became 3,200.
+  - **Discovery (FR-26).** `searchTools` runs BM25 in the prelude (no host
+    function), and `tool_search` uses the same ranking in Rust; the tests of
+    each use the same fixtures. `ToolProgram::catalog()` gives a native
+    host the whole catalog, which the 1 MiB `list` bound could cut off with
+    many connectors.
+  - **Connectors notice (FR-33).** A `codeModeConnectors` custom message
+    (display off) appended to the conversation when its text changes. The
+    custom role reaches the model as a user message.
+  - **Store (FR-31).** Writes travel as output kind 5. The engine saves
+    them when the run neither failed nor was stopped (`exit()` counts as
+    success). The chat's harness comes from `code_mode::set_host`, set when
+    the session is built, so a subagent uses its chat's store.
+  - **Models (FR-32).**
+    - `ImagesOptions` gains `aspect_ratio` / `size`, sent as OpenRouter's
+      `image_config`. OpenRouter is the only image API in `evo-ai`'s
+      registry, so image models are OpenRouter's models.dev models that
+      output images.
+    - The key is the one a chat request would use
+      (`provider_settings::request_key`).
+    - Usage reaches `run_code` through the tool program's existing
+      accounting.
+  - **Shell.** No `structuredContent` change was needed (see Shapes). With
+    code mode on, `definitions_for` sends every connector tool with its
+    exposure and namespace instead of swapping in the search pair.
+    - Code mode's three settings go to engines together in one
+      `set_code_mode`. A change also reconfigures every engine's app tools.
+    - `connectors.exposure` changes reconfigure them too.
+  - **Benchmark.** `tasks-c.ts` is a tracker connector of 100 tools that
+    the runner answers over `external_tool_request`. In the off arm the
+    engine gets them all as direct tools, without the desktop's connector
+    search. A one-word probe per arm reports the fixed prompt per request.
+
+- 2026-12-01 — Phase 5 (output, limits, `@options`; T46 – T50).
+  - `source.rs` parses the options line with pi's messages. A `1.0`-style
+    number counts as an integer, as in JavaScript.
+  - The runtime keeps its two host functions. `__evo_log(kind, text)` gains
+    kinds 3 (`text`) and 4 (`image`, as `{data, mimeType}` JSON), and
+    `__evo_exit()` is added; neither is an effect (ADR 0025). The host
+    counts characters and items itself, so a program cannot get past the
+    limits by replacing the prelude's functions.
+  - `exit()` and the output limit set a halt that the interrupt handler
+    honours. A program that catches the error still stops. After `exit()`
+    the run succeeds with what it output so far.
+  - `Limit::Output` is new; `details.limit` reads `output`.
+  - A time limit or a stop gives no line in the error. QuickJS reports
+    where the function began, not where the loop was.
+  - The time message gives milliseconds when the limit is not whole
+    seconds ("300 ms limit").
+  - `output.rs` follows pi's `execute.ts` for the header, text headers,
+    console block, `Script error:` with the calls made, and truncation.
+    - The call statuses are `ok`, `error` and `cancelled`. The error head is
+      the message and `    at code.js:<line>`, since the outcome keeps a
+      line, not a stack.
+    - Errors from `image()` use Evo's wording; pi's is not documented.
+    - Sizes use pi's `formatSize` (`2B`, `1.5KB`). The helper in
+      `evo_tools::truncate` writes `(1.5)KB`.
+  - Each content part is its own block, as in pi. Images that tool calls
+    returned are still attached after the output (FR-8); Phase 6 makes
+    them values instead.
+  - `details` keeps `result`, `stdout` and `stderr` up to 64 Ki characters
+    each, and up to 256 `text()` items in 64 Ki characters. It also keeps
+    `texts`, `imageLines`, `wallSeconds`, `maxOutputTokens`, `outputPath`
+    and `stopped`. A hook's changed copy is rendered again from these
+    fields.
+  - Until Phase 6 rewrites the description, the `run_code` description
+    names `text`, `image`, `exit` and `@options` in one line. Its
+    1,700-character bound holds.
+  - The Code row splits a run's text into Result, images, Console and
+    Error (`codeRunOutput`). Text from earlier runs shows whole, as before.
 
 - 2026-12-01 — FR-13: no call cap. `runtime::Limits::max_calls` is an
   `Option` (`None` by default; tests still set a cap), and the tool program

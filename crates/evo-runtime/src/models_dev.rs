@@ -50,6 +50,12 @@ pub struct DevModel {
     /// Per-model endpoint override (`provider.api`).
     pub api: Option<String>,
     pub deprecated: bool,
+    /// It outputs images (`modalities.output` has `image`): an image model
+    /// for code mode's `models` (docs/features/code-mode/spec.md, FR-32).
+    pub output_image: bool,
+    /// It outputs text too (`modalities.output` has `text`, or no output
+    /// modalities are listed).
+    pub output_text: bool,
 }
 
 /// One provider's envelope.
@@ -154,6 +160,14 @@ fn parse_model(id: &str, value: &Value) -> DevModel {
             .and_then(Value::as_str)
             .map(str::to_string),
         deprecated: text("status").as_deref() == Some("deprecated"),
+        output_image: value
+            .pointer("/modalities/output")
+            .and_then(Value::as_array)
+            .is_some_and(|outputs| outputs.iter().any(|o| o == "image")),
+        output_text: value
+            .pointer("/modalities/output")
+            .and_then(Value::as_array)
+            .is_none_or(|outputs| outputs.iter().any(|o| o == "text")),
         ..Default::default()
     };
     model.interleaved_field = match value.get("interleaved") {
@@ -382,6 +396,24 @@ mod tests {
         let map = reasoning.thinking_level_map().unwrap();
         assert!(map.values().any(Option::is_some));
         assert!(reasoning.anthropic_compat().force_adaptive_thinking == Some(true));
+    }
+
+    // docs/features/code-mode/spec.md (FR-32): image models are the ones
+    // whose output modalities include images.
+    #[test]
+    fn output_modalities_mark_image_models() {
+        let both = parse_model(
+            "i",
+            &serde_json::json!({ "modalities": { "input": ["text"], "output": ["image", "text"] } }),
+        );
+        assert!(both.output_image && both.output_text);
+        let image = parse_model(
+            "i",
+            &serde_json::json!({ "modalities": { "output": ["image"] } }),
+        );
+        assert!(image.output_image && !image.output_text);
+        let chat = parse_model("c", &serde_json::json!({}));
+        assert!(!chat.output_image && chat.output_text);
     }
 
     #[test]

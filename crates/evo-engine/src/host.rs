@@ -233,6 +233,20 @@ async fn run_inner() -> i32 {
     // Code mode, before the session builds its tools
     // (docs/features/code-mode/spec.md, FR-1).
     crate::code_mode::set(parsed.code_mode);
+    if let Some(style) = parsed
+        .code_mode_style
+        .as_deref()
+        .and_then(crate::code_mode::Style::parse)
+    {
+        crate::code_mode::set_style(style);
+    }
+    if let Some(tokens) = parsed
+        .code_inline_budget
+        .as_deref()
+        .and_then(|t| t.parse().ok())
+    {
+        crate::code_mode::set_inline_budget(tokens);
+    }
 
     // When to ask before edits and commands (docs/features/approval-modes).
     match crate::approval::initial_mode(parsed.approval_mode.as_deref(), parsed.mode) {

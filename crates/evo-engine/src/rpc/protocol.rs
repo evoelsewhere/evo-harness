@@ -7,6 +7,23 @@ pub const TOOL_PROGRAM_CHILD_EVENT_MAX_BYTES: usize =
 pub const EVO_BASELINE: &str = "1.2.0";
 
 #[allow(dead_code)]
+/// An app tool's definition, with code mode's fields beside it: its
+/// `exposure` and its `namespace` (docs/features/code-mode/spec.md, FR-23,
+/// FR-26). `configure_external_tools` takes them apart before the
+/// definition itself is read.
+#[derive(Debug, serde::Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[allow(dead_code)]
+pub struct ExternalToolEntry {
+    pub name: String,
+    pub description: String,
+    pub input_schema: Value,
+    #[serde(default)]
+    pub exposure: Option<String>,
+    #[serde(default)]
+    pub namespace: Option<Value>,
+}
+
 #[derive(Debug, serde::Deserialize)]
 pub struct Request {
     #[serde(default)]
@@ -193,7 +210,7 @@ pub enum Command {
         request_id: String,
     },
     ConfigureExternalTools {
-        tools: Vec<evo_tools::tools::external::ExternalToolDefinition>,
+        tools: Vec<ExternalToolEntry>,
     },
     // Outcome validation is presence-aware in ExternalTools::respond: Option
     // would conflate explicit null with an absent outcome.
@@ -408,6 +425,12 @@ pub enum Command {
     /// is offered from the next model request.
     SetCodeMode {
         enabled: bool,
+        /// `on` (next to the tools) or `only` (code only; FR-24).
+        #[serde(default)]
+        style: Option<String>,
+        /// The declarations' token budget (FR-25).
+        #[serde(default, rename = "inlineBudget")]
+        inline_budget: Option<u64>,
     },
     /// The approval mode and this chat's "allow for this chat" grants.
     GetApprovalState,
