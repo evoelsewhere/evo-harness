@@ -46,7 +46,6 @@ mod webbridge;
 mod widgets;
 mod window;
 
-use std::sync::Mutex;
 
 use tauri::Manager;
 
@@ -99,7 +98,7 @@ pub fn run() {
             // Without its database the app cannot keep chats; say why and stop.
             Err(error) => panic!("could not open the evo database: {error}"),
         })
-        .manage(window::MaterialState(Mutex::new(window::Material::None)))
+        .manage(window::MaterialState::default())
         .manage(system::SystemState::default())
         .manage(quick_entry::QuickEntryState::default())
         .manage(mates::MatesState::default())

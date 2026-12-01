@@ -5,6 +5,7 @@
 //! material (Windows 10, Linux) the UI falls back to an opaque sidebar, so the
 //! result of [`apply`] is reported to it through [`window_material`].
 
+use std::collections::HashMap;
 use std::sync::Mutex;
 
 use serde::Serialize;
@@ -20,7 +21,30 @@ pub enum Material {
     None,
 }
 
-pub struct MaterialState(pub Mutex<Material>);
+/// The material each window got, by label. Each window's UI reads its own:
+/// a window whose material did not take paints an opaque sidebar instead of
+/// a see-through one.
+#[derive(Default)]
+pub struct MaterialState(Mutex<HashMap<String, Material>>);
+
+impl MaterialState {
+    fn get(&self, label: &str) -> Option<Material> {
+        self.0.lock().expect("material lock").get(label).copied()
+    }
+
+    fn set(&self, label: &str, material: Material) {
+        self.0.lock().expect("material lock").insert(label.to_string(), material);
+    }
+}
+
+/// [`apply`] the platform material to `window` and record what it got for
+/// [`window_material`].
+pub fn dress(window: &Window) -> Material {
+    use tauri::Manager;
+    let material = apply(window, None);
+    window.state::<MaterialState>().set(window.label(), material);
+    material
+}
 
 /// Apply the platform material to `window`. `dark` forces the Mica tint;
 /// `None` follows the system theme.
@@ -34,20 +58,36 @@ pub fn apply(window: &Window, dark: Option<bool>) -> Material {
         }
     }
     #[cfg(target_os = "macos")]
-    {
-        use window_vibrancy::{apply_vibrancy, NSVisualEffectMaterial, NSVisualEffectState};
-        if apply_vibrancy(
-            window,
+    if vibrancy_on_main_thread(window) {
+        return Material::Vibrancy;
+    }
+    Material::None
+}
+
+/// Put the sidebar vibrancy under `window`; true when it took.
+///
+/// AppKit builds the blur view on the main thread only, and
+/// `apply_vibrancy` fails anywhere else. The Mates window and chat windows
+/// are built off it (a window built on the event loop's thread deadlocks on
+/// Windows), so their sidebar had no material: the UI, told "vibrancy" by
+/// the main window, left it see-through and the desktop showed through it
+/// under the sidebar's text. The runtime runs the closure at once when
+/// called on the main thread, so this never waits on itself.
+#[cfg(target_os = "macos")]
+fn vibrancy_on_main_thread(window: &Window) -> bool {
+    use window_vibrancy::{apply_vibrancy, NSVisualEffectMaterial, NSVisualEffectState};
+    let (sent, applied) = std::sync::mpsc::channel();
+    let target = window.clone();
+    let queued = window.run_on_main_thread(move || {
+        let result = apply_vibrancy(
+            &target,
             NSVisualEffectMaterial::Sidebar,
             Some(NSVisualEffectState::FollowsWindowActiveState),
             None,
-        )
-        .is_ok()
-        {
-            return Material::Vibrancy;
-        }
-    }
-    Material::None
+        );
+        let _ = sent.send(result.is_ok());
+    });
+    queued.is_ok() && applied.recv_timeout(std::time::Duration::from_secs(5)).unwrap_or(false)
 }
 
 /// Paint the window's own surface transparent whenever Windows erases it.
@@ -99,9 +139,19 @@ pub fn on_resized(window: &Window, size: tauri::PhysicalSize<u32>) {
     }
 }
 
+/// The material of the window asking. A window's page can load before the
+/// shell has dressed the window (the Mates and chat windows are dressed right
+/// after they are built), so this waits for it a little.
 #[tauri::command]
-pub fn window_material(state: State<'_, MaterialState>) -> Material {
-    *state.0.lock().expect("material lock")
+pub async fn window_material(window: Window) -> Material {
+    use tauri::Manager;
+    for _ in 0..40 {
+        if let Some(material) = window.state::<MaterialState>().get(window.label()) {
+            return material;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    Material::None
 }
 
 /// Follow the app theme in the native window: set the window's theme, which
@@ -140,9 +190,8 @@ pub fn window_set_theme(
     if window.label() == crate::quick_entry::LABEL {
         return;
     }
-    let mut material = state.0.lock().expect("material lock");
-    if *material == Material::Mica {
-        *material = apply(&window, Some(dark));
+    if state.get(window.label()) == Some(Material::Mica) {
+        state.set(window.label(), apply(&window, Some(dark)));
     }
 }
 
@@ -222,10 +271,10 @@ pub async fn chat_window_open(app: tauri::AppHandle, chat: String, title: String
         .initialization_script(format!("window.__EVO_CHAT_WINDOW__ = {id};"))
         .build()
         .map_err(|e| format!("could not open a window: {e}"))?;
-    // Same material as the main window; `window_material` reports it to both.
+    // Same material as the main window; `window_material` reports it.
     use tauri::Manager;
     if let Some(window) = app.get_window(window.label()) {
-        apply(&window, None);
+        dress(&window);
         own_webview_size(&window);
     }
     Ok(())

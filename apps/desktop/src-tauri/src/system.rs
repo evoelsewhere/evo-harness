@@ -432,8 +432,7 @@ fn shown_work(app: &AppHandle) -> Vec<WorkingChat> {
 pub fn dress_main(app: &AppHandle) {
     if let Some(main) = app.get_window(MAIN) {
         let _ = main.set_title(crate::window::app_name());
-        let material = crate::window::apply(&main, None);
-        *app.state::<crate::window::MaterialState>().0.lock().expect("material lock") = material;
+        crate::window::dress(&main);
         crate::window::own_webview_size(&main);
     }
 }

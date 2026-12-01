@@ -189,7 +189,7 @@ fn build_mates(app: &AppHandle) -> Result<(), String> {
     let _ = window.set_icon(mates_icon());
     if let Some(window) = app.get_window(MATES) {
         // Same material as the main window; `window_material` reports it.
-        crate::window::apply(&window, None);
+        crate::window::dress(&window);
         crate::window::own_webview_size(&window);
         #[cfg(windows)]
         if let Err(error) = win::set_window_identity(&window, &mates_app_id(&app.config().identifier), mates_name()) {
