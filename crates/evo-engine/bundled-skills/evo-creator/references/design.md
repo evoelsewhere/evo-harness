@@ -346,12 +346,41 @@ The "swift" timing function overshoots slightly (ending value 1.1), creating a s
 1. **Don't use CSS `border` for containers** — Borders affect box-model layout. Use `box-shadow: 0 0 0 1px` instead for visual boundaries.
 2. **Don't use font-weight 700 or higher** — The Geist type system caps at 600 (semibold). Bold text violates the minimalist aesthetic and creates unnecessary visual weight.
 3. **Don't introduce new accent colors** — The interface is achromatic by design. If you need a new status color, use it only at indicator-dot scale (approximately 10px), never as backgrounds or large fills.
-4. **Don't use decorative gradients or patterns** — The only gradient in the system is `--geist-text-gradient`, a subtle black text effect. Background gradients, stripes, and patterns are absent.
+4. **Don't use decorative gradients or patterns** — The only gradient in the system is `--geist-text-gradient`, a subtle black text effect. Background gradients, stripes, and patterns are absent. One exception: an agent's face (`components/icons/agent-icon.tsx`, the Evo Mates faces of `components/mate-face/`) is drawn by the avatar engine with implied volume, still at rest and moving while its agent runs. Where an agent is named (the Subagents list, an agent's row in a turn, the summary card) it is drawn `tinted`: each agent has a hue of its own (`agentHue`: fixed for the built-ins, from the name for any other) on one OKLCH lightness and chroma per theme, so agents are told apart at a glance. This is the only per-item colour outside the blue accent; don't extend it to other icons.
 5. **Don't animate with `transform` or `opacity` on interactive elements** — Vercel buttons and links change only `background-color` and `color` on hover. No scale, translate, or fade effects.
 6. **Don't use rounded corners larger than 12px on functional UI** — `border-radius: 6px` is the standard. 12px is for cards. Pill shapes (`9999px`) are for badges and tags only.
 7. **Don't add divider lines between sections** — Vercel uses spacing (the `--geist-space-gap` system) and subtle surface color changes to separate content, not `<hr>` or border lines.
 
 ---
+
+### Evo Mates layer
+
+Evo Mates (docs/features/evo-mates/ux.md) is a messaging app on the same
+system: Geist, the same tokens, menus, dialogs and motion. It adds, and
+only it:
+
+- **Mate faces**: open-bot-avatar characters from Evo's own definitions
+  (`components/mate-face/`), one hue per mate from a fixed palette, drawn
+  bare in lists and on a soft plate where a face stands alone. A face is
+  the only per-item colour in Evo Mates; it holds still at rest and moves
+  only while its mate works or under the pointer.
+- **Bubbles**: the person's messages in the brand blue (`--brand`) with
+  white text, a mate's in `--muted`; 20px radius with a 6px corner on the
+  last bubble of a run, on the sender's side. No other surface in Evo uses
+  bubbles.
+- **The message box** is a pill: a 20px radius field, the brand-blue round
+  send button, focus shown on the pill (never a ring inside it).
+
+- **Presence marks** (docs/features/evo-mates-ui-v2/spec.md, FR-5): a
+  status dot at a face's corner, outlined in the surface behind it —
+  working in `--brand` (a soft pulse, never with reduced motion), needs you
+  amber, couldn't reply red, queued or paused a hollow grey ring. They are
+  dots, as DESIGN.md's status colours always are.
+- **The profile hero** (evo-mates-ui-v2 FR-22, 6.2): a band behind the
+  mate's face, fading from its plate colour to the card. No other surface
+  takes the mate's hue.
+
+Everything else in Evo Mates stays achromatic, as in Evo Harness.
 
 ## 8. Responsive Behavior
 

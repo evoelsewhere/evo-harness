@@ -8,31 +8,68 @@ mod external_transport {
     const LIMIT: Duration = Duration::from_secs(3);
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-    async fn external_transport_rejects_invalid_utf8_and_oversized_input() {
-        for input in [
-            vec![0xff, b'\n'],
-            vec![b' '; crate::rpc::protocol::MAX_FRAME_BYTES + 1],
-        ] {
-            let (harness, _) = rpc_test_harness("unused", 0.0).await;
-            // Slice input avoids a test-side duplex write blocking after rejection.
-            let output = RpcOutput::default();
-            let code = tokio::time::timeout(
-                LIMIT,
-                rpc_with_io(
-                    &harness,
-                    None,
-                    vec![],
-                    evo_extensions::UiDialogMailbox::new(),
-                    None,
-                    crate::args::RpcMessageUpdates::default(),
-                    tokio::io::BufReader::with_capacity(127, input.as_slice()),
-                    output,
-                ),
-            )
-            .await
-            .expect("invalid input must terminate the actual dispatcher");
-            assert_ne!(code, 0);
-        }
+    async fn external_transport_rejects_invalid_utf8() {
+        let (harness, _) = rpc_test_harness("unused", 0.0).await;
+        let input = vec![0xff, b'\n'];
+        let output = RpcOutput::default();
+        let code = tokio::time::timeout(
+            LIMIT,
+            rpc_with_io(
+                &harness,
+                None,
+                vec![],
+                evo_extensions::UiDialogMailbox::new(),
+                None,
+                crate::args::RpcMessageUpdates::default(),
+                tokio::io::BufReader::with_capacity(127, input.as_slice()),
+                output,
+            ),
+        )
+        .await
+        .expect("invalid input must terminate the actual dispatcher");
+        assert_ne!(code, 0);
+    }
+
+    // An oversized frame is refused with `invalid_request` and the engine goes
+    // on (51df5ac7, "survive oversized RPC frames"): the next request is
+    // answered and EOF ends the run cleanly.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn external_transport_refuses_an_oversized_frame_and_goes_on() {
+        let (harness, _) = rpc_test_harness("unused", 0.0).await;
+        let mut input = vec![b' '; crate::rpc::protocol::MAX_FRAME_BYTES + 1];
+        input.extend_from_slice(b"\n{\"id\":7,\"type\":\"ping\"}\n");
+        let output = RpcOutput::default();
+        let code = tokio::time::timeout(
+            LIMIT,
+            rpc_with_io(
+                &harness,
+                None,
+                vec![],
+                evo_extensions::UiDialogMailbox::new(),
+                None,
+                crate::args::RpcMessageUpdates::default(),
+                tokio::io::BufReader::with_capacity(127, input.as_slice()),
+                output.clone(),
+            ),
+        )
+        .await
+        .expect("an oversized frame must not stall the dispatcher");
+        assert_eq!(code, 0);
+        let messages = output.messages();
+        let replies: Vec<_> = messages
+            .iter()
+            .filter(|m| m["type"] == "response")
+            .collect();
+        assert_eq!(replies.len(), 2, "{messages:?}");
+        assert_eq!(replies[0]["success"], false, "{messages:?}");
+        assert!(
+            replies[0]["error"]
+                .as_str()
+                .is_some_and(|e| e.contains("frame limit")),
+            "{messages:?}"
+        );
+        assert_eq!(replies[1]["id"], 7);
+        assert_eq!(replies[1]["data"]["pong"], true);
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
