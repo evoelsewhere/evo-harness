@@ -23,7 +23,7 @@ import { notify } from "@/features/notifications/notify";
 import { formatDuration } from "@/lib/format";
 import { matesApi, type Mate, type ReactionKind } from "@/lib/mates";
 import { cn } from "@/lib/utils";
-import { SentByMate, SentByMe } from "./attachment-views";
+import { NamedFiles, SentByMate, SentByMe } from "./attachment-views";
 import { BUBBLE_TEXT, detailsParts } from "./bubble-style";
 import { useEngineStore, useRestoring } from "@/stores/engine-store";
 import { MatesThreadSkeleton } from "./thread-skeleton";
@@ -555,6 +555,8 @@ export function MateThread({
   const queued = useEngineStore((s) => s.transcript.queued);
   // Loading: picked but its engine not attached yet, or its saved messages still coming.
   const restoring = useRestoring();
+  // The mate's working folder: where the paths its replies name are.
+  const folder = useEngineStore((s) => s.runtimes[mate.chatId]?.cwd);
   const attaching = useEngineStore((s) => Boolean(s.activeId && !s.runtimes[s.activeId]));
   const shellWorking = useSessionStore((s) => s.work[mate.chatId] === "working");
   const hiddenKeys = useMatesUiStore((s) => s.hidden[mate.chatId]);
@@ -807,7 +809,11 @@ export function MateThread({
                 // What the turn sent and showed, on the mate's side (FR-82).
                 return (
                   <div key={row.key} className="mt-1 flex px-4">
-                    <SentByMate files={row.files} pictures={row.pictures} />
+                    <div className="flex flex-col items-start gap-1">
+                      {(row.files.length > 0 || row.pictures.length > 0) && <SentByMate files={row.files} pictures={row.pictures} />}
+                      {/* Pictures its reply names by path, when they exist. */}
+                      {row.named.length > 0 && <NamedFiles text="" paths={row.named} root={folder ?? null} />}
+                    </div>
                   </div>
                 );
               case "typing":

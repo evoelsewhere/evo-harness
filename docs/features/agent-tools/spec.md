@@ -136,7 +136,7 @@ Acceptance scenarios:
 | FR-8 | `update_todos` takes the whole list, each item with `content`, `status` (`pending`, `in_progress`, `completed`) and an optional `active_form` (shown while in progress). It checks the list and answers with a summary ("1 of 3 done. In progress: …"), nudging to keep exactly one task in progress. The engine keeps no state for it. | Given a list with two tasks in progress, when the tool runs, then the summary nudges to keep exactly one in progress. |
 | FR-9 | The todo bar pins the latest list of the latest turn above the chat input: progress bar, `done/total`, the task in progress (spinner while the turn runs), collapsible. | Manual check in the running app. |
 | FR-10 | The transcript row for `update_todos` reads "Updated tasks · 2/5 done" with the checklist. | Manual check in a finished turn. |
-| FR-11 | Every chat has `send_file {paths (1–10), caption?}`: it checks the files exist and puts them in the chat as cards (name, size, folder; Open, View in Files, Show in folder). The cards stay visible when the finished turn folds its steps. | Given two existing files, when the tool runs, then two cards show and stay after the turn folds. |
+| FR-11 | Every chat has `send_file {paths (1–10), caption?}`: it checks the files exist and puts them in the chat as cards (name, size, folder; Open, View in Files, Show in folder); a picture shows itself above its card and opens full size on a click. The cards stay visible when the finished turn folds its steps. | Given two existing files, when the tool runs, then two cards show and stay after the turn folds; given a PNG, then its picture shows above its card and a click shows it full size. |
 | FR-12 | Every chat has `notify {title, body?}`: an app notification (and a system one when the window is in the background) that opens the chat; at most one per chat every 30 seconds; Do not disturb and muting apply. | Given two calls within 30 s, when they run, then only one notification appears. |
 
 ### 4.2 Non-functional
@@ -173,3 +173,4 @@ None.
   `notify` documented; legacy single-file format.
 - 2026-11-07 — Moved to the spec / plan / tasks format.
 - 2026-11-07 — Open clarifications answered by the owner (accepted as proposed).
+- 2026-12-01 — Owner found sent pictures showed only as a file card: FR-11 now shows a picture above its card, opening full size (pictures are read through the shell; the window loads no remote pictures).

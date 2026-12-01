@@ -7,28 +7,11 @@ import * as React from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { openPath, revealItemInDir } from "@tauri-apps/plugin-opener";
 import { ClipboardIcon, ExternalLinkIcon, FileIcon, FolderOpenIcon } from "lucide-react";
+import { LocalPicture, PictureViewer } from "@/components/ai-elements/local-picture";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import { baseName, formatBytes } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { isPicture, mentionedFiles, type SentFile } from "./attachments";
-
-type Read = { kind: "image"; dataUrl: string } | { kind: string };
-
-/** A local picture as a data URL (`fs_read_file`), or `null` while it loads or when it cannot be read. */
-function usePicture(path: string | null): string | null {
-  const [url, setUrl] = React.useState<string | null>(null);
-  React.useEffect(() => {
-    if (!path) return;
-    let gone = false;
-    void invoke<Read>("fs_read_file", { path })
-      .then((read) => !gone && setUrl(read.kind === "image" && "dataUrl" in read ? read.dataUrl : null))
-      .catch(() => !gone && setUrl(null));
-    return () => {
-      gone = true;
-    };
-  }, [path]);
-  return url;
-}
 
 /** A file's size (`fs_stat`), or `null` when it is gone. */
 function useSize(path: string, known?: number): number | null {
@@ -46,33 +29,11 @@ function useSize(path: string, known?: number): number | null {
   return size;
 }
 
-/** A picture full size, over the window. */
-export function PictureViewer({ src, name, onClose }: { src: string | null; name: string; onClose(): void }) {
-  return (
-    <Dialog open={src !== null} onOpenChange={(open) => !open && onClose()}>
-      <DialogContent className="flex max-h-[90vh] w-auto max-w-[90vw] items-center justify-center p-2 sm:max-w-[90vw]">
-        <DialogTitle className="sr-only">{name}</DialogTitle>
-        {src && <img src={src} alt={name} className="max-h-[84vh] max-w-full rounded-lg object-contain" />}
-      </DialogContent>
-    </Dialog>
-  );
-}
+export { PictureViewer };
 
-/** A thumbnail of a picture given as a data URL or a local path; a click shows it full size. */
+/** A thumbnail of a picture given as a data URL or a local path; a click shows it full size; a file chip when it cannot be read. */
 export function Thumb({ src, path, size = 160 }: { src?: string; path?: string; size?: number }) {
-  const loaded = usePicture(src ? null : (path ?? null));
-  const url = src ?? loaded;
-  const [open, setOpen] = React.useState(false);
-  const name = path ? baseName(path) : "Picture";
-  if (!url) return path ? <FileChip path={path} /> : null;
-  return (
-    <>
-      <button type="button" onClick={() => setOpen(true)} aria-label={`Open ${name}`} className="overflow-hidden rounded-xl">
-        <img src={url} alt={name} style={{ maxHeight: size, maxWidth: size * 1.5 }} className="block object-cover" />
-      </button>
-      <PictureViewer src={open ? url : null} name={name} onClose={() => setOpen(false)} />
-    </>
-  );
+  return <LocalPicture src={src} path={path} size={size} fallback={path ? <FileChip path={path} /> : null} />;
 }
 
 /** A file: name and size; opens with the default app; Show in folder beside it. */

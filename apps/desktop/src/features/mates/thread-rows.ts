@@ -5,7 +5,7 @@
 
 import type { Turn } from "@/features/chat";
 import { GREETING_PROMPT, type ReactionKind } from "@/lib/mates";
-import { picturesOf, sentFilesOf, splitMessage, type SentFile } from "./attachments";
+import { isPicture, mentionedFiles, picturesOf, sentFilesOf, splitMessage, type SentFile } from "./attachments";
 import { parsePrompt, type ReplyTo, type Shared } from "./message-markup";
 import { answerDisplay } from "./reaction-answer";
 import { HIDDEN_PROMPT_TAGS, isSilent } from "./hidden-prompts";
@@ -45,8 +45,11 @@ export type Row =
   /** The person stopped this reply (evo-mates-ui-v2 FR-18). */
   | { kind: "stopped"; key: string }
   | { kind: "memory"; key: string }
-  /** What a mate's turn sent and showed: files and pictures (FR-82). */
-  | { kind: "files"; key: string; files: SentFile[]; pictures: string[] }
+  /**
+   * What a mate's turn sent and showed: files and pictures (FR-82), and the
+   * pictures its reply names by path (`named`, shown when they exist; FR-82).
+   */
+  | { kind: "files"; key: string; files: SentFile[]; pictures: string[]; named: string[] }
   /** Where a "Learned · <skill>" line may show (learning-layers FR-18). */
   | { kind: "learned"; key: string; turn: Turn }
   | { kind: "error"; key: string; turn: Turn }
@@ -268,6 +271,23 @@ export function isGreeting(prompt: string): boolean {
 /** A reply that says nothing is worth saying (`NOTHING_TO_SAY`): never shown. */
 export { isSilent };
 
+/**
+ * The pictures a mate's reply names by path ("saved at images/moon.jpg"),
+ * once each, without the ones it sent: shown under the reply when they exist
+ * (FR-82), as a person's chat shows a picture they mention.
+ */
+export function namedPictures(turn: Pick<Turn, "parts">, sent: SentFile[]): string[] {
+  const text = turn.parts.flatMap((part) => (part.kind === "text" ? [part.text] : [])).join("\n");
+  const slashes = (path: string) => path.replace(/\\/g, "/").toLowerCase().replace(/^\.\//, "");
+  const sentPaths = sent.map((file) => slashes(file.path));
+  return mentionedFiles(text)
+    .filter(isPicture)
+    .filter((path) => {
+      const norm = slashes(path);
+      return !sentPaths.some((full) => full === norm || full.endsWith(`/${norm}`));
+    });
+}
+
 export function threadRows(turns: readonly Turn[], busy: boolean, retrying = false): Row[] {
   const rows: Row[] = [];
   const bubbles: { bubble: Bubble }[] = [];
@@ -341,7 +361,8 @@ export function threadRows(turns: readonly Turn[], busy: boolean, retrying = fal
     // What the turn sent and showed, under its text (FR-82).
     const sentFiles = sentFilesOf(turn);
     const pictures = picturesOf(turn);
-    if (sentFiles.length || pictures.length) rows.push({ kind: "files", key: `files:${base}`, files: sentFiles, pictures });
+    const named = namedPictures(turn, sentFiles);
+    if (sentFiles.length || pictures.length || named.length) rows.push({ kind: "files", key: `files:${base}`, files: sentFiles, pictures, named });
     const last = index === turns.length - 1;
     const running = turn.status === "running" && last && busy;
     const lastPart = turn.parts[turn.parts.length - 1];
