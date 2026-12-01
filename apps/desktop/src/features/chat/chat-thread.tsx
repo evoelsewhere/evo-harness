@@ -69,20 +69,69 @@ export function followNextTurn(chatId: string | null | undefined, on = true) {
   else followNext.delete(chatId);
 }
 
+/** Whether `element` shows in `area`, its top at least (a prompt the scroller brought into view). */
+export function inView(element: Pick<HTMLElement, "getBoundingClientRect">, area: Pick<HTMLElement, "getBoundingClientRect">): boolean {
+  const box = element.getBoundingClientRect();
+  const view = area.getBoundingClientRect();
+  return box.top >= view.top - 1 && box.top < view.bottom;
+}
+
+/**
+ * Whether the scroller's space under the last prompt shows in `area`: the
+ * spacer is there and the view reaches into it (it is the last thing in the
+ * thread, so the view reaches it when it is within its height of the end).
+ */
+export function leftoverSpaceShows(area: Pick<HTMLElement, "scrollHeight" | "scrollTop" | "clientHeight" | "querySelector">): boolean {
+  const spacer = area.querySelector<HTMLElement>("[data-message-scroller-spacer]");
+  if (!spacer || spacer.hidden) return false;
+  const height = spacer.offsetHeight;
+  if (height <= 0) return false;
+  return area.scrollHeight - area.scrollTop - area.clientHeight < height;
+}
+
 /** The scrolling thread of one chat; its scroller state is fresh per mount. */
 function ThreadScroller() {
   const turns = usePaneEngine((s) => s.transcript.turns);
   const busy = usePaneEngine((s) => s.transcript.busy);
-  const { scrollToMessage } = useMessageScroller();
+  const { scrollToMessage, scrollToEnd } = useMessageScroller();
   const lastTurn = turns.at(-1)?.id;
   const chatId = usePaneEngine((s) => s.activeId);
+  const viewport = React.useRef<HTMLDivElement>(null);
   React.useEffect(() => {
     if (!chatId || !lastTurn || !followNext.has(chatId)) return;
     followNext.delete(chatId);
-    // After the turn has laid out, so its prompt can sit at the top.
-    const frame = requestAnimationFrame(() => scrollToMessage(`${lastTurn}-prompt`, { align: "start", behavior: "smooth" }));
+    // The scroller anchors a new prompt at the top by itself, and then keeps
+    // the space under it only as tall as the reply still needs. Jumping to it
+    // again would switch that off and leave a screen of empty space under
+    // the finished reply, so jump only when the prompt did not come into
+    // view (after the turn has laid out and the scroller has had its frame).
+    let frame = requestAnimationFrame(() => {
+      frame = requestAnimationFrame(() => {
+        const area = viewport.current;
+        const prompt = area?.querySelector<HTMLElement>(`[data-message-id="${CSS.escape(`${lastTurn}-prompt`)}"]`);
+        if (area && prompt && inView(prompt, area)) return;
+        scrollToMessage(`${lastTurn}-prompt`, { align: "start", behavior: "smooth" });
+      });
+    });
     return () => cancelAnimationFrame(frame);
   }, [chatId, lastTurn]);
+  // While a reply streams, the scroller keeps space under the sent prompt so
+  // the prompt can sit at the top. Once the turn is over that space is only
+  // empty: when it shows, the thread settles to its real end (the reply at
+  // the bottom); scrolled up, it goes when the person scrolls down to it.
+  React.useEffect(() => {
+    const area = viewport.current;
+    if (busy || !area) return;
+    const settle = () => {
+      if (leftoverSpaceShows(area)) scrollToEnd({ behavior: "auto" });
+    };
+    const frame = requestAnimationFrame(settle);
+    area.addEventListener("scroll", settle, { passive: true });
+    return () => {
+      cancelAnimationFrame(frame);
+      area.removeEventListener("scroll", settle);
+    };
+  }, [busy, scrollToEnd]);
   // Quick entry's Open in Evo / Review in Evo: go to the turn, or to the
   // latest one for a question, which shows by the composer (quick-entry FR-15).
   const openTarget = useEngineStore((s) => (s.openTarget && s.openTarget.chat === chatId ? s.openTarget : null));
@@ -95,7 +144,7 @@ function ThreadScroller() {
   }, [openTarget?.at]);
   return (
     <MessageScroller>
-      <MessageScrollerViewport>
+      <MessageScrollerViewport ref={viewport}>
         <MessageScrollerContent aria-busy={busy} className="mx-auto w-full max-w-(--chat-width) gap-8 px-6 py-6">
           {turns.map((turn) => (
             <ThreadTurn key={turn.id} turn={turn} />
