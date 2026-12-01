@@ -1,8 +1,9 @@
 """Render the README banner to ``banner-light.png`` and ``banner-dark.png``.
 
 The banner is ``docs/assets/readme/banner.html`` (``#dark`` selects the dark
-theme); it shows ``app-light.png`` / ``app-dark.png`` from
-``capture_app.py``. Output goes next to the HTML, 1600x800 at 2x.
+theme); it shows the real-app screenshots ``harness-{light,dark}.png`` and
+``mates-channel-{light,dark}.png`` next to it (see README.md in this folder).
+Output goes next to the HTML, 1600x1000 at 2x.
 
 Example::
 
@@ -24,7 +25,7 @@ def render(source: pathlib.Path, scale: float) -> None:
         browser = playwright.chromium.launch()
         try:
             for theme in ("light", "dark"):
-                page = browser.new_page(viewport={"width": 1600, "height": 800}, device_scale_factor=scale)
+                page = browser.new_page(viewport={"width": 1600, "height": 1000}, device_scale_factor=scale)
                 page.goto(source.as_uri() + ("#dark" if theme == "dark" else ""), wait_until="networkidle")
                 page.evaluate("document.fonts.ready")
                 page.wait_for_timeout(500)

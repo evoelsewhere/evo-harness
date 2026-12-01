@@ -1,262 +1,269 @@
 <div align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/assets/readme/banner-dark.png">
-    <img src="docs/assets/readme/banner-light.png" width="800" alt="Evo Harness: a chat that added a retry to web_fetch, next to the edited fetch.rs with its git changes in the Files panel; over it, Evo Mates: a Launch room channel where mates split the release work, hand it off and close with a retro" />
+    <img src="docs/assets/readme/banner-light.png" width="900" alt="Evo: AI agents that do the work, AI teammates that never log off. Evo Harness shows a chat where the agent added retries to a project and ran its tests, next to the changed file; over it, Evo Mates shows a Launch room channel where a team of mates splits the launch work." />
   </picture>
 
-  **Your AI agents, working right on your desktop.**
+  <h3>AI agents that do the work. AI teammates that never log off.</h3>
 
-  Evo Harness brings agent chats, files, terminal, browser, git, connectors
-  and skills into one desktop app. A headless Rust engine runs every chat on your
-  machine; the desktop app is a thin shell around it. **Evo Mates** (Preview),
-  the second app in the same install, gives you AI teammates with their own
-  faces, memory and skills, who work together in channels.
+  **Evo** is an open-source desktop app with two faces on one engine.
+  **Evo Harness** gives your agents a real workbench: files, terminal, browser,
+  git, your desktop apps and Office documents. **Evo Mates** gives you a team of
+  always-on AI teammates who talk to you like colleagues, work together in
+  channels and follow up on their own. Both connect to the apps you already
+  work in, run on your machine, and use any model you bring.
 
   [![License: Apache 2.0](https://img.shields.io/badge/License-Apache%202.0-2563EB.svg)](LICENSE)
-  [![Desktop app](https://img.shields.io/badge/Product-Desktop-1764FF)](apps/desktop/)
+  [![Release](https://img.shields.io/github/v/release/evoelsewhere/evo-harness?color=0072F5&label=Release)](https://github.com/evoelsewhere/evo-harness/releases)
+  [![Windows · macOS · Linux](https://img.shields.io/badge/Windows%20·%20macOS%20·%20Linux-desktop-171717)](#download)
   [![Rust 1.89+](https://img.shields.io/badge/Rust-1.89+-000000?logo=rust&logoColor=white)](Cargo.toml)
   [![Tauri v2](https://img.shields.io/badge/Tauri-v2-FFC131?logo=tauri&logoColor=white)](apps/desktop/)
 
-  **[Website](https://evoelsewhere.asia/)** · **[Features](#core-features)** · **[Download](#download)** ·
-  **[Run from source](#run-from-source)** · **[Documentation](#documentation)**
+  **[Download](#download)** · **[Evo Harness](#evo-harness-agents-that-do-real-work)** ·
+  **[Evo Mates](#evo-mates-your-team-of-always-on-ai-teammates)** ·
+  **[Connected apps](#connect-every-app-to-work)** · **[Website](https://evoelsewhere.asia/)** ·
+  **[Docs](#documentation)**
 </div>
 
-## Highlights
+<br>
 
-- **One engine process per chat.** A crashing chat, tool or plugin does not
-  take the window down. Sessions are saved as they run and resume after a
-  crash.
-- **Bring your own model** from hosted, cloud or local providers. Models,
-  limits, costs and thinking options come from models.dev, not from code.
-- **Workspace tools beside the chat:** Files with a code editor and Git
-  changes, Terminal, a Browser the agent can drive, Memory and a side chat.
-- **Plugins with their own screens, code and AI.** Ask Evo to build one with
-  you (Creator Mode), or install one: it can add pages and panels, run a
-  backend, sign in to services and use your own models, only as you allow.
-- **You stay in control:** approval prompts, a sandbox, project trust, and the
-  usage and cost of every response, all kept on your machine.
+> Every screenshot on this page is the real app at work: a real model, real
+> tool calls and real files on a sample project. Nothing is mocked.
 
-## Core features
+## Two apps, one Evo
 
-Animated walkthroughs of Customize, Browser, Computer App Control and Office
-are on the [website](https://evoelsewhere.asia/#core).
+One install gives you both apps. They share the same engine, models,
+connected apps, skills, memory and approvals, and you switch between them
+with one click.
 
-### Customize
+<table>
+  <tr>
+    <td width="50%" valign="top">
+      <h3>⌨️ Evo Harness</h3>
+      <p>For hands-on work with agents. Each chat is an agent that reads,
+      edits and runs things in your project, with the files, terminal,
+      browser and git beside it.</p>
+      <ul>
+        <li>Code, files, terminal, browser and git in one window</li>
+        <li>Drives your desktop apps and Office files</li>
+        <li>Subagents, nested sessions and worktrees</li>
+        <li>Plugins with their own screens and AI</li>
+      </ul>
+    </td>
+    <td width="50%" valign="top">
+      <h3>💬 Evo Mates <sup>Preview</sup></h3>
+      <p>For work you hand off. Mates are named AI teammates with a face, a
+      role, a memory and their own apps, in a messaging app you already know
+      how to use.</p>
+      <ul>
+        <li>Direct messages and team channels</li>
+        <li>A lead who splits the work and hands it off, in plain sight</li>
+        <li>Always on: agendas, check-ins and follow-ups</li>
+        <li>Ready-made teams: launch, content, sales, personal</li>
+      </ul>
+    </td>
+  </tr>
+</table>
 
-Shape how the agent works, per person or per project, from **Customize** in
-the sidebar. Changes apply without restarting the app.
+## Evo Harness: agents that do real work
 
-- **Skills and slash commands** in the open Agent Skills (`SKILL.md`) format,
-  from Evo's folders, `.agents/skills` or plugins. Each skill has a switch, a
-  "who can use it" setting and a usage count; type `/` in the composer to run
-  one.
-- **Connectors (MCP servers)** over stdio, streamable HTTP or SSE, with OAuth
-  sign-in for remote servers. One shared connection pool serves every chat.
-  Each tool is set to Allow, Ask or Block, and connectors can be switched off
-  per chat from the composer's `+` menu.
-- **Plugins and marketplaces** bundle skills, commands, subagents, hooks and
-  connectors, and can add views, a backend, accounts and AI of their own
-  ([below](#plugins-and-creator-mode)). Install them from a GitHub
-  `owner/repo`, any git URL or a folder.
-- **Hooks** run a command or a web request on session, prompt and tool events,
-  and can block, allow or rewrite a tool call or add context.
-- **Instructions** for every chat (Personal) and for one project.
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/readme/harness-dark.png">
+  <img src="docs/assets/readme/harness-light.png" alt="Evo Harness: a chat in the pulse project. The agent planned the change, ran five code steps, added configurable retries with exponential backoff to check.ts, ran bun test with 32 passing, and reports 5 changed files with Revert this turn, the model, time, tokens, cache hits and cost. On the right, check.ts is open in Files with its changed lines marked in the git gutter." />
+</picture>
 
-A project's skills, hooks, instructions and `.mcp.json` servers are only used
-after you trust the folder and approve them.
-[Spec](docs/features/customize-skills-plugins-connectors/spec.md)
+<sub>A real turn: asked to make a flaky uptime check retry with backoff, the
+agent read the code, changed five files, wrote tests, ran them (32 passed)
+and reported what it changed, what it cost and what it could not check.</sub>
 
-### Plugins and Creator Mode
+- **Every chat is its own engine.** A crashing chat, tool or plugin never takes
+  the window down. Chats are saved as they run and resume after a crash.
+- **The whole workbench beside the chat.** Files with a code editor and git
+  gutter, Source control, every shell on your machine, a browser the agent
+  drives, memory and a side chat.
+- **Any model.** Hosted, cloud or local providers, with models, limits, prices
+  and thinking options from [models.dev](https://models.dev), never hard-coded.
+- **You stay in control.** Ask every time, Approve edits or Approve for me;
+  a checkpoint per turn with **Revert this turn**; the tokens, cache hits and
+  cost of every reply.
 
-A plugin is a folder Evo installs. Besides skills and connectors, it can bring
-its own screens, code and AI, and it gets only what you approve in its consent
-dialog. Each plugin has a page in **Customize → Plugins** with its settings,
-accounts, permissions, runtime, data and models.
+<details>
+<summary><b>Browser, desktop apps and Office</b></summary>
+<br>
 
-- **Creator Mode.** Ask in a chat for the plugin you want. The bundled
-  `evo-creator` skill leads the agent through the folder, the manifest, the
-  code and a design that matches Evo, then you add it from its folder and turn
-  on Developer mode to see each edit at once.
-- **Views in the app:** a sidebar page, a side panel, chat cards and composer
-  actions. They are native webviews, one origin per plugin, that reach Evo
-  only through `window.evo`, with every call checked against the permissions
-  you approved. Incognito chats are invisible to them.
-- **Its own code and accounts.** A backend runs on demand under Deno, limited
-  to the sites and folders you allowed, or with uv for Python. Settings can be
-  secret, sealed in a vault whose key is in your OS keychain. Accounts sign in
-  with OAuth, a device code, an API key or a web login, and Evo renews tokens.
-  The plugin's pages see an account's state, never its token.
-- **Your AI models, natively.** With `ai`, a plugin streams answers from the
-  models you connected, chosen by need (fast, balanced or best) among those
-  you allow for it, with one fallback when a provider fails. Its runs can call
-  functions of its own page, tools of its backend, and Evo's read, edit,
-  command, web, browser and terminal tools under your approval mode. Runs keep
-  threads per subject and can attach the open chat or files you allowed. The
-  plugin never sees a key; its **Models** tab shows what it spent and its runs,
-  and sets caps per day and month.
+- **[Browser](docs/features/agent-browser/spec.md).** The agent gets its own
+  browser inside the app. Each page floats over the chat as a live card with
+  a virtual cursor, and you can click and type in it yourself, for example to
+  sign in. Navigate, read, click, type, upload, mock requests, read the
+  console and network, save a PDF, up to 20 steps in one batch. Clicks on a
+  new site ask first.
+- **[Computer App Control](docs/features/computer-app-control/spec.md)**
+  (preview, Windows). Ask for work in a desktop app you already use. Its window
+  moves off screen while the agent works in it, shown live in a card. Evo never
+  touches your mouse, keyboard or clipboard, and every action asks first by
+  default.
+- **[Office documents](docs/features/office/spec.md).** Word, PowerPoint and
+  Excel open natively in Files. Decks and workbooks fill in live while the agent
+  builds them; select an area of a slide or a range of cells and say what
+  should change; every version is kept.
 
-[Plugin UI](docs/features/plugin-ui/spec.md) ·
-[Settings, secrets and runtime](docs/features/plugin-settings/spec.md) ·
-[Plugin AI](docs/features/plugin-ai/spec.md) · Samples:
-[every view slot](examples/plugin-ui-sample/README.md),
-[settings, accounts and AI](examples/plugin-settings-sample/README.md)
+</details>
 
-### Browser
+<details>
+<summary><b>Customize, plugins and Creator Mode</b></summary>
+<br>
 
-The agent gets its own browser inside the app and works in it while you keep
-chatting.
+- **[Skills and slash commands](docs/features/customize-skills-plugins-connectors/spec.md)**
+  in the open Agent Skills (`SKILL.md`) format, **hooks** on session, prompt
+  and tool events, **subagents** of your own, and **instructions** per person
+  or per project. A project's skills, hooks and servers run only after you
+  trust the folder.
+- **[Plugins](docs/features/plugin-ui/spec.md)** bring their own pages,
+  panels, chat cards, backend, accounts and
+  [AI](docs/features/plugin-ai/spec.md), each limited to what you approved in
+  its consent dialog. Install one from GitHub, any git URL or a folder.
+- **Creator Mode.** Ask in a chat for the plugin you want; the bundled
+  `evo-creator` skill builds it with you and you see each edit at once.
 
-- **Floating cards.** Each page the agent uses floats over its chat as a live
-  card (up to three per chat), so you do not have to open a panel. The card
-  shows what the agent is doing, and you can minimise it, drag it, resize it
-  or open it in the side panel.
-- **A virtual cursor** shows where the agent points and clicks. You can click
-  and type in the card yourself, for example to sign in.
-- **Desktop-sized pages.** Pages the agent drives always lay out at
-  1280 × 800 and are scaled to fit.
-- **Real browser tools:** navigate, read the page as an outline, text or
-  Markdown, click, type, drag, wait, handle dialogs, upload files and run up
-  to 20 steps in one batch. The agent can also set the viewport, colour
-  scheme, locale and time zone, edit cookies and storage, mock requests, read
-  the console and network, save a PDF and record performance traces.
-- **Approvals by site.** Reading a page never asks. Clicks and typing on a
-  site that is not on your computer ask once per site per chat in Ask every
-  time. Uploads, storage writes, mocks and scripts ask in Ask every time and
-  Approve edits.
+</details>
 
-Trusted input, screenshots and page cards are Windows-only for now; on macOS
-and Linux, clicks and typing are scripted.
-[Spec](docs/features/agent-browser/spec.md) ·
-[Floating cards](docs/features/floating-cards/spec.md)
+## Evo Mates: your team of always-on AI teammates
 
-**WebBridge** (in development) will let the agent work in a tab of your own
-Chrome or Edge, where you are already signed in. Nothing is shared until you
-pick a tab, a shared tab belongs to one chat, and you can stop sharing at any
-time. [Spec](docs/features/browser-bridge/spec.md)
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/readme/mates-channel-dark.png">
+  <img src="docs/assets/readme/mates-channel-light.png" alt="Evo Mates: the Launch room channel with Planner, Writer and Analyst. The person asked for a launch plan, an announcement and the numbers to watch; the Planner handed the post to the Writer and the metrics to the Analyst, and the team answered in the channel." />
+</picture>
 
-### Computer App Control (preview, Windows)
+<sub>A real channel: one request in the Launch room. The Planner asked
+what it needed, handed the post to the Writer and the numbers to the Analyst,
+and each hand-off shows as a line you can open. The team then delivered one
+launch brief as a file.</sub>
 
-Ask for work in a desktop app you already use, such as a spreadsheet, a
-document or a chat app. The app's window moves off your screen while the agent
-works in it (it is not minimised or hidden), and a live card shows it with a
-virtual cursor.
+- **Teammates, not tabs.** Each mate has a name, a face with moods, a role, a
+  model, its own memory and one conversation that never needs restarting.
+  Describe the mate you need in a sentence, or pick a role.
+- **Channels with a lead.** Put mates in a channel and either a lead or Evo
+  decides who answers. Mates ask each other for help in front of you, and
+  every hand-off shows as a line you can open.
+- **Always on.** Mates keep working while their window is closed. Each keeps
+  an agenda of what it promised and what you mentioned, follows up when it is
+  due, and runs check-ins such as a weekday **Morning brief**. **Today**
+  gathers what needs you, what is new and what is coming up.
+- **Better with every job.** When a team finishes, it writes a retro: what
+  went well, what went wrong, and one lesson per mate that goes into that
+  mate's learned skills, with **Undo** if you disagree.
+- **Real work, safely.** Mates use connected apps, browse and work in desktop
+  apps within the apps and tools you grant each one; anything that sends,
+  posts or spends asks you, inline, with an approval card.
+- **Messaging you know.** Threads and a board per channel, reactions,
+  replies, mentions, pins, saved messages, search, shared files and the cost
+  and model of every reply.
 
-- **Never your mouse or keyboard.** Evo does not move your pointer, change
-  your keyboard focus or front window, or use the clipboard.
-- **Every action asks first** by default, even in Approve for me. The prompt
-  lists each click and keystroke as it will run.
-- **It checks its own work.** The agent acts on identified UI elements first,
-  reads the app back after each step and says what changed. When something
-  cannot be done in the background, it says so.
-- **You stay in charge.** **Stop** ends the current action until you choose
-  **Allow again**. **Show the app** brings the window back and ends control
-  for the turn. **Close** hands the app back. The window returns exactly where
-  it was when control ends.
+<table>
+  <tr>
+    <td width="50%"><img src="docs/assets/readme/mates-today-light.png" alt="Today in Evo Mates: Good morning, with Needs you, Unread, Working now and Spent today; the team of six mates; a morning brief coming up at 09:00; and each mate's replies and cost today."></td>
+    <td width="50%"><img src="docs/assets/readme/mates-checkin-light.png" alt="A direct conversation with the Assistant mate: asked for a weekday morning brief, it set up a check-in, which shows under Following up in its panel next to its model, approvals, apps and today's cost."></td>
+  </tr>
+  <tr>
+    <td align="center"><sub><b>Today.</b> What needs you, what is new, what is coming up and what your team did.</sub></td>
+    <td align="center"><sub><b>Always on.</b> One message and the Assistant runs a weekday morning brief.</sub></td>
+  </tr>
+  <tr>
+    <td width="50%"><img src="docs/assets/readme/mates-working-light.png" alt="The Launch room while the team works: the Writer posts the blog post, the Show HN and the X post and hands them to the Planner, while the Planner and the Analyst are typing."></td>
+    <td width="50%"><img src="docs/assets/readme/mates-retro-light.png" alt="The end of the job: the Planner shares pulse-launch-brief.md, and a Retro card lists what went well, what went wrong and one lesson per mate, each saved in that mate's learned skills with an Undo."></td>
+  </tr>
+  <tr>
+    <td align="center"><sub><b>Teamwork in plain sight.</b> The Writer delivers while two mates keep going.</sub></td>
+    <td align="center"><sub><b>Mates learn.</b> Every job ends with a retro, and each lesson becomes a skill.</sub></td>
+  </tr>
+</table>
 
-Turn it on in **Settings → Computer Apps** (off by default), where you can
-also allow or block apps. Evo itself, system processes, apps running as
-administrator and password fields are never controlled.
-[Spec](docs/features/computer-app-control/spec.md)
+Start from a gallery of roles or a ready-made team (**Launch room**,
+**Content studio**, **Sales desk**, **Personal office**), or just describe
+the mate you need. Move a team between machines as one file.
+[Spec](docs/features/evo-mates/spec.md) · [UX](docs/features/evo-mates/ux.md)
 
-### Office documents
+## Connect every app to work
 
-Word, PowerPoint and Excel files open in **Files**, rendered natively with no
-download, network access or scripts. Bundled `docx`, `pptx` and `xlsx` skills
-let the agent create and edit them.
+<img src="docs/assets/readme/connected-apps-light.png" alt="Customize, Connectors, Browse apps: Microsoft 365 marked Evo Official with 56 tools, then official servers for GitHub, Notion, Linear, Atlassian, Sentry, Stripe, GitLab, Cloudflare, Netlify, Supabase, Airtable, PostHog, monday.com, ClickUp, Todoist, Miro, Intercom and more, filtered by category." />
 
-- **A real viewer:** zoom, search and thumbnails. Decks have Normal, Sorter
-  and Reading views with speaker notes. Workbooks have sheet tabs, a name
-  box, the formula bar and a print layout.
-- **Live build.** A deck or workbook fills in slide by slide or sheet by sheet
-  while the agent builds it, and new files open by themselves.
-- **Point, then ask.** Use **Select an area to edit** on a slide, or **Select
-  cells to edit** in a sheet, and write what should change. The agent changes
-  only what you marked.
-- **Every version kept.** Undo, Redo and History step through the last 50
-  saves.
+One **Connected apps** page in both apps. Connect a service once and every
+chat, and every mate you allow, can use it.
 
-For exact print pages, install the optional LibreOffice runtime from the
-viewer's banner. [Spec](docs/features/office/spec.md) ·
-[Viewer and editing](docs/features/office-v3-parity/spec.md)
-
-## More features
-
-| Feature | What it does |
+| Way to connect | What you get |
 | --- | --- |
-| [Subagents and nested sessions](docs/features/subagents-and-nested-sessions/spec.md) | Delegate work to a child agent with a fresh context: general, read-only explore or plan, or your own types in `.evo/agents`. Background agents report back when they finish. Nested sessions are full chats under their parent. Either can work in its own Git worktree, which you review and then apply or discard. |
-| [Code intelligence](docs/features/code-intelligence/spec.md) | Language servers for 21 languages give the agent diagnostics, definitions, references and symbols. They install on demand from **Customize → Code intelligence**, and servers you already have are reused. |
-| [Git in Files](docs/features/files-git/spec.md) | Changed files are marked in the tree and changed lines in the editor gutter. Click a gutter marker to see the committed version. |
-| [Terminal](docs/features/agent-terminal/spec.md) | Every shell on your machine, including PowerShell, Git Bash, WSL and Visual Studio developer shells. The agent can run commands, wait for output and send keys in its own tabs, which are marked with a bot icon. |
-| [Approval modes](docs/features/approval-modes/spec.md) | Choose Ask every time, Approve edits or Approve for me from the composer. Reads never ask. A change applies to every running chat at once. |
-| [Memory and Scheduler](docs/features/memory-and-scheduler/spec.md) | Memories persist across chats; project memories are kept outside the repository. Scheduled prompts run as new chats, manually, once, hourly, daily, weekly or on a cron schedule. |
-| [Usage and cost](docs/features/usage-and-cost/spec.md) | The tokens and models.dev cost of every response, broken down by model, chat and source, with a price check against other models. Nothing leaves your computer. |
-| [Web search and web fetch](docs/features/web-search-and-fetch/spec.md) | Search that works with any model and needs no key, and public pages read as Markdown. |
-| [Notifications](docs/features/notifications/spec.md) | A notification bell, toasts and OS notifications for finished runs, approvals and scheduled tasks, plus Do not disturb. |
-| [Model providers](docs/features/app-database/spec.md) | Connect providers in **Settings → Providers** with an API key or by signing in. Model lists come from models.dev, refresh without a restart and have a bundled snapshot for offline use. Credentials stay in an owner-only file, not in the app database. |
+| **Microsoft 365** <sup>Evo Official</sup> | Built in. Sign in with your work account for Teams, Outlook, OneDrive, SharePoint, Excel, Word, PowerPoint, OneNote, Planner and To Do, as far as your organisation allows. |
+| **Official MCP servers** | GitHub, Notion, Linear, Atlassian, Sentry, Stripe, Supabase and 20+ more, straight to the service with its own sign-in. Free, with no one in between. |
+| **2,000+ apps** | Gmail, Google Calendar and Drive, Slack, HubSpot and the rest of the Composio catalogue, with your own Composio key. Several accounts per service, each with a label. |
+| **Zapier** | The actions you enabled in Zapier, on your own Zapier plan. |
+| **Any MCP server** | Your own servers over stdio, streamable HTTP or SSE, with OAuth sign-in. |
+
+Every tool is set to **Allow**, **Ask** or **Block**, and anything that sends,
+posts or changes something asks first. Evo never sees a service's password.
+[Connected apps](docs/features/connected-apps/spec.md) ·
+[Microsoft 365](docs/features/microsoft-365/spec.md)
+
+## Everything else you get
+
+| | |
+| --- | --- |
+| 🧩 **[Subagents and nested sessions](docs/features/subagents-and-nested-sessions/spec.md)** | Hand work to a child agent with a fresh context, in the background or in its own git worktree that you review and apply. |
+| ⚡ **[Code mode](docs/features/code-mode/spec.md)** | The agent writes one short program that calls many tools in parallel, every call checked like a direct one. |
+| 🧠 **[Memory and Scheduler](docs/features/memory-and-scheduler/spec.md)** | Memories by topic across chats, chat recall, incognito chats, and prompts that run on a schedule. |
+| 🔍 **[Code intelligence](docs/features/code-intelligence/spec.md)** | Language servers for 21 languages, installed on demand: errors with each edit, definitions and references. |
+| 🌿 **[Source control](docs/features/source-control/spec.md)** | Diffs, stage or discard by hunk, a drafted commit message, and a checkpoint for every turn. |
+| 💸 **[Usage and cost](docs/features/usage-and-cost/spec.md)** | Tokens, cache hits and cost per reply, model, chat and mate, with a price check against other models. |
+| 🔔 **[Notifications](docs/features/notifications/spec.md)** | Smart notices for approvals, questions and finished work, with Do not disturb and quiet hours. |
+| 🌐 **[Web search and fetch](docs/features/web-search-and-fetch/spec.md)** | Search that works with any model and needs no key; pages read as Markdown. |
 
 The full list, with the status of each feature, is in the
 [feature catalogue](docs/features/README.md).
 
+## Private by design
+
+- **Runs on your machine.** The engine, your chats, mates, memory and usage
+  live on your computer. Nothing is sent anywhere except to the model
+  providers and services you connect.
+- **Your keys, your models.** Credentials stay in an owner-only file and the
+  system keychain, never in the app database. Plugins and mates never see a
+  key or token.
+- **Guard rails everywhere.** Approval modes, a sandbox, project trust,
+  per-site browser approvals, per-mate app grants and a daily spending limit
+  for mates.
+
 ## Download
 
-Download the latest desktop release from
-[GitHub Releases](https://github.com/evoelsewhere/evo-harness/releases).
-Packages are available for macOS (Intel and Apple Silicon), Windows and
-Linux. Each package includes the `evo-engine` sidecar.
-
-Linux packages should be installed through the system package manager, for
-example:
+Download the latest release from
+[GitHub Releases](https://github.com/evoelsewhere/evo-harness/releases):
+Windows, macOS (Intel and Apple Silicon) and Linux. One installer gives you
+Evo Harness and Evo Mates. On Linux, install through the package manager:
 
 ```sh
 sudo apt install ./Evo*_amd64.deb
 ```
 
-The LibreOffice runtime for Office document previews is optional. The app
-offers to install it the first time you open an Office file.
+On first launch, connect a model provider in **Settings → Providers**, then
+open a folder and start a chat, or open Evo Mates and meet your first mate.
 
 ## Run from source
 
-### Requirements
-
-- Rust (the toolchain is pinned in `rust-toolchain.toml`; MSRV 1.89)
-- [Bun](https://bun.sh/)
-- [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/) for your
-  operating system
-- On Windows, [NASM](https://www.nasm.us/) for a clean build
-
-### Setup
+You need Rust (pinned in `rust-toolchain.toml`, MSRV 1.89),
+[Bun](https://bun.sh/), the
+[Tauri prerequisites](https://v2.tauri.app/start/prerequisites/) for your
+system and, on Windows, [NASM](https://www.nasm.us/) for a clean build.
 
 ```sh
 git clone https://github.com/evoelsewhere/evo-harness.git
 cd evo-harness/apps/desktop
-
 bun install
+bun run dev:app      # builds evo-engine, stages it as the sidecar, runs the app
 ```
 
-Start the development app with:
-
-```sh
-# Build evo-engine, stage it as the sidecar, then run the Tauri app
-bun run dev:app
-```
-
-Use bun only in `apps/desktop`; do not use npm, pnpm or yarn there.
-`bun run build:app` builds a release with installers for the current
-platform. The engine and library crates build and test from the repository
-root:
-
-```sh
-cargo build --workspace
-cargo test --workspace
-```
-
-On first launch, connect a model provider in **Settings → Providers**, then
-open a folder and start a chat.
+Use bun only in `apps/desktop`. `bun run build:app` builds installers for the
+current platform. The engine and library crates build and test from the
+repository root with `cargo build --workspace` and `cargo test --workspace`.
 
 ## Documentation
-
-Each feature above links to its spec. Detailed contracts and guides live under
-[`docs/`](docs/):
 
 - [Documentation index](docs/README.md)
 - [Architecture (ADD) and decisions (ADRs)](docs/architecture/README.md)
@@ -265,28 +272,26 @@ Each feature above links to its spec. Detailed contracts and guides live under
 - [Visual design language](DESIGN.md)
 - [Contributor and agent guide](AGENTS.md)
 
-## Architecture at a glance
+<details>
+<summary><b>Architecture at a glance</b></summary>
+<br>
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/assets/readme/architecture-dark.png">
-  <img src="docs/assets/readme/architecture.png" width="960" alt="Evo Harness architecture: the React UI talks to the Tauri shell over IPC; the shell starts one evo-engine process per chat and relays JSONL to it, and hosts the shared connector pool; the engine works on project folders, saves sessions to local state, calls model providers over HTTPS and reads model data from models.dev." />
+  <img src="docs/assets/readme/architecture.png" width="960" alt="Evo architecture: the React UI talks to the Tauri shell over IPC; the shell starts one evo-engine process per chat and relays JSONL to it, and hosts the shared connector pool; the engine works on project folders, saves sessions to local state, calls model providers over HTTPS and reads model data from models.dev." />
 </picture>
 
 The engine owns agent behaviour: the agent loop, tools, sessions, compaction,
 skills, hooks, memory, model selection and credentials. The shell owns native
 features (windows, terminals, files, browser webviews, the MCP connection
-pool, plugins) and relays the protocol. Plugins' model calls run in one more
-engine process (`evo-engine --mode plugin-ai`) that the shell gates. Model providers are replaceable, while
-the harness handles context, tools, permissions, memory and verification.
-
-## Project layout
+pool, plugins, mates) and relays the protocol. Plugins' model calls run in one
+more engine process (`evo-engine --mode plugin-ai`) that the shell gates.
 
 ```text
 crates/         Rust workspace: engine, protocol, agent loop, tools, providers
-apps/desktop/   Tauri 2 shell (src-tauri/) and React 19 UI (src/)
-examples/       sample plugins (views; settings, accounts and AI) and the
-                native plugin used by extension tests
-scripts/        Office runtime build, README screenshots
+apps/desktop/   Tauri 2 shell (src-tauri/) and React 19 UI (src/) for both apps
+examples/       sample plugins (views; settings, accounts and AI)
+scripts/        Office runtime build, README images
 docs/           architecture (ADD, ADRs) and feature spec / plan / tasks
 ```
 
@@ -294,11 +299,10 @@ The crates are released together and depend only on the layers below them:
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/assets/readme/crate-layers-dark.png">
-  <img src="docs/assets/readme/crate-layers.png" width="960" alt="Evo Harness crate layers, top to bottom: App (evo-engine, apps/desktop/src-tauri); Protocol (evo-protocol, evo-mesh); Runtime (evo-harness, evo-durable, evo-runtime, evo-extensions, evo-plugin-sdk); Agent (evo-agent, evo-tools, evo-worktrees); LLM (evo-ai); Leaf services with no internal dependencies (evo-store, evo-mcp, evo-plugins, evo-hooks, evo-lsp, evo-web, evo-office, evo-telemetry)." />
+  <img src="docs/assets/readme/crate-layers.png" width="960" alt="Evo crate layers, top to bottom: App (evo-engine, apps/desktop/src-tauri); Protocol (evo-protocol, evo-mesh); Runtime (evo-harness, evo-durable, evo-runtime, evo-extensions, evo-plugin-sdk); Agent (evo-agent, evo-tools, evo-worktrees); LLM (evo-ai); Leaf services with no internal dependencies (evo-store, evo-mcp, evo-plugins, evo-hooks, evo-lsp, evo-web, evo-office, evo-telemetry)." />
 </picture>
 
-Diagram and banner sources are in [`docs/assets/readme/`](docs/assets/readme/);
-[`scripts/readme-shots/`](scripts/readme-shots/) regenerates the screenshots.
+</details>
 
 ## Contributing
 
@@ -309,6 +313,6 @@ through GitHub Security Advisories.
 
 ## License
 
-Evo Harness is released under the [Apache License 2.0](LICENSE). Parts of the
+Evo is released under the [Apache License 2.0](LICENSE). Parts of the
 `evo-*` crates are derived from MIT-licensed upstream work; see
 [NOTICE](NOTICE).
