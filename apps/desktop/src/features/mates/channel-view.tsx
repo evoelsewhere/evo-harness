@@ -20,7 +20,6 @@ import { attachmentsFromPaths, attachmentsFromTransfer, isLongPaste, releaseAtta
 import { MateFace } from "@/components/mate-face/mate-face";
 import { log } from "@/lib/db";
 import { notify } from "@/features/notifications/notify";
-import { openChatWindow } from "@/lib/windows";
 import type { Channel, ChannelEntry, Mate } from "@/lib/mates";
 import { cn } from "@/lib/utils";
 import { useChannelStore } from "@/stores/channel-store";
@@ -42,6 +41,9 @@ import type { SlashCommand } from "./slash-commands";
 import { channelMessage } from "./attachments";
 import { LineContext, RowView, type LineActions } from "./channel-lines";
 import { TypingLine } from "./typing-line";
+import { keepEscapeFromCards } from "./needs-you";
+import { SeatCards } from "./seat-card";
+import { MatesThreadSkeleton } from "./thread-skeleton";
 import { ForwardDialog, type Forwarding } from "./forward-dialog";
 import { useChannelReactions } from "./line-tools";
 import { composePrompt, excerpt, parsePrompt, threadMark, withThread, type ReplyTo } from "./message-markup";
@@ -327,10 +329,10 @@ function Composer({
           placeholder={
             thread
               ? busy
-                ? "Mates are answering… your reply goes next"
+                ? "Mates are working · they read your reply at their next step"
                 : "Reply in thread…"
               : busy
-                ? "Mates are answering… a message now goes next"
+                ? "Mates are working · they read your message at their next step"
                 : `Message #${channel.name} · @ to mention`
           }
           onChange={(event) => {
@@ -363,6 +365,7 @@ function Composer({
               onReplyDone();
               return;
             }
+            keepEscapeFromCards(event);
             if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
               event.preventDefault();
               void send();
@@ -572,6 +575,8 @@ function QueuedBubble({ text, onUnsend }: { text: string; onUnsend(): void }) {
 export function ChannelView({ channel }: { channel: Channel }) {
   const members = useMembers(channel);
   const entries = useChannelStore((s) => s.entries[channel.chatId] ?? EMPTY);
+  // Its lines not read yet: their shape, not the empty channel (ui-v2 FR-32).
+  const loaded = useChannelStore((s) => s.entries[channel.chatId] !== undefined);
   const savedLines = savedKeys(useSavedStore((s) => s.items));
   const queued = useChannelStore((s) => s.queued[channel.chatId] ?? EMPTY);
   const shown = useEngineStore((s) => s.activeId === channel.chatId);
@@ -757,7 +762,9 @@ export function ChannelView({ channel }: { channel: Channel }) {
       <div className="relative min-h-0 flex-1">
       <FindBar scopeId={`channel-${channel.chatId}`} version={rows.length} />
       <div id={`channel-${channel.chatId}`} className="h-full overflow-y-auto pt-2 pb-3">
-        {rows.length === 0 ? (
+        {rows.length === 0 && !loaded ? (
+          <MatesThreadSkeleton label={`Opening #${channel.name}`} />
+        ) : rows.length === 0 ? (
           <div className="flex h-full flex-col items-center justify-center gap-3 p-8 text-center">
             <div className="flex -space-x-2">
               {members.slice(0, 5).map((mate) => (
@@ -804,24 +811,13 @@ export function ChannelView({ channel }: { channel: Channel }) {
             <QueuedBubble key={`queued:${index}`} text={text} onUnsend={() => useChannelStore.getState().unqueue(channel.chatId, index)} />
           ),
         )}
-        {waiting.map((mate) => (
-          <div key={mate.id} className="flex justify-center px-6 py-1.5">
-            <span className="flex items-center gap-2 rounded-full bg-amber-500/10 py-1 pr-1 pl-2 text-[12px] text-amber-700 dark:text-amber-300">
-              <MateFace avatar={mate.avatar} size={18} mood="waiting" plate={false} label={mate.name} />
-              {mate.name} needs you
-              <button
-                type="button"
-                onClick={() => {
-                  const seat = seatOf(channel, mate.id);
-                  if (seat) void openChatWindow(seat, `${mate.name} in #${channel.name}`);
-                }}
-                className="rounded-full bg-amber-500 px-2.5 py-0.5 text-[11px] font-medium text-white hover:bg-amber-600"
-              >
-                Answer
-              </button>
-            </span>
-          </div>
-        ))}
+        {/* A mate that needs the person: its card, answered here (FR-12). */}
+        <SeatCards
+          waiting={waiting.flatMap((mate) => {
+            const seat = seatOf(channel, mate.id);
+            return seat ? [{ mate, seat }] : [];
+          })}
+        />
         <div ref={bottom} />
       </div>
       </div>

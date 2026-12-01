@@ -4,7 +4,7 @@
 | --- | --- |
 | Spec | [spec.md](spec.md) |
 | Plan | [plan.md](plan.md) |
-| Updated | 2026-11-28 |
+| Updated | 2026-12-01 |
 
 ## 1. Phases
 
@@ -144,6 +144,24 @@ plan 3.10).
 
 - [x] T88 [FR-33] Livelier faces: large faces (56 px and up) idle, follow the pointer, react to a click and default to fluffy; small faces move while hovered; a Fluffy / Flat choice in the mate panel; agent faces move while hovered and idle on the Customize page (subagents FR-25) — `src/components/mate-face/mate-face.tsx`, `src/components/icons/agent-icon.tsx`, `src/features/mates/mate-panel.tsx`, `src/features/customize/customize-page.tsx` — check: `bun run typecheck`, `bun run build`; screenshots light and dark; reduced motion keeps all still
 
+### Phase 7 — Without leaving Evo Mates
+
+Done when: a channel mate's approval is answered in the channel, a channel
+message sent while mates work shows at once and reaches them, a message to
+a working mate shows as sent and the box stays open while a card waits,
+and no Mates screen sends the person to Evo Harness.
+
+- [x] T89 [FR-56] Tests, then code: `steer_targets` (mention at work, mention not at work, several, @everyone, no mention: asking mates else mates at work); `steer` posts at once, wakes mates not at work into the job with `Back::Join` / `Leave` — `crates/evo-engine/src/channel/coordinator.rs`, `modes.rs` — check: `cargo test -p evo-engine --lib channel`
+- [x] T90 [FR-56] "Seen by" names every mate a line reached (`steeredNames`, list or one id) — `src/features/mates/channel-rows.ts`, `src/lib/mates.ts` — check: `bun test src/features/mates`
+- [x] T91 [FR-12] `watchChat` / `unwatchChat`; approval, secret and question cards answer for a given chat; `SeatCard` in the channel instead of opening a chat window; only the first card takes keys; Today's Needs you opens the channel of a mate waiting there — `src/features/mates/today.tsx`, `src/stores/engine-store.ts`, `src/features/chat/approval-panel.tsx`, `questions-panel.tsx`, `src/features/mates/seat-card.tsx`, `secret-card.tsx`, `channel-view.tsx` — check: `bun run typecheck`; manual in the app
+- [x] T92 [FR-49] The 1:1 box stays open while a card waits, Esc in a box never answers a card; queued messages draw as sent bubbles — `src/features/mates/conversation.tsx`, `composer.tsx`, `thread.tsx`, `needs-you.tsx` — check: `bun run typecheck`; manual in the app
+- [x] T93 [FR-86] `PageLink` to Mates' own Settings and Customize pages in place of every "in Evo Harness" hint — `src/features/mates/page-link.tsx`, `mate-panel.tsx`, `model-picker.tsx`, `skills-tab.tsx`, `channel-settings.tsx` — check: no "Evo Harness →" left in Mates UI strings; manual
+- [x] T97 [FR-87] Tests, then code: every mate's conduct asks setup and clarifying questions in its reply, numbered; no mate session has `ask_user` — `crates/evo-engine/src/session_roles.rs`, `session_roles/tests.rs` — check: `cargo test -p evo-engine --lib session_roles`
+- [x] T98 [FR-12] An approval is the mate's message with the request's action and quick-reply buttons, in 1:1 and channels; clicks only; Harness's panel unchanged — `src/features/mates/approval-message.tsx`, `conversation.tsx`, `seat-card.tsx` — check: `bun test src/features/mates` (`approval-message.test.ts`); manual in the app
+- [x] T94 [FR-34] Bug fix: a new mate's greeting is sent to its own chat, not the one open when its engine is set up (`sendPrompt` takes a chat) — `src/stores/mates-store.ts`, `src/stores/engine-store.ts` — check: `bun test src/stores/mates-store.test.ts` (fails without the fix); manual: two mates and a channel made in a row, each greeting in its own chat, none in the channel (2026-12-01)
+- [x] T95 [ui-v2 FR-13] The hover bar shows after the pointer rests 0.4 s, at once on focus — `src/features/mates/thread.tsx`, `line-tools.tsx` — check: in the app hidden at 100 and 250 ms, shown by 600 ms, hidden on leave (2026-12-01)
+- [x] T96 [ui-v2 FR-32] A skeleton of the thread while a mate or channel opens or its messages load; no greeting, starters or empty channel flash meanwhile — `src/features/mates/thread-skeleton.tsx`, `thread.tsx`, `conversation.tsx`, `channel-view.tsx`, `mates/mates-app.tsx`, `stores/mates-store.ts` — check: in the app the skeleton shows from the click until the messages, filling the pane (2026-12-01)
+
 ### Phase 5 — Verify
 
 Done when: every row below is `passed` with its date.
@@ -165,7 +183,7 @@ Done when: every row below is `passed` with its date.
 | FR-9 | Manual: conversation past the context window; search finds the first message | not run |
 | FR-10 | Manual: model change applies next turn | partly (2026-11-25): the mate answers as itself from its role ("Hi! I'm Researcher, one of your mates…"); restart on a profile change is coded, not run |
 | FR-11 | `cargo test -p evo-engine memory` (T12); manual across DM and channel | `a_mates_prompt_names_its_own_memory` passed (2026-11-25); the role carries the mate's memory folder (checked in the DB); manual: not run |
-| FR-12 | Manual T19 | not run |
+| FR-12 | Manual T19, T91, T98; `bun test` T98 | T91, T98 passed (2026-12-01, debug build on a copy of the data): a mate in Ask every time asking to run a command showed, in its 1:1 conversation and in #e2e-two, as its message "I need to run a command:" with the exact command and Allow / Allow commands for this chat / Deny; a typed "ok" left it waiting; Allow ran it (the files were written); no window opened; the channel's seat was let go after the answer. `approval-message.test.ts` passed. Harness Needs you (T19): not run |
 | FR-13 | Shell tests T13; manual row menu | not run |
 | FR-14 | Shell tests T26; manual | passed (2026-11-26): store, hub and shell tests; in the app a channel of two mates was made, a message mentioning both started their seats (kind `seat`, not listed in Harness) and both replies showed in the channel |
 | FR-15 | `cargo test -p evo-engine channel` (T22) | passed (2026-11-26) |
@@ -202,14 +220,14 @@ Done when: every row below is `passed` with its date.
 | FR-46 | Test set T47 | conduct rule in the role prompt checked by `a_mate_role_gets_the_mate_conduct` (2026-11-26); a new mate's setup card: seen in the app (one card), not part of the set |
 | FR-47 | Test set T47 (8 of 10) | passed (2026-11-26): 10 of 10 on the second run, [conduct-results.md](conduct-results.md) |
 | FR-48 | Review T47 | passed (2026-11-26): 10 of 10 replies put the result first and name the files, [conduct-results.md](conduct-results.md) |
-| FR-49 | Manual T48 | not run |
+| FR-49 | Manual T48, T92 | passed (2026-12-01, debug build on a copy of the data): while a 1:1 card waited, the box stayed under it; a message sent then showed as a sent bubble "Sent · Tester A reads it at its next step"; Esc typed in the box left the card waiting; after Allow the reply answered both. Send as next: not run |
 | FR-50 | `cargo test -p evo-engine mates_brief` (T49) | passed (2026-11-26): the brief lists the other places' lines of the last two days, newest ten, never its own place; place and summary from a turn; the log is cut back; search half: `cargo test -p evo-store a_mate_finds_only_its_own_chats` passed (2026-11-25); manual (ask in the direct conversation about channel work): not run |
 | FR-51 | Test set T47; manual | rule in the role prompt (2026-11-26); a fact the person states saved with the chip: seen in the app (2026-11-25); other mates' claims: needs channels (phase 3), not run |
 | FR-52 | Shell tests T50 | passed (2026-11-25) |
 | FR-53 | `cargo test -p evo-engine channel` (T51) | passed (2026-11-26): thresholds, "several", fallbacks and route lines; in the app a live router never answered within 1.5 s; the budget moves to 6 s (T62) |
 | FR-54 | Engine tests T52; manual | passed (2026-11-26): `hand_off_kinds`; in the app a mention hand-off showed "asks" and the answer "tells"; 2026-11-27: `a_mate_asks_the_members_it_mentions_in_a_question`, hub `mail_between_seats_is_copied_to_the_channel` without the envelope (T66) |
 | FR-55 | Engine tests T52 | passed (2026-11-26): `members_never_assign_the_lead`; the lead's wrap-up is asked for in its delivery (`a_delivery_carries_the_channel_the_recent_lines_and_the_message`) |
-| FR-56 | Engine tests T53 | passed (2026-11-26): `only_a_single_mention_of_a_working_mate_steers`; channel rows test for "Seen by … while working"; replies carry `replyTo`; manual steering in the app: not run |
+| FR-56 | Engine tests T53, T89; `bun test` T90; manual | passed (2026-12-01): `a_message_while_the_channel_works_reaches_mates_at_once`, channel rows tests for one and several mates in "Seen by"; in the app, "@Tester B …" sent while Tester A waited on its card showed at once with "Seen by Tester B while working", and Tester B answered in the same job; replies carry `replyTo` |
 | FR-57 | Engine tests T53; manual | passed (2026-11-26): delivery contents tests (`a_delivery_carries_the_channel_the_recent_lines_and_the_message`, `a_mention_from_a_mate_is_marked_as_the_mates`); manual day of use: not run |
 | FR-58 | Visual review in the app | partly (2026-11-25): blue right bubbles, grey left bubbles with Markdown, tails on the last of a run, a time line, steps in plain words, details behind an info button; dark theme and a 16-minute gap: not run |
 | FR-59 | Manual: a running turn | passed (2026-11-25): three-dot typing bubble while the mate works, Stop in the box |
@@ -239,6 +257,8 @@ Done when: every row below is `passed` with its date.
 | FR-83 | `bun test` (T83); manual T85 | passed (2026-11-28): `channelMessage` and `splitMessage` tests; in the app a picture pasted into #Content studio showed in the person's line and reached the Writer as a file, and the Writer's reply got a card for the caption.md it wrote ([assets/research-files-channel-light.png](assets/research-files-channel-light.png)) |
 | FR-84 | `bun run test:shell mates::files` (T86); manual | passed (2026-11-28): `files_are_listed_newest_first_without_hidden_or_build_folders`, `files-page.test.ts`; in the app Files listed a picture and two documents with their mates, newest first ([light](assets/research-files-page-light.png), [dark](assets/research-files-page-dark.png)) |
 | FR-85 | `bun run test:shell mates::template` (T87); manual | passed (2026-11-28): `check_ins_read_from_role_lines`, `every_gallery_role_reads`; in the app a Chief of Staff made from the gallery had its morning briefing paused in Following up, with Resume ([assets/research-chief-checkin-light.png](assets/research-chief-checkin-light.png)) |
+| FR-86 | String check T93; manual | string check passed (2026-12-01): no "in Evo Harness" or "Evo Harness →" in `src/features/mates`; in the app the mate panel showed no such hint; the links show only on empty states (no apps, no skills, a provider to sign in again), not reached on the test data: not run |
+| FR-87 | Engine test T97; manual | passed (2026-12-01): `a_mate_asks_in_its_reply_not_with_a_card`, `mate_role_*` rule list; in the app a new mate greeted and asked its four setup questions as numbered plain text, with no card |
 | NFR-1 | Timing T8 | passed (2026-11-25, Windows debug build): switch to an open window 29 ms; Mates window rebuilt from Harness 248 ms; second launch to Mates shown 602 ms; cold start to Mates page 1.4 s |
 | NFR-2 | Timing in T17 | not run |
 | NFR-3 | Open ports and outbound hosts before and after | not run |

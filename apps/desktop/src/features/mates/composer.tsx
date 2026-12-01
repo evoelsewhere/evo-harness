@@ -31,6 +31,7 @@ import { useMatesUiStore } from "@/stores/mates-ui-store";
 import { EmojiButton, useComposerAssist } from "./composer-assist";
 import { replaceShortcodes } from "./emoji";
 import { parseCheckin, type SlashCommand } from "./slash-commands";
+import { keepEscapeFromCards } from "./needs-you";
 
 const MAX_LINES = 6;
 
@@ -339,6 +340,8 @@ export function MateComposer({ mate, reply, onReplyDone }: { mate: Mate; reply: 
               if (event.key === "Escape" && reply) {
                 event.preventDefault();
                 onReplyDone();
+              } else if (event.key === "Escape") {
+                keepEscapeFromCards(event);
               } else if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
                 event.preventDefault();
                 void send(event.altKey && busy);

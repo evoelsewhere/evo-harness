@@ -177,6 +177,8 @@ export const useMatesStore = create<MatesStore>()((set, get) => ({
       useChannelStore.getState().set(channel.chatId, entriesFromBranch(answer));
     } catch (error) {
       report("reading the channel")(error);
+      // Shown as it is rather than loading for ever.
+      if (useChannelStore.getState().entries[channel.chatId] === undefined) useChannelStore.getState().set(channel.chatId, []);
     }
   },
 
@@ -266,10 +268,12 @@ export const useMatesStore = create<MatesStore>()((set, get) => ({
         // After the shell gave the engine its tools, or the first turn runs without
         // `mate_profile` ("cannot configure external tools while a run is active").
         // A described mate answers the description instead: it is the person's first message (FR-78).
+        // Sent to the mate's own chat: the person may have opened another one
+        // (a channel made a moment later) while it was set up.
         void useEngineStore
           .getState()
           .whenSetUp(mate.chatId)
-          .then(() => useEngineStore.getState().sendPrompt(first ?? GREETING_PROMPT))
+          .then(() => useEngineStore.getState().sendPrompt(first ?? GREETING_PROMPT, [], mate.chatId))
           .catch(report("waking the new mate"));
       }
       return mate;

@@ -9,7 +9,6 @@ import * as React from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { ArrowLeftIcon } from "lucide-react";
-import { MateFace } from "@/components/mate-face/mate-face";
 import { Button } from "@/components/ui/button";
 import { CustomizePage, MATES_SECTIONS } from "@/features/customize/customize-page";
 import { MateModelPicker } from "@/features/mates/model-picker";
@@ -53,6 +52,7 @@ import { useEngineStore } from "@/stores/engine-store";
 import { seenNow, useMatesStore } from "@/stores/mates-store";
 import { useSessionStore } from "@/stores/session-store";
 import { useUiStore } from "@/stores/ui-store";
+import { MatesThreadSkeleton } from "@/features/mates/thread-skeleton";
 
 /** The window's width, kept current (FR-1, FR-31). */
 function useWindowWidth(): number {
@@ -121,9 +121,7 @@ function ChannelPane({ id }: { id: string }) {
         ) : shown === channel.chatId ? (
           <ChannelView channel={channel} />
         ) : (
-          <div className="flex h-full animate-in items-center justify-center text-sm text-muted-foreground delay-300 duration-500 fill-mode-both fade-in">
-            Opening #{channel.name}…
-          </div>
+          <MatesThreadSkeleton label={`Opening #${channel.name}`} />
         )}
       </div>
     </div>
@@ -212,12 +210,8 @@ function Conversation() {
           {shown === mate.chatId ? (
             <MateConversation mate={mate} empty={<MateGreeting mate={mate} />} />
           ) : (
-            // While its chat loads (a window opened again reads it first): a
-            // quiet line instead of an empty pane, shown only if it takes a while.
-            <div className="flex h-full animate-in items-center justify-center gap-2 text-sm text-muted-foreground delay-300 duration-500 fill-mode-both fade-in">
-              <MateFace avatar={mate.avatar} size={22} mood="working" live plate={false} label={mate.name} />
-              Opening {mate.name}…
-            </div>
+            // While its chat loads: the thread's shape, shown only if it takes a beat (ui-v2 FR-32).
+            <MatesThreadSkeleton label={`Opening ${mate.name}`} />
           )}
         </div>
       </div>

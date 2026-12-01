@@ -155,7 +155,10 @@ export function LineBar({
   return (
     <div
       className={cn(
-        "absolute -top-4 z-10 hidden items-center gap-0.5 rounded-full bg-popover p-0.5 shadow-md ring-1 ring-foreground/10 group-focus-within/line:flex group-hover/line:flex",
+        // Shown once the pointer rests on the message, not as it passes (owner, 2026-12-01); at once for the keyboard.
+        "pointer-events-none invisible absolute -top-4 z-10 flex items-center gap-0.5 rounded-full bg-popover p-0.5 opacity-0 shadow-md ring-1 ring-foreground/10 transition-[opacity,visibility] duration-100",
+        "group-hover/line:pointer-events-auto group-hover/line:visible group-hover/line:opacity-100 group-hover/line:delay-[400ms]",
+        "group-focus-within/line:pointer-events-auto group-focus-within/line:visible group-focus-within/line:opacity-100 group-focus-within/line:delay-0",
         side === "end" ? "right-2" : "left-2",
       )}
     >

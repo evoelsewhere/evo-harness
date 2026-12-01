@@ -226,7 +226,13 @@ export function TodayPage() {
   const mentions = useMentions();
   const waitingSince = Object.fromEntries(Object.entries(waiting).map(([chat, w]) => [chat, w.at]));
   const sections = todaySections({ places, rows, work, coming, team, waitingSince });
-  const open = (place: Place) => void (place.kind === "mate" ? store().open(place.id) : store().openChannel(place.id));
+  const open = (place: Place) => {
+    // A mate that waits in a channel is answered there, where its card is (FR-12).
+    const seat = place.kind === "mate" && work[place.chatId] !== "waiting" ? place.seats?.find((c) => work[c] === "waiting") : undefined;
+    const channel = seat ? channels.find((c) => c.members.some((m) => m.seatChatId === seat)) : undefined;
+    if (channel) void store().openChannel(channel.id);
+    else void (place.kind === "mate" ? store().open(place.id) : store().openChannel(place.id));
+  };
   const now = Date.now();
   const date = new Date(now).toLocaleDateString([], { weekday: "long", day: "numeric", month: "long" });
   const shownMates = mates.filter((m) => !m.hidden);

@@ -25,7 +25,8 @@ import { matesApi, type Mate, type ReactionKind } from "@/lib/mates";
 import { cn } from "@/lib/utils";
 import { SentByMate, SentByMe } from "./attachment-views";
 import { BUBBLE_TEXT, detailsParts } from "./bubble-style";
-import { useEngineStore } from "@/stores/engine-store";
+import { useEngineStore, useRestoring } from "@/stores/engine-store";
+import { MatesThreadSkeleton } from "./thread-skeleton";
 import { takeOpenedUnread, useMatesStore } from "@/stores/mates-store";
 import { useMatesUiStore } from "@/stores/mates-ui-store";
 import { useSessionStore } from "@/stores/session-store";
@@ -110,7 +111,10 @@ function BubbleActions({
   return (
     <div
       className={cn(
-        "absolute -top-4 z-10 hidden items-center gap-0.5 rounded-full bg-popover p-0.5 shadow-md ring-1 ring-foreground/10 group-focus-within/bubble:flex group-hover/bubble:flex",
+        // Shown once the pointer rests on the message, not as it passes (owner, 2026-12-01); at once for the keyboard.
+        "pointer-events-none invisible absolute -top-4 z-10 flex items-center gap-0.5 rounded-full bg-popover p-0.5 opacity-0 shadow-md ring-1 ring-foreground/10 transition-[opacity,visibility] duration-100",
+        "group-hover/bubble:pointer-events-auto group-hover/bubble:visible group-hover/bubble:opacity-100 group-hover/bubble:delay-[400ms]",
+        "group-focus-within/bubble:pointer-events-auto group-focus-within/bubble:visible group-focus-within/bubble:opacity-100 group-focus-within/bubble:delay-0",
         bubble.side === "me" ? "right-2" : "left-2",
       )}
     >
@@ -549,6 +553,9 @@ export function MateThread({
   const turns = useEngineStore((s) => s.transcript.turns);
   const busy = useEngineStore((s) => s.transcript.busy);
   const queued = useEngineStore((s) => s.transcript.queued);
+  // Loading: picked but its engine not attached yet, or its saved messages still coming.
+  const restoring = useRestoring();
+  const attaching = useEngineStore((s) => Boolean(s.activeId && !s.runtimes[s.activeId]));
   const shellWorking = useSessionStore((s) => s.work[mate.chatId] === "working");
   const hiddenKeys = useMatesUiStore((s) => s.hidden[mate.chatId]);
   const editedPrompts = useMatesUiStore((s) => s.edited[mate.chatId]);
@@ -736,7 +743,8 @@ export function MateThread({
     return out;
   }, [rows]);
 
-  if (rows.length === 0) return <div className="flex h-full items-center justify-center">{empty}</div>;
+  // Its saved messages still loading: their shape, not the greeting of a new mate (ui-v2 FR-32).
+  if (rows.length === 0) return restoring || attaching ? <MatesThreadSkeleton /> : <div className="flex h-full items-center justify-center">{empty}</div>;
   return (
     <div className="relative h-full">
       <ForwardDialog item={forwarding} onClose={() => setForwarding(null)} />
@@ -855,14 +863,14 @@ export function MateThread({
               })}
             </section>
           ))}
-          {/* Messages the mate has not read yet (FR-49): faded, with when it will. */}
+          {/* Messages sent while the mate works (FR-49): sent bubbles, as in a chat, saying when it reads them. */}
           {(queued ?? []).map((message) => (
             <div key={message.entryId} className="mt-1 flex flex-col items-end px-4">
-              <div className="max-w-[72%] rounded-[20px] rounded-br-[6px] bg-brand/50 px-3.5 py-2 text-[14px] leading-5 whitespace-pre-wrap text-brand-foreground">
+              <div className="max-w-[72%] rounded-[20px] rounded-br-[6px] bg-brand px-3.5 py-2 text-[14px] leading-5 whitespace-pre-wrap text-brand-foreground">
                 {parsePrompt(message.text).text}
               </div>
               <span className="mt-0.5 flex items-center gap-1.5 px-1 text-[11px] text-muted-foreground">
-                {message.deliverAs === "steer" ? "Queued · read at the next step" : "Queued · after this turn"}
+                {message.deliverAs === "steer" ? `Sent · ${mate.name} reads it at its next step` : `Sent · ${mate.name} reads it after this turn`}
                 <button
                   type="button"
                   onClick={() =>

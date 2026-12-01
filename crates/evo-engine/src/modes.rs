@@ -3187,8 +3187,8 @@ async fn rpc_queue_message(
     harness: &AgentHarness,
     msg: &serde_json::Value,
 ) -> Result<serde_json::Value, String> {
-    // A channel has no model run to steer: a message that @mentions only a
-    // mate at work steers that mate (FR-56); any other waits in the window.
+    // A channel has no model run to steer: a message of the person goes into
+    // the open job at once (FR-56); one it cannot take waits in the window.
     if let Some(channel) = crate::channel::coordinator::active() {
         if msg.get("deliverAs").and_then(serde_json::Value::as_str) != Some("steer") {
             return Err(crate::channel::coordinator::NOT_A_STEER.into());

@@ -292,7 +292,8 @@ export type ChannelEntry =
       at: number;
       status?: string;
       replyTo?: string | null;
-      steers?: string;
+      /** The mates a message of the person went to while they worked: one id (older lines) or several (FR-56). */
+      steers?: string | string[];
       /** The line a mate's line answers (evo-mates-messaging FR-5). */
       quote?: string | null;
       /** The thread it is in: its parent line's id (evo-mates-threads-board FR-3). */

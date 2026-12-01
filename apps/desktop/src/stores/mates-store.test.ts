@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { mateMood, moodWord, seenNow, useMatesStore } from "./mates-store";
 import { useEngineStore } from "./engine-store";
 import { useSessionStore } from "./session-store";
-import type { Channel } from "@/lib/mates";
+import { matesApi, type Channel, type Mate } from "@/lib/mates";
 
 // docs/features/evo-mates/spec.md (FR-6, FR-32); found playing a daily user
 // and an offline one (qa-2026-11-28, B6, F4).
@@ -57,5 +57,37 @@ describe("opening a new channel", () => {
     } as never);
     await useMatesStore.getState().openChannel("ch-new");
     expect(calls).toEqual(["load", "select chat-new known=true"]);
+  });
+});
+
+// Found in the app (2026-12-01): a mate made just before a channel greeted
+// in the channel, its hidden greeting shown raw. The greeting names the
+// mate's chat, whatever is open once its engine is set up.
+describe("a new mate's greeting", () => {
+  test("goes to the mate's own chat even when the person opened another meanwhile", async () => {
+    const mate = { id: "mate-new", chatId: "matechat-new", name: "Tester" } as unknown as Mate;
+    const create = matesApi.create;
+    matesApi.create = async () => mate;
+    const sent: { text: string; chat?: string }[] = [];
+    useMatesStore.setState({ mates: [] });
+    useSessionStore.setState({ load: async () => undefined, sessions: [{ id: mate.chatId }] } as never);
+    useEngineStore.setState({
+      activeId: null,
+      selectSession: async (id: string) => useEngineStore.setState({ activeId: id }),
+      wakeEngine: async () => true,
+      // While it sets up, the person opens a channel.
+      whenSetUp: async () => useEngineStore.setState({ activeId: "channelchat-other" }),
+      sendPrompt: async (text: string, _images?: unknown, chat?: string) => {
+        sent.push({ text, chat: chat ?? useEngineStore.getState().activeId ?? undefined });
+      },
+    } as never);
+    try {
+      await useMatesStore.getState().create({ name: "Tester" });
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      expect(sent).toHaveLength(1);
+      expect(sent[0].chat).toBe(mate.chatId);
+    } finally {
+      matesApi.create = create;
+    }
   });
 });

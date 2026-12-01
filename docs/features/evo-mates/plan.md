@@ -4,7 +4,7 @@
 | --- | --- |
 | Spec | [spec.md](spec.md) · UX: [ux.md](ux.md) · Behaviour: [behaviour.md](behaviour.md) |
 | Tasks | [tasks.md](tasks.md) |
-| Updated | 2026-11-28 |
+| Updated | 2026-12-01 |
 | ADD sections | [4. Process view](../../architecture/README.md#4-process-view), [5.2 Desktop app](../../architecture/README.md#52-desktop-app), [6.2 Sessions talking to sessions](../../architecture/README.md#62-sessions-talking-to-sessions), [7. Data view](../../architecture/README.md#7-data-view), [10. Deployment view](../../architecture/README.md#10-deployment-view) |
 | ADRs | [0028 Evo Harness and Evo Mates are two front ends in one app process](../../architecture/decisions/0028-two-front-ends-in-one-app-process.md), [0018 The shell hosts engines](../../architecture/decisions/0018-the-shell-hosts-engines-windows-attach.md), [0010 The engine enforces the approval mode](../../architecture/decisions/0010-engine-enforces-approval-mode.md), [0007 One transcript file per chat](../../architecture/decisions/0007-one-transcript-file-per-chat.md) |
 
@@ -770,6 +770,70 @@ mate is made from the role (`template::Checkin`, `mates::create`), with
 | desktop shell | `apps/desktop/src-tauri/src/mates/files.rs` (new) | `collect(dir, depth, max)`, `mates_files` | FR-84 |
 | desktop UI | `apps/desktop/src/features/mates/files-page.tsx` (new), `mates-shell.tsx`, `mates-app.tsx`, `stores/mates-store.ts` | The Files page, its sidebar row and view | FR-84 |
 | desktop shell | `apps/desktop/src-tauri/src/mates/template.rs`, `templates/*.md`, `mates/mod.rs` | `checkin:` lines; paused check-ins at creation; four roles | FR-85 |
+
+### 3.13 Answering and sending without leaving Evo Mates (FR-12, FR-49, FR-56, FR-86)
+
+No new process, protocol message or trust boundary; the approval still
+comes from the seat's own engine and is answered with the same
+`ui_dialog_response`.
+
+- **A seat's card in its channel.** While a seat is `waiting` in the shell's
+  work list, the channel shows a `SeatCard` for it
+  (`features/mates/seat-card.tsx`). The card calls the engine store's new
+  `watchChat(seat)`: the Mates window attaches the seat (`engine_attach`),
+  picks up its running engine without restarting it (`launch` with
+  `attach`) and draws the open questions the shell kept for it; the card
+  then renders the approval as the mate's message (`ApprovalMessage`,
+  below), or `SecretCard` / `QuestionsPanel` under `PaneChatContext` for
+  the seat, each answering for that chat (new `chat` argument). When the seat stops waiting, `unwatchChat` releases it. A
+  seat is attached once however many cards ask (`watches`); one let go
+  while it was still loading is released when the load ends, and only
+  seats attached this way are released. The "Answer" button that opened a chat
+  window is gone, and Today's Needs you opens the channel for a mate that
+  waits in one.
+- **Channel messages while a job runs.** The coordinator's `steer` (the
+  engine side of `queue_message` with `steer` in a channel) now posts the
+  person's line at once and delivers it to `steer_targets`: the mentioned
+  members (all for @everyone), else the mates that asked the person in that
+  place (FR-72), else every mate at work. A mentioned mate not at work joins
+  the job: `Back::Join` makes the job wait for its report, sent before the
+  delivery so a fast report cannot come first; `Back::Leave` undoes it when
+  the delivery fails. The line's `steers` is now a list of mate ids (older
+  lines keep one id; `steeredNames` reads both). The window's queue is kept
+  for what the engine still refuses (A-29).
+- **The 1:1 box.** The conversation no longer hides the composer while a
+  card waits; Esc typed in a Mates message box is kept from the card's
+  keys (`keepEscapeFromCards`, `features/mates/needs-you.tsx`). Messages in
+  the engine's steering and follow-up queues draw as sent bubbles with
+  "Sent · reads it at its next step / after this turn".
+- **Approvals as messages (FR-12, A-30).** `ApprovalMessage`
+  (`features/mates/approval-message.tsx`) draws a waiting approval as a
+  message from the mate — its face, "I need to run a command:" from
+  `approvalWords`, the request's own `description` (the exact command or
+  file) in a code block, "Is that OK?" — and the request's options as
+  quick-reply buttons under it. It answers only on a click
+  (`answerPermission`, for the seat's chat in a channel); it registers no
+  keys, and the message box beside it sends messages as usual. Harness's
+  `ApprovalPanel` is unchanged. A secret keeps its secure card.
+- **Questions in plain text (FR-87).** The mate conduct
+  (`crates/evo-engine/src/session_roles.rs`) asks setup and clarifying
+  questions in the reply, numbered with assumptions, for every mate; every
+  mate session excludes `ask_user` (`exclude_tools`), not only seats. The
+  channel's rewrite of the question rule is no longer needed.
+- **Settings.** `PageLink` (`features/mates/page-link.tsx`) opens Evo Mates'
+  own Settings or Customize page; the mate panel, model picker, skills tab
+  and channel settings use it instead of naming Evo Harness.
+
+| Layer | Path | Responsibility | Requirements |
+| --- | --- | --- | --- |
+| engine | `crates/evo-engine/src/channel/coordinator.rs`, `modes.rs` | `steer_targets`; `steer` posts and delivers at once; `Back::Join` / `Leave` | FR-56 |
+| desktop UI | `apps/desktop/src/stores/engine-store.ts` | `watchChat`, `unwatchChat`; `answerQuestions` for a given chat | FR-12 |
+| desktop UI | `apps/desktop/src/features/chat/questions-panel.tsx`, `features/mates/secret-card.tsx` | Answer for a given chat | FR-12 |
+| desktop UI | `apps/desktop/src/features/mates/approval-message.tsx` (new), `conversation.tsx`, `seat-card.tsx` | An approval as the mate's message with quick replies | FR-12 |
+| engine | `crates/evo-engine/src/session_roles.rs` | Mates ask in plain text; no `ask_user` for any mate | FR-87 |
+| desktop UI | `apps/desktop/src/features/mates/seat-card.tsx` (new), `needs-you.tsx` (new), `channel-view.tsx`, `channel-rows.ts` | Seat cards in the channel; Esc rule; several names in "Seen by" | FR-12, FR-56 |
+| desktop UI | `apps/desktop/src/features/mates/conversation.tsx`, `composer.tsx`, `thread.tsx` | Box stays open; sent bubbles for queued messages | FR-49 |
+| desktop UI | `apps/desktop/src/features/mates/page-link.tsx` (new), `mate-panel.tsx`, `model-picker.tsx`, `skills-tab.tsx`, `channel-settings.tsx` | Links to Mates' own pages | FR-86 |
 
 ## 4. Alternatives considered
 

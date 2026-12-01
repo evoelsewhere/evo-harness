@@ -31,6 +31,7 @@ import { MateConnectedApps } from "@/features/connected-apps";
 import { MateOverview } from "./mate-overview";
 import { MatePresenceFace, usePresence } from "./presence-face";
 import { MateMenuButton } from "./roster";
+import { PageLink } from "./page-link";
 import { panelFloats } from "./bubble-style";
 import { FollowingUp } from "./following-up";
 import { MateSkills } from "./skills-tab";
@@ -545,7 +546,7 @@ function Memory({ mate }: { mate: Mate }) {
             Shared with every mate
           </h3>
           <p className="text-xs text-muted-foreground">
-            About you, from your personal memory. Change it in Evo Harness → Memory.
+            About you, from your personal memory. <PageLink settings="memory">Change it in Settings → Memory</PageLink>.
           </p>
           <ul className="flex flex-col gap-1.5">
             {shared.map((topic) => (
@@ -618,8 +619,8 @@ function Apps({ mate }: { mate: Mate }) {
   if (servers.length === 0)
     return (
       <p className="text-sm text-muted-foreground">
-        No apps connected yet. Connect them in Evo Harness → Customize → Connectors; then choose here which ones{" "}
-        {mate.name} may use.
+        No apps connected yet. <PageLink customize="connectors">Connect apps</PageLink>, then choose here which ones {mate.name} may
+        use.
       </p>
     );
   const allOn = servers.every((server) => !off.includes(server.key));

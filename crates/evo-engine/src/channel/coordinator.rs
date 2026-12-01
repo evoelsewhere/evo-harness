@@ -149,14 +149,27 @@ impl Owed {
     }
 }
 
-/// The mate a message of the person steers (FR-56): it @mentions exactly
-/// one member, not everyone, and that member is at work (`working`).
-pub fn steer_target(text: &str, role: &ChannelRole, working: &[String]) -> Option<String> {
+/// The mates a message of the person reaches while the channel works
+/// (FR-56): the members it @mentions (every member for @everyone), at work
+/// or not; with no mention, the mates that asked the person something there
+/// (`asking`, FR-72), else every mate at work (`working`).
+pub fn steer_targets(
+    text: &str,
+    role: &ChannelRole,
+    working: &[String],
+    asking: &[String],
+) -> Vec<String> {
     let (named, everyone) = route::mentions(text, &role.members);
-    if everyone || named.len() != 1 {
-        return None;
+    if everyone {
+        return role.members.iter().map(|m| m.mate_id.clone()).collect();
     }
-    working.contains(&named[0]).then(|| named[0].clone())
+    if !named.is_empty() {
+        return named;
+    }
+    if !asking.is_empty() {
+        return asking.to_vec();
+    }
+    working.to_vec()
 }
 
 /// Between two stretches of a seat's report that a member's mail split
@@ -196,6 +209,11 @@ enum Back {
         line: String,
         reaction: String,
     },
+    /// A seat the person's message woke while the job runs (FR-56): the job
+    /// waits for its report too.
+    Join { seat: String },
+    /// A seat that could not get the person's message: nothing to wait for.
+    Leave { seat: String },
 }
 
 /// One line of the channel, for later deliveries.
@@ -1274,6 +1292,12 @@ impl Coordinator {
                         }
                     }
                 }
+                Back::Join { seat } => {
+                    waiting.insert(seat);
+                }
+                Back::Leave { seat } => {
+                    waiting.remove(&seat);
+                }
                 Back::Handoff { from, to, op, text } => {
                     let from_mate = self.mate_of_seat(&from).unwrap_or_default();
                     let to_mate = self.mate_of_seat(&to).unwrap_or_default();
@@ -1388,11 +1412,14 @@ impl Coordinator {
     }
 
     /// A message of the person while the channel works (`queue_message`
-    /// with `steer`, FR-56): one that @mentions only a mate at work goes
-    /// into that mate's turn now; any other is refused with
-    /// [`NOT_A_STEER`] and waits as the channel's next message. The
-    /// delivery runs off the reader, which must stay free for the host's
-    /// answer.
+    /// with `steer`, FR-56): it is posted at once and goes into the open job
+    /// in its place: to the members it @mentions (a mate at work reads it at
+    /// its next step, one not at work starts on it and the job waits for its
+    /// answer too), or with no mention to the mates that asked the person
+    /// something there, else to every mate at work. One for another place,
+    /// or while no job is open yet, is refused with [`NOT_A_STEER`] and waits
+    /// as the channel's next message. The deliveries run off the reader,
+    /// which must stay free for the host's answer.
     pub(crate) async fn steer(
         self: &Arc<Self>,
         harness: &evo_harness::agent_harness::AgentHarness,
@@ -1406,7 +1433,7 @@ impl Coordinator {
         if thread != lock(&self.state).thread {
             return Err(NOT_A_STEER.into());
         }
-        let (working, message) = {
+        let (working, asking, message, open) = {
             let state = lock(&self.state);
             let working: Vec<String> = state
                 .seats
@@ -1414,21 +1441,27 @@ impl Coordinator {
                 .filter(|(_, seat)| state.working.contains(*seat))
                 .map(|(mate, _)| mate.clone())
                 .collect();
-            (working, state.message.clone())
+            let asking = state.asking.get(&thread).cloned().unwrap_or_default();
+            (working, asking, state.message.clone(), state.open.clone())
         };
-        let (Some(message), Some(mate)) = (
-            message,
-            steer_target(&routable(&text), &self.role, &working),
-        ) else {
+        let (Some(message), Some(open)) = (message, open) else {
             return Err(NOT_A_STEER.into());
         };
-        let Some(member) = self.member(&mate).cloned() else {
+        let targets: Vec<String> = steer_targets(&routable(&text), &self.role, &working, &asking)
+            .into_iter()
+            .filter(|mate| self.member(mate).is_some())
+            .collect();
+        if targets.is_empty() {
             return Err(NOT_A_STEER.into());
-        };
+        }
+        // The mates it answers no longer wait on the person (FR-72).
+        if let Some(waiting) = lock(&self.state).asking.get_mut(&thread) {
+            waiting.retain(|mate| !targets.contains(mate));
+        }
         let id = self.next_id("m");
         self.post(
             harness,
-            json!({ "kind": "message", "id": id, "author": "person", "text": text, "steers": mate, "replyTo": message, "at": now_ms() }),
+            json!({ "kind": "message", "id": id, "author": "person", "text": text, "steers": targets, "replyTo": message, "at": now_ms() }),
         )
         .await;
         lock(&self.state).lines.push(Line {
@@ -1441,27 +1474,46 @@ impl Coordinator {
         if let Some(root) = &thread {
             self.touch_thread(root, "person", &text, true).await;
         }
-        let (recent, frame) = self.context_for(&mate);
-        let (notes, told) = self.reaction_notes(&mate).await;
-        let body = delivery_in(
-            &self.role,
-            &member,
-            &message,
-            &recent,
-            &text,
-            frame.as_ref(),
-        ) + &notes;
-        let (me, harness) = (self.clone(), harness.clone());
-        tokio::spawn(async move {
-            if me
-                .deliver(&harness, &member, body, &CancellationToken::new())
-                .await
-                .is_some()
-            {
-                me.reactions_told(told).await;
-            }
-        });
-        Ok(json!({ "accepted": true, "steered": mate }))
+        for mate in &targets {
+            let Some(member) = self.member(mate).cloned() else {
+                continue;
+            };
+            // A mate not at work joins the job before it can answer, so the
+            // job waits for its report.
+            let joined = if working.contains(mate) {
+                None
+            } else {
+                let seat = lock(&self.state).seats.get(mate).cloned();
+                if let Some(seat) = &seat {
+                    let _ = open.send(Back::Join { seat: seat.clone() });
+                }
+                seat
+            };
+            let (recent, frame) = self.context_for(mate);
+            let (notes, told) = self.reaction_notes(mate).await;
+            let body = delivery_in(
+                &self.role,
+                &member,
+                &message,
+                &recent,
+                &text,
+                frame.as_ref(),
+            ) + &also_given(&self.role, mate, &targets)
+                + &notes;
+            let (me, harness, open) = (self.clone(), harness.clone(), open.clone());
+            tokio::spawn(async move {
+                if me
+                    .deliver(&harness, &member, body, &CancellationToken::new())
+                    .await
+                    .is_some()
+                {
+                    me.reactions_told(told).await;
+                } else if let Some(seat) = joined {
+                    let _ = open.send(Back::Leave { seat });
+                }
+            });
+        }
+        Ok(json!({ "accepted": true, "steered": targets }))
     }
 
     /// What a delivery to `mate` carries for the open message: the lines of
@@ -2152,6 +2204,7 @@ impl Coordinator {
                 Back::Report { seat, .. } => seat,
                 Back::Handoff { from, .. } => from,
                 Back::Reaction { mate, .. } => mate,
+                Back::Join { seat } | Back::Leave { seat } => seat,
             };
             if in_job(&state, seat) {
                 state.open.clone()
@@ -2169,7 +2222,7 @@ impl Coordinator {
                 Back::Handoff { from, to, op, text } => {
                     self.post_handoff(harness, &from, &to, &op, &text, "").await
                 }
-                Back::Reaction { .. } => {}
+                Back::Reaction { .. } | Back::Join { .. } | Back::Leave { .. } => {}
             },
         }
         Some(json!({ "taken": true }))
@@ -3841,24 +3894,39 @@ Hi Assistant, I've already posted it above."
     }
 
     #[test]
-    fn only_a_single_mention_of_a_working_mate_steers() {
+    fn a_message_while_the_channel_works_reaches_mates_at_once() {
         let role = role();
         let working = vec!["w".to_string()];
+        let none: Vec<String> = Vec::new();
+        let ids = |list: &[&str]| list.iter().map(|s| s.to_string()).collect::<Vec<_>>();
         assert_eq!(
-            steer_target("@Writer shorter please", &role, &working),
-            Some("w".into())
+            steer_targets("@Writer shorter please", &role, &working, &none),
+            ids(&["w"])
         );
         assert_eq!(
-            steer_target("@Planner add a date", &role, &working),
-            None,
-            "Planner is not at work"
+            steer_targets("@Planner add a date", &role, &working, &none),
+            ids(&["p"]),
+            "a mate not at work is woken into the job"
+        );
+        let mut both = steer_targets("@Writer and @Planner, sync up", &role, &working, &none);
+        both.sort();
+        assert_eq!(both, ids(&["p", "w"]));
+        let mut all = steer_targets("@everyone stop", &role, &working, &none);
+        all.sort();
+        let mut members: Vec<String> = role.members.iter().map(|m| m.mate_id.clone()).collect();
+        members.sort();
+        assert_eq!(all, members);
+        assert_eq!(
+            steer_targets("shorter please", &role, &working, &none),
+            ids(&["w"]),
+            "no mention: the mates at work"
         );
         assert_eq!(
-            steer_target("@Writer and @Planner, sync up", &role, &working),
-            None
+            steer_targets("yes, go ahead", &role, &working, &ids(&["p"])),
+            ids(&["p"]),
+            "no mention: the mate that asked the person"
         );
-        assert_eq!(steer_target("@everyone stop", &role, &working), None);
-        assert_eq!(steer_target("shorter please", &role, &working), None);
+        assert!(steer_targets("shorter please", &role, &none, &none).is_empty());
     }
 
     #[test]

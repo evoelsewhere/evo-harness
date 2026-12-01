@@ -4,15 +4,16 @@
 // shell and shown on their bubbles; Reply puts a quote above the box.
 
 import * as React from "react";
-import { ApprovalPanel, QuestionsPanel, usePendingPermission } from "@/features/chat";
+import { QuestionsPanel, usePendingPermission } from "@/features/chat";
 import { log } from "@/lib/db";
 import { matesApi, type Mate, type ReactionKind } from "@/lib/mates";
 import { MateComposer } from "./composer";
 import { FindBar } from "./find-bar";
 import { PinsBar } from "./pins-bar";
-import { MatePresenceFace } from "./presence-face";
 import { excerpt, type ReplyTo } from "./message-markup";
 import { SecretCard } from "./secret-card";
+import { NeedsYouFrame } from "./needs-you";
+import { ApprovalMessage } from "./approval-message";
 import { Starters, startersFor } from "./starters";
 import { isGreeting, isHeartbeat } from "./thread-rows";
 import { useEngineStore } from "@/stores/engine-store";
@@ -22,27 +23,6 @@ import { MateThread } from "./thread";
 import { notify } from "@/features/notifications/notify";
 import { answerPrompt, numberedQuestions, reactionAnswer } from "./reaction-answer";
 
-/** What the card asks for, in the person's words (FR-27). */
-function cardKind(kind: string): string {
-  if (kind === "secret") return "A secret";
-  if (kind === "questions") return "A question";
-  return "Your approval";
-}
-
-/** A card the mate waits on, under a header with its face (FR-27). */
-function NeedsYouFrame({ mate, kind, children }: { mate: Mate; kind: string; children: React.ReactNode }) {
-  return (
-    <section aria-label={`${mate.name} needs you`} className="overflow-hidden rounded-[22px] bg-card shadow-[0_0_0_1px_var(--border),0_8px_24px_-16px_rgb(0_0_0/0.3)]">
-      <header className="flex items-center gap-2 px-3.5 pt-3 pb-1">
-        <MatePresenceFace mate={mate} size={24} ring="var(--card)" />
-        <span className="text-[13px] font-semibold text-foreground">{mate.name} needs you</span>
-        <span className="rounded-full bg-amber-500/15 px-2 py-0.5 text-[11px] font-medium text-amber-700 dark:text-amber-300">{cardKind(kind)}</span>
-      </header>
-      <div className="[&>*]:shadow-none">{children}</div>
-    </section>
-  );
-}
-
 export function MateConversation({ mate, empty }: { mate: Mate; empty: React.ReactNode }) {
   const permission = usePendingPermission();
   const [reply, setReply] = React.useState<ReplyTo | null>(null);
@@ -50,6 +30,11 @@ export function MateConversation({ mate, empty }: { mate: Mate; empty: React.Rea
   const templates = useMatesStore((s) => s.templates);
   const busy = useEngineStore((s) => s.activeId === mate.chatId && s.transcript.busy);
   const turnsCount = useEngineStore((s) => s.transcript.turns.length);
+  // Still loading its saved messages: whether the person wrote is not known yet (ui-v2 FR-32).
+  const loading = useEngineStore((s) => {
+    const rt = s.runtimes[mate.chatId];
+    return !rt || (Boolean(rt.restore) && rt.transcript.turns.length === 0);
+  });
   // The person has written: neither a greeting nor a heartbeat is theirs.
   const wrote = useEngineStore((s) =>
     s.activeId === mate.chatId ? s.transcript.turns.some((t) => !isGreeting(t.prompt) && !isHeartbeat(t.prompt)) : true,
@@ -102,29 +87,33 @@ export function MateConversation({ mate, empty }: { mate: Mate; empty: React.Rea
           }}
         />
       </div>
-      {permission && (
+      {/* An approval is the mate's message with quick replies; a secret or an
+          older engine's questions keep their form (FR-12, FR-87). */}
+      {permission && permission.kind !== "secret" && permission.kind !== "questions" && (
         <div className="mx-auto w-full max-w-3xl px-4 pb-2">
+          <ApprovalMessage key={permission.requestId} mate={mate} permission={permission} face={false} />
+        </div>
+      )}
+      {permission && (permission.kind === "secret" || permission.kind === "questions") && (
+        <div className="mx-auto w-full max-w-3xl px-4 pb-2" data-mate-card>
           <NeedsYouFrame mate={mate} kind={permission.kind}>
             {permission.kind === "secret" ? (
               <SecretCard key={permission.requestId} mate={mate} permission={permission} />
-            ) : permission.kind === "questions" ? (
-              <QuestionsPanel key={permission.requestId} permission={permission} asker={mate.name} />
             ) : (
-              <ApprovalPanel permission={permission} />
+              <QuestionsPanel key={permission.requestId} permission={permission} asker={mate.name} />
             )}
           </NeedsYouFrame>
         </div>
       )}
       {!permission && <MateSuggestions mate={mate} />}
       {/* What to ask first (FR-74), until the person writes: a new mate greets first (FR-34). */}
-      {!permission && !wrote && !busy && !mate.paused && (
+      {!permission && !loading && !wrote && !busy && !mate.paused && (
         <div className="mx-auto flex w-full max-w-3xl justify-center px-4 pb-2">
           <Starters starters={startersFor(mate, templates)} />
         </div>
       )}
-      <div hidden={Boolean(permission)}>
-        <MateComposer mate={mate} reply={reply} onReplyDone={() => setReply(null)} />
-      </div>
+      {/* The box stays while a card waits: a message then reaches the mate once it goes on, as in a chat (FR-49). */}
+      <MateComposer mate={mate} reply={reply} onReplyDone={() => setReply(null)} />
     </div>
   );
 }

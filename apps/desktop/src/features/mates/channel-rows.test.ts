@@ -43,6 +43,12 @@ describe("channel rows", () => {
     expect(bubble?.kind === "bubble" ? bubble.steers : null).toBe("Writer");
   });
 
+  test("a message that went to several mates while they worked names them all", () => {
+    const rows = channelRows([{ ...message("person", "both of you", 0), steers: ["w", "p"] }], nameOf, at(1));
+    const bubble = rows.find((r) => r.kind === "bubble");
+    expect(bubble?.kind === "bubble" ? bubble.steers : null).toBe("Writer and Planner");
+  });
+
   test("a gap of more than 15 minutes adds a time line", () => {
     const rows = channelRows([message("person", "a", 0), message("p", "b", 16)], nameOf, at(17));
     expect(rows.filter((r) => r.kind === "time")).toHaveLength(2);

@@ -11,6 +11,7 @@ import { useCustomizeStore, type SkillInfo } from "@/stores/customize-store";
 import { useEngineStore } from "@/stores/engine-store";
 import { useMatesStore } from "@/stores/mates-store";
 import { MateLearnedSkills } from "./learned-skills";
+import { PageLink } from "./page-link";
 
 /**
  * The mate's skill list after switching `name` on or off: `null` (every skill)
@@ -57,7 +58,7 @@ export function MateSkills({ mate }: { mate: Mate }) {
       ) : !data ? (
         <p className="text-xs text-muted-foreground">Reading…</p>
       ) : skills.length === 0 ? (
-        <p className="text-xs text-muted-foreground">No skills yet. Add them in Evo Harness → Customize → Skills.</p>
+        <p className="text-xs text-muted-foreground">No skills yet. <PageLink customize="skills">Add skills</PageLink>.</p>
       ) : (
         <>
           <p className="text-xs text-muted-foreground">

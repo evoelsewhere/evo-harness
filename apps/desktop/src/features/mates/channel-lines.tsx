@@ -173,21 +173,9 @@ export function RowView({ row, faceOf, names, folder }: { row: ChannelRow; faceO
     case "time":
       return <div className="mt-2 py-1 text-center text-[11px] text-muted-foreground tabular-nums">{clockTime(row.at)}</div>;
     case "route":
-      // Who answers, with their faces (FR-20; evo-mates FR-36).
-      return (
-        <div className="flex justify-center px-6 py-1">
-          <span className={cn("flex max-w-[85%] items-center gap-1.5 rounded-full bg-muted/60 py-0.5 pr-3 pl-1 text-[11.5px] text-muted-foreground", BUBBLE_TEXT)}>
-            <span className="flex -space-x-1">
-              {row.picked.slice(0, 3).map((id) => {
-                const mate = faceOf(id);
-                return mate ? <MatePresenceFace key={id} mate={mate} size={18} ring="var(--background)" /> : null;
-              })}
-            </span>
-            {!row.picked.length && <span className="w-1.5" />}
-            {row.text}
-          </span>
-        </div>
-      );
+      // Who answers is not drawn: the typing line and "Seen by" say it
+      // (evo-mates FR-36, changed 2026-12-01 on the owner's request).
+      return null;
     case "handoff":
       return <HandoffCard row={row} faceOf={faceOf} folder={folder ?? faceOf(row.from)?.folder ?? null} />;
     case "notice":

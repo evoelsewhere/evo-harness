@@ -185,6 +185,14 @@ interface EngineStore extends Mirrored {
    */
   showChat(id: string): Promise<void>;
   /**
+   * Evo Mates: attach a mate's seat in a channel to this window, without
+   * showing it, so its approval or secret card can be answered in the
+   * channel (docs/features/evo-mates/spec.md, FR-12). The seat's engine must
+   * already run; `unwatchChat` lets it go again.
+   */
+  watchChat(id: string): Promise<void>;
+  unwatchChat(id: string): void;
+  /**
    * Load every saved message of a chat whose loaded messages are the newest
    * only (a search hit, a saved message or a date further back;
    * evo-mates-team-work FR-8). Whether there was more to load.
@@ -268,8 +276,12 @@ interface EngineStore extends Mirrored {
    */
   leaveWorktree(id: string): Promise<void>;
   /** Send a nested session a message: queued if it is running, else a new turn. */
-  /** Start a turn with `text` (and pictures). */
-  sendPrompt(text: string, images?: PromptImage[]): Promise<void>;
+  /**
+   * Start a turn with `text` (and pictures) in the active chat, or in `chat`
+   * when given: a prompt sent after an await names its chat, since the
+   * person may have opened another one meanwhile.
+   */
+  sendPrompt(text: string, images?: PromptImage[], chat?: string): Promise<void>;
   /**
    * Resolves once `chat`'s engine is ready and the shell has given it its
    * tools (at most the set-up wait): a message sent on its own the moment a
@@ -307,7 +319,7 @@ interface EngineStore extends Mirrored {
   /** Drop what the person allowed for the rest of `chat` ("Allow commands for this chat"); prompts come back. */
   clearApprovalGrants(chat: string): Promise<void>;
   /** Answer the agent's questions (`ask_user`); `null` skips them. */
-  answerQuestions(requestId: string, answers: { selected: string[]; other?: string }[] | null): Promise<void>;
+  answerQuestions(requestId: string, answers: { selected: string[]; other?: string }[] | null, chat?: string): Promise<void>;
   refreshState(chat?: string): Promise<void>;
   loadContextBreakdown(): Promise<void>;
   /** Summarise older turns now to free context (the engine's `compact`). */
@@ -583,6 +595,22 @@ export const useEngineStore = create<EngineStore>((set, get) => {
       return { runtimes };
     });
     void client?.detachChat(chat).catch(() => undefined);
+  };
+
+  /**
+   * Seats this window attached for their cards (`watchChat`, evo-mates
+   * FR-12): one attach each, however many cards ask, and only these are let
+   * go by `unwatchChat`.
+   */
+  interface Watch {
+    wanted: boolean;
+    done: boolean;
+    job: Promise<void>;
+  }
+  const watches = new Map<string, Watch>();
+  const letGoWatched = (chat: string) => {
+    watches.delete(chat);
+    if (chat !== get().activeId && get().runtimes[chat]) release(chat);
   };
 
   /**
@@ -1671,6 +1699,38 @@ export const useEngineStore = create<EngineStore>((set, get) => {
       await launch(id, await chatFolder(id), true, true);
     },
 
+    watchChat(id) {
+      if (!client || id === get().activeId) return Promise.resolve();
+      const known = watches.get(id);
+      if (known) {
+        known.wanted = true;
+        return known.job;
+      }
+      const watch: Watch = { wanted: true, done: false, job: Promise.resolve() };
+      watches.set(id, watch);
+      watch.job = (async () => {
+        const attached = await client!.attachChat(id).catch(() => undefined);
+        // A seat that no longer runs has nothing waiting.
+        if (attached && attached.status !== "stopped") {
+          // Picked up as it runs, never restarted; none of this window's runtimes is replaced.
+          if (!get().runtimes[id]) await launch(id, undefined, false, true);
+          for (const question of attached.questions ?? []) showQuestion(id, question);
+        }
+      })().finally(() => {
+        watch.done = true;
+        // Let go while it was loading: let go now.
+        if (!watch.wanted) letGoWatched(id);
+      });
+      return watch.job;
+    },
+
+    unwatchChat(id) {
+      const watch = watches.get(id);
+      if (!watch) return;
+      watch.wanted = false;
+      if (watch.done) letGoWatched(id);
+    },
+
     async closeChat(id, how) {
       const sessions = useSessionStore.getState();
       const chat = sessions.sessions.find((s) => s.id === id) ?? sessions.archived.find((s) => s.id === id);
@@ -1915,9 +1975,9 @@ export const useEngineStore = create<EngineStore>((set, get) => {
       await setupDone(chat);
     },
 
-    async sendPrompt(text, images = []) {
+    async sendPrompt(text, images = [], forChat) {
       const message = text.trim();
-      const chat = get().activeId;
+      const chat = forChat ?? get().activeId;
       if (!client || !chat || (!message && images.length === 0)) return;
       const sessions = useSessionStore.getState();
       const deferred = Boolean(runtime(chat)?.deferred);
@@ -2098,8 +2158,8 @@ export const useEngineStore = create<EngineStore>((set, get) => {
       log("info", "engine", model ? `default model set to ${model.provider}/${model.id}` : "default model reset to automatic");
     },
 
-    async answerQuestions(requestId, answers) {
-      const chat = get().activeId;
+    async answerQuestions(requestId, answers, forChat) {
+      const chat = forChat ?? get().activeId;
       if (!client || !chat) return;
       dispatch(chat, { type: "permission-answered", requestId });
       await client

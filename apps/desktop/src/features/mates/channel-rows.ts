@@ -46,7 +46,7 @@ export type ChannelRow =
       first: boolean;
       last: boolean;
       failed: boolean;
-      /** A message of the person that went into this mate's turn (FR-56). */
+      /** A message of the person that went to these mates while they worked, by name ("Writer and Planner", FR-56). */
       steers?: string;
       /** The mates that took this message of the person in (evo-mates-messaging FR-2). */
       seenBy?: string[];
@@ -134,6 +134,13 @@ export function openJob(entries: readonly ChannelEntry[]): { message: string; th
  * The rows of the channel's feed, or with `thread`, of that thread: its
  * parent line and its own lines (evo-mates-threads-board FR-1, FR-3).
  */
+/** The mates a message went to while they worked, as words: "Writer", "Writer and Planner", "A, B and C". */
+export function steeredNames(steers: string | string[] | undefined, nameOf: (id: string) => string): string | undefined {
+  const names = (Array.isArray(steers) ? steers : steers ? [steers] : []).map(nameOf);
+  if (names.length === 0) return undefined;
+  return names.length === 1 ? names[0] : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`;
+}
+
 export function channelRows(entries: ChannelEntry[], nameOf: (mate: string) => string, now = Date.now(), thread?: string): ChannelRow[] {
   const rows: ChannelRow[] = [];
   const summaries = thread ? null : threadSummaries(entries);
@@ -173,7 +180,7 @@ export function channelRows(entries: ChannelEntry[], nameOf: (mate: string) => s
           first: true,
           last: true,
           failed: Boolean(entry.status && entry.status !== "done"),
-          steers: entry.steers ? nameOf(entry.steers) : undefined,
+          steers: steeredNames(entry.steers, nameOf),
           quote: entry.quote && lines.has(entry.quote) ? { id: entry.quote, ...lines.get(entry.quote)! } : undefined,
           thread: summaries?.get(entry.id),
           alsoThread: !thread && entry.thread && entry.alsoChannel ? entry.thread : undefined,

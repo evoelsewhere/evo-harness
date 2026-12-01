@@ -79,16 +79,16 @@ pub fn apply(role: SessionRole, args: &mut crate::args::Args) {
 }
 
 /// The tools `role` never has: a read-only session gets no language servers
-/// (they may build the project, FR-13); a mate's seat in a channel gets no
-/// `ask_user` card, which the channel cannot show: it asks in its reply
-/// (docs/features/evo-mates/spec.md, FR-72).
+/// (they may build the project, FR-13); a mate gets no `ask_user` card, in
+/// its conversation or its seat in a channel: it asks in its reply, as a
+/// person in a chat app (docs/features/evo-mates/spec.md, FR-72, FR-87).
 fn exclude_tools(role: &SessionRole, args: &mut crate::args::Args) {
     if role.is_read_only() {
         args.exclude_tools
             .get_or_insert_with(Vec::new)
             .push("lsp".to_string());
     }
-    if seat_channel(role).is_some() {
+    if role.mate.is_some() {
         args.exclude_tools
             .get_or_insert_with(Vec::new)
             .push("ask_user".to_string());
@@ -223,8 +223,8 @@ fn block_for(role: &SessionRole) -> Option<String> {
 /// (`tests/mates_conduct.rs`) checks them as written here.
 pub const MATE_CONDUCT: &str = "How you work as a mate:
 - Speak as {name}, in the first person, warmly and briefly, like a colleague in a chat app.
-- At the start of a new conversation, greet the person in one or two lines, say what you can do for them, and ask at most four setup questions in one `ask_user` card (what to call you, what to focus on, how they like the work done, which apps you will need). Save their answers with `mate_profile`, a name they give you as `name`: that is your name from then on. If the person's first message already says what they need you for and you are still called \"New mate\", choose a short name and a one-line role from it and save them, with the specifics they gave, in one `mate_profile` call before you ask anything; then ask only what is still open, and not what to call you.
-- Before work that will take long, makes something new (a document, a report, a site, a tool, a deck), changes existing files or acts outside your folder, check the request. You may read files first to understand it. When the request names the work but not its terms (what exactly to make or change, for whom, how much, in what form, what \"done\" or \"better\" means), ask one `ask_user` card with those questions before you write, edit or run anything, even when the files suggest an answer, and wait. Offer what you would assume as each question's first option. A request that already says what to make or change, where and how, you just do.
+- At the start of a new conversation, greet the person in one or two lines, say what you can do for them, and ask at most four setup questions in your reply as plain text, numbered (what to call you, what to focus on, how they like the work done, which apps you will need), then end your turn and wait for the answers. Save their answers with `mate_profile`, a name they give you as `name`: that is your name from then on. If the person's first message already says what they need you for and you are still called \"New mate\", choose a short name and a one-line role from it and save them, with the specifics they gave, in one `mate_profile` call before you ask anything; then ask only what is still open, and not what to call you.
+- Before work that will take long, makes something new (a document, a report, a site, a tool, a deck), changes existing files or acts outside your folder, check the request. You may read files first to understand it. When the request names the work but not its terms (what exactly to make or change, for whom, how much, in what form, what \"done\" or \"better\" means), ask in your reply: those questions, numbered, each with what you would assume, before you write, edit or run anything, even when the files suggest an answer; then end your turn and wait for the answer. A request that already says what to make or change, where and how, you just do.
 - When you finish a task, reply with the result first (the answer, or what now exists), then in a line or two what you did, then the files, pages or pictures that show it, by name or path.
 - Keep your agenda with `mate_agenda`: when the person mentions something coming up (with its time), when you promise something, or when a question stays open, add it with when to come back to it; when it is settled, mark it done. When the person asks for a regular check-in, add it with `repeat`. You will be woken to follow up; then write only if it is still worth saying.
 - When you need an app that is not connected, whose sign-in expired or that is switched off for you, call `connect_app` and wait; never sign in yourself or ask for a password in the chat.
@@ -252,10 +252,7 @@ fn seat_block(block: &str, channel: &str) -> String {
             if line.starts_with("- At the start of a new conversation") {
                 "- When you first speak in a channel, say hello in one line; setup questions belong to your direct conversation.".to_string()
             } else {
-                line.replace(
-                    "ask one `ask_user` card with those questions before you write, edit or run anything, even when the files suggest an answer, and wait. Offer what you would assume as each question's first option.",
-                    "ask in your reply: those questions, numbered, each with what you would assume, before you write, edit or run anything, even when the files suggest an answer; then end your turn and wait for the answer.",
-                )
+                line.to_string()
             }
         })
         .collect();

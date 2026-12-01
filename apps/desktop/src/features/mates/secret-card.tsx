@@ -13,7 +13,8 @@ import { log } from "@/lib/db";
 import type { Mate } from "@/lib/mates";
 import { useEngineStore } from "@/stores/engine-store";
 
-export function SecretCard({ mate, permission }: { mate: Mate; permission: PermissionRequest }) {
+/** `chat`: the chat that asked, when not the mate's own (its seat in a channel, FR-12). */
+export function SecretCard({ mate, permission, chat = mate.chatId }: { mate: Mate; permission: PermissionRequest; chat?: string }) {
   const secret = permission.secret;
   const [value, setValue] = React.useState("");
   const [shown, setShown] = React.useState(false);
@@ -30,14 +31,14 @@ export function SecretCard({ mate, permission }: { mate: Mate; permission: Permi
 
   const answer = (index: number) => {
     const option = permission.options[index];
-    if (option) void useEngineStore.getState().answerPermission(permission.requestId, option, index);
+    if (option) void useEngineStore.getState().answerPermission(permission.requestId, option, index, chat);
   };
 
   const submit = async () => {
     if (!value || saving) return;
     setSaving(true);
     try {
-      await invoke("mates_secret_submit", { chat: mate.chatId, name: secret.name, value });
+      await invoke("mates_secret_submit", { chat, name: secret.name, value });
       setValue("");
       answer(0);
     } catch (e) {

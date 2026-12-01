@@ -119,8 +119,13 @@ export function questionWords(count: number, asker?: string): { heading: string;
   };
 }
 
-export function QuestionsPanel({ permission, asker }: { permission: PermissionRequest; asker?: string }) {
-  const answerQuestions = usePaneEngine((s) => s.answerQuestions);
+export function QuestionsPanel({ permission, asker, chat }: { permission: PermissionRequest; asker?: string; chat?: string }) {
+  const answerWith = usePaneEngine((s) => s.answerQuestions);
+  // A mate's seat in a channel answers for its own chat (evo-mates FR-12).
+  const answerQuestions = React.useCallback(
+    (requestId: string, answers: Parameters<typeof answerWith>[1]) => answerWith(requestId, answers, chat),
+    [answerWith, chat],
+  );
   const questions = permission.questions ?? [];
   const [answers, setAnswers] = React.useState<Answer[]>(() => questions.map(() => ({ selected: [], other: "" })));
   const [step, setStep] = React.useState(0);

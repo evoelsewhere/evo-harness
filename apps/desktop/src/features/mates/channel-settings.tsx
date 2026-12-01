@@ -195,7 +195,7 @@ export function ChannelSettings({
             </div>
             {folder && (
               <span className="text-[11px] text-muted-foreground">
-                The mates work here in this channel. Its project settings ask before they run, as in Evo Harness.
+                The mates work here in this channel. Its project settings ask before they run.
               </span>
             )}
           </div>

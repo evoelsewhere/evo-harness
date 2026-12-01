@@ -17,6 +17,7 @@ import { useEngineStore, usePaneEngine, useRestoring } from "@/stores/engine-sto
 import { useMatesStore } from "@/stores/mates-store";
 import { useProviderStore } from "@/stores/provider-store";
 import { useUiStore } from "@/stores/ui-store";
+import { PageLink } from "./page-link";
 
 /** Models shown before "All models". */
 const SUGGESTED = 5;
@@ -241,7 +242,7 @@ export function MateModelPicker({ mateId, mateName }: { mateId: string; mateName
               <span className="text-xs text-muted-foreground">Choose a model for {mateName}.</span>
               {group.attention && (
                 <span className="text-xs text-amber-600 dark:text-amber-400">
-                  Its sign-in has expired: sign in again in Evo Harness → Settings → Providers.
+                  Its sign-in has expired: <PageLink settings="providers">sign in again</PageLink>.
                 </span>
               )}
             </div>
