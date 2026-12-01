@@ -326,3 +326,50 @@ async fn external_abort_during_tool_settles_aborted_before_waiter_retirement() {
     client.write_all(b"{\"type\":\"stop\"}\n").await.unwrap();
     assert_eq!(task.await.unwrap(), 0);
 }
+
+// docs/features/prompt-cache/spec.md FR-5 (T5): the app's tools are
+// registered sorted by name, after the engine's own, whatever order the app
+// sends them in, so the prompt prefix does not depend on that order.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn external_tools_are_registered_in_name_order() {
+    use tokio::io::AsyncWriteExt;
+    let (harness, _) = rpc_test_harness("unused", 0.0).await;
+    let native: Vec<String> = harness
+        .get_tools()
+        .await
+        .unwrap()
+        .iter()
+        .map(|t| t.tool.schema().name.clone())
+        .collect();
+    let (mut client, output, task) =
+        start_test_rpc(harness.clone(), evo_extensions::UiDialogMailbox::new());
+    let message = serde_json::json!({
+        "id": 1,
+        "type": "configure_external_tools",
+        "tools": [
+            external_definition("zeta_lookup"),
+            external_definition("alpha_lookup"),
+            external_definition("mid_lookup"),
+        ],
+    });
+    client
+        .write_all(format!("{message}\n").as_bytes())
+        .await
+        .unwrap();
+    let configured = output.wait_for(|m| m["id"] == 1).await;
+    assert_eq!(configured["success"], true, "{configured}");
+    let names: Vec<String> = harness
+        .get_tools()
+        .await
+        .unwrap()
+        .iter()
+        .map(|t| t.tool.schema().name.clone())
+        .collect();
+    assert_eq!(&names[..native.len()], &native[..]);
+    assert_eq!(
+        &names[native.len()..],
+        ["alpha_lookup", "mid_lookup", "zeta_lookup"]
+    );
+    drop(client);
+    task.abort();
+}

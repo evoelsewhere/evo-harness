@@ -771,6 +771,13 @@ struct HarnessInner {
     next_run_queue: SharedMessageQueue,
     /// Fast path only; durable context enqueue records remain authoritative.
     pending_context_lanes: std::collections::HashSet<String>,
+    /// The system prompt's named parts (docs/features/prompt-cache/spec.md,
+    /// FR-3); `None` is the whole prompt as one `base` part.
+    prompt_parts: Option<Vec<crate::prompt_prefix::PromptPart>>,
+    /// Every lane's fixed prompt prefix (prompt-cache FR-1, FR-2).
+    prefix: Arc<Mutex<crate::prompt_prefix::PrefixState>>,
+    /// Told about each response with its request's prefix (prompt-cache FR-6).
+    prefix_observer: Option<Arc<dyn crate::prompt_prefix::PrefixObserver>>,
 }
 
 // ===========================================================================
@@ -1127,6 +1134,9 @@ impl AgentHarness {
             follow_up_queue: Arc::new(Mutex::new(MessageQueue::new(options.follow_up_mode))),
             next_run_queue: Arc::new(Mutex::new(MessageQueue::new(QueueMode::All))),
             pending_context_lanes: Default::default(),
+            prompt_parts: None,
+            prefix: Default::default(),
+            prefix_observer: None,
         };
         for (kind, item) in rebuilt_queue {
             let queue = match kind {
@@ -2643,6 +2653,23 @@ impl AgentHarness {
         tools: Vec<HarnessTool>,
         active_names: Option<Vec<String>>,
     ) -> HarnessResult<()> {
+        self.set_tools_for(
+            tools,
+            active_names,
+            crate::prompt_prefix::PrefixChange::Tools,
+        )
+        .await
+    }
+
+    /// [`Self::set_tools`] saying why the tools changed: every reason but a
+    /// reload is a prompt prefix boundary (docs/features/prompt-cache/spec.md,
+    /// FR-2, FR-4).
+    pub async fn set_tools_for(
+        &self,
+        tools: Vec<HarnessTool>,
+        active_names: Option<Vec<String>>,
+        change: crate::prompt_prefix::PrefixChange,
+    ) -> HarnessResult<()> {
         let mut inner = self.inner.lock().unwrap();
         if inner.closed {
             return Err(HarnessError::closed());
@@ -2654,8 +2681,12 @@ impl AgentHarness {
         }
         let active = active_names
             .unwrap_or_else(|| tools.iter().map(|t| t.tool.schema().name.clone()).collect());
+        let before = offered_tools(&inner.tools, &inner.active_tool_names);
         inner.tools = tools;
         inner.active_tool_names = active;
+        if offered_tools(&inner.tools, &inner.active_tool_names) != before {
+            inner.prefix.lock().unwrap().mark_change(change);
+        }
         Ok(())
     }
 
@@ -2724,6 +2755,9 @@ impl AgentHarness {
         inner.next_run_queue.lock().unwrap().pending.clear();
         inner.pending_context_lanes.clear();
         inner.pending_resume = None;
+        // Another conversation: its prompt prefix starts afresh
+        // (docs/features/prompt-cache/spec.md, FR-2).
+        *inner.prefix.lock().unwrap() = Default::default();
         for (kind, item) in rebuilt {
             let queue = match kind {
                 QueueKind::Steer => &inner.steering_queue,
@@ -2803,7 +2837,45 @@ impl AgentHarness {
             return Err(HarnessError::io("exact resources are restart-required"));
         }
         inner.system_prompt = prompt;
+        inner.prompt_parts = None;
         Ok(())
+    }
+
+    /// [`Self::set_system_prompt`] with the prompt's named parts, so a change
+    /// to one part between boundaries reaches the agent as an update note
+    /// instead of a new prefix (docs/features/prompt-cache/spec.md, FR-3).
+    /// `prompt` is what the parts compose to.
+    pub async fn set_system_prompt_parts(
+        &self,
+        prompt: Option<String>,
+        parts: Vec<crate::prompt_prefix::PromptPart>,
+    ) -> HarnessResult<()> {
+        let mut inner = self.inner.lock().unwrap();
+        if inner.closed {
+            return Err(HarnessError::closed());
+        }
+        if inner.exact_resources {
+            return Err(HarnessError::io("exact resources are restart-required"));
+        }
+        inner.system_prompt = prompt;
+        inner.prompt_parts = Some(parts);
+        Ok(())
+    }
+
+    /// The agent already knows the part `key` now reads `text`: its own tool
+    /// call changed it, so no update note follows (prompt-cache A-7).
+    pub fn acknowledge_prompt_part(&self, key: &str, text: &str) {
+        let prefix = self.inner.lock().unwrap().prefix.clone();
+        prefix.lock().unwrap().acknowledge(key, text);
+    }
+
+    /// Tell `observer` about every response with its request's prefix
+    /// (prompt-cache FR-6). Child harnesses inherit it.
+    pub fn set_prefix_observer(
+        &self,
+        observer: Option<Arc<dyn crate::prompt_prefix::PrefixObserver>>,
+    ) {
+        self.inner.lock().unwrap().prefix_observer = observer;
     }
 
     /// Replace the compaction settings. A run in progress keeps the ones it
@@ -3767,6 +3839,7 @@ impl AgentHarness {
         provider_hooks: Option<Arc<dyn evo_ai::ProviderHooks>>,
         stream_options: AgentHarnessStreamOptions,
         image_budget: Arc<crate::image_budget::ImageBudget>,
+        prefix_tap: Option<PrefixTap>,
     ) -> HarnessResult<StreamFn> {
         // Resolve the provider lazily per call (the model may change between
         // turns via prepare_next_turn). If no provider matches, emit an Error
@@ -3812,6 +3885,11 @@ impl AgentHarness {
                             if let Some(patch) = hooks.before_request(&model, &ctx, &opts) {
                                 patch.apply(&mut opts);
                             }
+                        }
+                        // The prefix this request carries, after every hook
+                        // (docs/features/prompt-cache/spec.md, FR-6, FR-7).
+                        if let Some(tap) = &prefix_tap {
+                            tap.on_request(&model, &ctx, opts.cache_retention);
                         }
                         tokio::task::block_in_place(|| {
                             Handle::current()
@@ -3969,11 +4047,97 @@ impl AgentHarness {
             provider_hooks: inner.provider_hooks.clone(),
             steering_queue: Arc::clone(&inner.steering_queue),
             follow_up_queue: Arc::clone(&inner.follow_up_queue),
+            prompt_parts: inner.prompt_parts.clone(),
+            prefix: Arc::clone(&inner.prefix),
+            prefix_observer: inner.prefix_observer.clone(),
         })
     }
 
     /// Filter an already normalized execution selection. Legacy empty-means-all
     /// is resolved in snapshot_config, before both prompt and schema construction.
+    /// What a run's prompt prefix is built from: the composed system prompt,
+    /// its named parts (with the skills list), the offered tools' hash and
+    /// the model key (docs/features/prompt-cache/spec.md, FR-1).
+    fn prefix_inputs(
+        snap: &ConfigSnapshot,
+    ) -> (
+        String,
+        Vec<crate::prompt_prefix::PromptPart>,
+        String,
+        String,
+    ) {
+        use crate::prompt_prefix::{model_key, tools_hash, PromptPart, BASE_KEY, SKILLS_KEY};
+        let system = Self::compose_prompt(
+            snap.system_prompt.as_deref(),
+            &snap.resources,
+            &snap.active_tool_names,
+        );
+        let mut parts = snap.prompt_parts.clone().unwrap_or_else(|| {
+            snap.system_prompt
+                .iter()
+                .map(|prompt| PromptPart::new(BASE_KEY, prompt.clone()))
+                .collect()
+        });
+        let skills = Self::compose_prompt(None, &snap.resources, &snap.active_tool_names);
+        if !skills.is_empty() {
+            parts.push(PromptPart::new(SKILLS_KEY, skills));
+        }
+        let tools = tools_hash(&offered_tools(&snap.tools, &snap.active_tool_names));
+        let model = model_key(
+            &snap.model.provider,
+            &snap.model.id,
+            snap.stream_options.cache_retention.unwrap_or_default(),
+        );
+        (system, parts, tools, model)
+    }
+
+    /// Resolve this lane's prompt prefix for a run: the system prompt to send
+    /// and, with `take_updates`, the update notes owed (prompt-cache FR-1 to
+    /// FR-4).
+    fn resolve_prefix(
+        &self,
+        snap: &ConfigSnapshot,
+        take_updates: bool,
+    ) -> crate::prompt_prefix::Resolved {
+        let (system, parts, tools, model) = Self::prefix_inputs(snap);
+        snap.prefix.lock().unwrap().resolve(
+            &self.lane,
+            crate::prompt_prefix::PrefixInputs {
+                system: &system,
+                parts: &parts,
+                tools: &tools,
+                model: &model,
+            },
+            take_updates,
+        )
+    }
+
+    /// Store the update notes this lane owes the agent as hidden messages
+    /// (docs/features/prompt-cache/spec.md, FR-3). Stored, so later requests
+    /// replay them in the same place and the message cache holds.
+    async fn append_prompt_updates(&self) -> HarnessResult<Vec<(String, AgentMessage)>> {
+        let snap = self.snapshot_config()?;
+        let updates = self.resolve_prefix(&snap, true).updates;
+        let mut appended = Vec::with_capacity(updates.len());
+        for update in updates {
+            let message = crate::messages::create_custom_message(
+                crate::prompt_prefix::UPDATE_TYPE,
+                UserContent::Text(update.note()),
+                false,
+                Some(serde_json::json!({ "part": update.key })),
+                now_ms(),
+            );
+            let id = self
+                .session
+                .view(&self.lane)
+                .append_message(message.clone())
+                .await
+                .map_err(session_to_harness_err)?;
+            appended.push((id, message));
+        }
+        Ok(appended)
+    }
+
     fn active_tools(tools: &[HarnessTool], active: &[String]) -> Vec<Arc<dyn AgentTool>> {
         tools
             .iter()
@@ -4135,6 +4299,13 @@ impl AgentHarness {
         result: &crate::compaction::CompactResult,
         reason: CompactionReason,
     ) -> HarnessResult<Entry> {
+        // Compaction rewrites the history: a prompt prefix boundary
+        // (docs/features/prompt-cache/spec.md, FR-2).
+        let prefix = self.inner.lock().unwrap().prefix.clone();
+        prefix
+            .lock()
+            .unwrap()
+            .mark_boundary(&self.lane, "compaction");
         let id = self.session.id_generator().next();
         let details = result
             .details
@@ -4557,11 +4728,17 @@ impl AgentHarness {
         if let Some(active) = self.inner.lock().unwrap().active_run.as_mut() {
             active.recovering = false;
         }
-        let restored = if from_assistant {
+        let mut restored = if from_assistant {
             Vec::new()
         } else {
             self.flush_context_messages_locked().await?
         };
+        // Parts of the system prompt that changed since the agent last saw
+        // them reach it as hidden notes at the end of the conversation, so the
+        // prefix stays as it was (docs/features/prompt-cache/spec.md, FR-3).
+        if !from_assistant {
+            restored.extend(self.append_prompt_updates().await?);
+        }
         drop(gate);
         self.emit_appended_messages(restored).await;
 
@@ -4803,11 +4980,9 @@ impl AgentHarness {
             let path = self.branch_path_oldest_first().await?;
             build_session_context_owned(path, &build_opts)
         };
-        let system_prompt = Self::compose_prompt(
-            snap.system_prompt.as_deref(),
-            &snap.resources,
-            &snap.active_tool_names,
-        );
+        // The lane's fixed system prompt (prompt-cache FR-1): today's
+        // composition at a boundary, else the one the prefix was frozen with.
+        let system_prompt = self.resolve_prefix(&snap, false).system;
         let tools = Self::active_tools(&snap.tools, &snap.active_tool_names);
 
         let mut agent_context = AgentContext {
@@ -4818,6 +4993,7 @@ impl AgentHarness {
 
         // Build the config.
         let custom_converter = snap.to_provider_messages.is_some();
+        let prefix_tap = PrefixTap::new(&self.lane, &snap);
         let convert = Self::build_convert_to_llm(snap.to_provider_messages);
         let convert_to_llm_incremental = if custom_converter {
             None
@@ -4830,6 +5006,7 @@ impl AgentHarness {
             snap.provider_hooks.clone(),
             snap.stream_options.clone(),
             Arc::clone(&image_budget),
+            Some(prefix_tap.clone()),
         )?;
         let post_compaction_cut = Arc::new(AtomicUsize::new(0));
         // Run-level turn ceiling shared with the post-loop notice below. The
@@ -5108,6 +5285,10 @@ impl AgentHarness {
             .agent_emitter
             .clone()
             .unwrap_or_else(|| Arc::new(evo_agent::CollectorEmitter::default()));
+        // Each response meets its request's prefix before anyone records it
+        // (docs/features/prompt-cache/spec.md, FR-6).
+        let base_emitter: Arc<dyn AgentEmitter> =
+            Arc::new(PrefixEmitter::new(base_emitter, prefix_tap));
         // Durable progress: every streamed assistant frame is appended to the
         // session as it arrives, so a crash mid-run leaves a committed prefix
         // that `salvage_run_frames` can replay instead of losing the whole run.
@@ -5569,6 +5750,124 @@ impl AgentHarness {
 }
 
 /// Config snapshot cloned out of `HarnessInner` at the start of an operation.
+/// One run's view of its lane's prompt prefix: the stream function records
+/// each request, and [`PrefixEmitter`] pairs it with the response
+/// (docs/features/prompt-cache/spec.md, FR-6, FR-7).
+#[derive(Clone)]
+struct PrefixTap {
+    lane: String,
+    state: Arc<Mutex<crate::prompt_prefix::PrefixState>>,
+    observer: Option<Arc<dyn crate::prompt_prefix::PrefixObserver>>,
+    pending: Arc<Mutex<Option<crate::prompt_prefix::PrefixRequest>>>,
+}
+
+impl PrefixTap {
+    fn new(lane: &str, snap: &ConfigSnapshot) -> Self {
+        Self {
+            lane: lane.to_owned(),
+            state: Arc::clone(&snap.prefix),
+            observer: snap.prefix_observer.clone(),
+            pending: Arc::default(),
+        }
+    }
+
+    fn on_request(
+        &self,
+        model: &Model,
+        ctx: &evo_ai::types::Context,
+        retention: evo_ai::provider::CacheRetention,
+    ) {
+        let key = crate::prompt_prefix::model_key(&model.provider, &model.id, retention);
+        let fingerprint =
+            crate::prompt_prefix::Fingerprint::of(&ctx.tools, ctx.system_prompt.as_deref(), &key);
+        let resumed = ctx
+            .messages
+            .iter()
+            .any(|message| matches!(message, evo_ai::types::Message::Assistant(_)));
+        let mut request = self.state.lock().unwrap().on_request(
+            &self.lane,
+            fingerprint,
+            retention,
+            resumed,
+            now_ms(),
+        );
+        let rates = &model.cost.rates;
+        request.caches = rates.cache_read > 0.0 || rates.cache_write > 0.0;
+        *self.pending.lock().unwrap() = Some(request);
+    }
+
+    fn on_response(&self, message: &AssistantMessage) {
+        let Some(request) = self.pending.lock().unwrap().take() else {
+            return;
+        };
+        let usage = &message.usage;
+        self.state.lock().unwrap().on_response(
+            &self.lane,
+            usage.input + usage.cache_read + usage.cache_write,
+        );
+        if let Some(observer) = &self.observer {
+            observer.on_response(&request, message);
+        }
+    }
+}
+
+/// Passes every event on; tells the run's [`PrefixTap`] about each finished
+/// response first, so whoever records usage further down already has its
+/// prefix outcome.
+struct PrefixEmitter {
+    inner: Arc<dyn AgentEmitter>,
+    tap: PrefixTap,
+}
+
+impl PrefixEmitter {
+    fn new(inner: Arc<dyn AgentEmitter>, tap: PrefixTap) -> Self {
+        Self { inner, tap }
+    }
+
+    fn observe(&self, event: &AgentEvent) {
+        if let AgentEvent::MessageEnd {
+            message: AgentMessage::Assistant(message),
+            ..
+        } = event
+        {
+            self.tap.on_response(message);
+        }
+    }
+}
+
+impl AgentEmitter for PrefixEmitter {
+    fn tool_program_observer(
+        &self,
+    ) -> Option<Arc<dyn evo_agent::tool_program_observation::ToolProgramObserver>> {
+        self.inner.tool_program_observer()
+    }
+
+    fn emit(&self, event: AgentEvent) -> BoxFuture<'static, ()> {
+        self.observe(&event);
+        self.inner.emit(event)
+    }
+
+    fn emit_injected(&self, event: AgentEvent) -> BoxFuture<'static, ()> {
+        self.observe(&event);
+        self.inner.emit_injected(event)
+    }
+
+    fn try_emit(&self, event: AgentEvent) {
+        self.observe(&event);
+        self.inner.try_emit(event)
+    }
+}
+
+/// The tool schemas a run offers, in order: what a prompt prefix boundary
+/// compares (docs/features/prompt-cache/spec.md, FR-2).
+fn offered_tools(tools: &[HarnessTool], active: &[String]) -> Vec<evo_ai::types::Tool> {
+    tools
+        .iter()
+        .filter(|tool| active.is_empty() || active.contains(&tool.tool.schema().name))
+        .map(|tool| tool.tool.schema().clone())
+        .collect()
+}
+
 struct ConfigSnapshot {
     child_scope: CancellationToken,
     parent_signal: Option<CancellationToken>,
@@ -5594,6 +5893,9 @@ struct ConfigSnapshot {
     provider_hooks: Option<Arc<dyn evo_ai::ProviderHooks>>,
     steering_queue: SharedMessageQueue,
     follow_up_queue: SharedMessageQueue,
+    prompt_parts: Option<Vec<crate::prompt_prefix::PromptPart>>,
+    prefix: Arc<Mutex<crate::prompt_prefix::PrefixState>>,
+    prefix_observer: Option<Arc<dyn crate::prompt_prefix::PrefixObserver>>,
 }
 
 // ===========================================================================
@@ -6018,7 +6320,15 @@ impl AgentLane for AgentHarness {
                 "set_active_tools unsupported with exact resources; changes require a new session and restart",
             ));
         }
+        let before = offered_tools(&inner.tools, &inner.active_tool_names);
         inner.active_tool_names = names;
+        if offered_tools(&inner.tools, &inner.active_tool_names) != before {
+            inner
+                .prefix
+                .lock()
+                .unwrap()
+                .mark_change(crate::prompt_prefix::PrefixChange::ActiveTools);
+        }
         Ok(())
     }
 
@@ -6383,7 +6693,15 @@ impl AgentLane for LaneHandle {
                 "set_active_tools unsupported with exact resources; changes require a new session and restart",
             ));
         }
+        let before = offered_tools(&inner.tools, &inner.active_tool_names);
         inner.active_tool_names = names;
+        if offered_tools(&inner.tools, &inner.active_tool_names) != before {
+            inner
+                .prefix
+                .lock()
+                .unwrap()
+                .mark_change(crate::prompt_prefix::PrefixChange::ActiveTools);
+        }
         Ok(())
     }
 
@@ -7592,6 +7910,7 @@ mod borrowed_context_tests {
                 hook.map(|kind| Arc::new(Hook(kind)) as Arc<dyn evo_ai::ProviderHooks>),
                 Default::default(),
                 Default::default(),
+                None,
             )
             .unwrap();
             let mut context =

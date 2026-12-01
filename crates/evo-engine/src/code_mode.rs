@@ -65,7 +65,11 @@ pub async fn apply(harness: &AgentHarness) -> Result<(), String> {
         active.retain(|name| name != NAME);
     }
     harness
-        .set_tools(tools, Some(active))
+        .set_tools_for(
+            tools,
+            Some(active),
+            evo_harness::prompt_prefix::PrefixChange::CodeMode,
+        )
         .await
         .map_err(|e| e.to_string())
 }

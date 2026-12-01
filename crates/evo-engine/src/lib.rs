@@ -59,6 +59,7 @@ pub mod packages;
 pub mod plugin_ai;
 pub mod plugins;
 pub mod prebuilt_extensions;
+pub mod prompt_cache;
 pub mod provider;
 pub mod provider_login;
 pub mod provider_settings;

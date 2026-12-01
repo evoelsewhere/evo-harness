@@ -123,6 +123,45 @@ pub const BUILTIN_TOOL_NAMES: &[&str] = crate::tools::info::DEFAULT_PROMPT_TOOLS
 /// This retains the two-argument API for library callers. Session startup and
 /// reload use [`default_system_prompt_with_tool_prompts`] with the actual active
 /// tools and their winning extension metadata.
+/// Appended texts joined the way the system prompt has always joined them.
+fn joined_texts(append: &[(String, String)]) -> Option<String> {
+    if append.is_empty() {
+        None
+    } else {
+        Some(
+            append
+                .iter()
+                .map(|(_, text)| text.as_str())
+                .collect::<Vec<_>>()
+                .join("\n\n"),
+        )
+    }
+}
+
+/// The system prompt's named parts in the order they compose
+/// (docs/features/prompt-cache/spec.md, FR-3; plan 3.2): the base rules, each
+/// appended text by its key and each project instruction file by its path.
+pub(crate) fn prompt_parts(
+    base: &str,
+    append: &[(String, String)],
+    context_files: &[evo_harness::context_files::ContextFile],
+) -> Vec<evo_harness::prompt_prefix::PromptPart> {
+    use evo_harness::prompt_prefix::PromptPart;
+    let mut parts = vec![PromptPart::new(evo_harness::prompt_prefix::BASE_KEY, base)];
+    parts.extend(
+        append
+            .iter()
+            .map(|(key, text)| PromptPart::new(key.clone(), text.clone())),
+    );
+    parts.extend(context_files.iter().map(|file| {
+        PromptPart::new(
+            format!("context:{}", file.path.to_string_lossy()),
+            file.content.clone(),
+        )
+    }));
+    parts
+}
+
 pub fn default_system_prompt(cwd: &str, prior_reasoning_replayed: bool) -> String {
     let tools = BUILTIN_TOOL_NAMES
         .iter()
@@ -942,17 +981,20 @@ pub async fn build_prepared(
     // discovered `APPEND_SYSTEM.md` (project-wins over global) provides the
     // append text. `--append-system-prompt` takes a value that may be a literal
     // string OR a readable file path (mirrors TS `resolvePromptInput`).
-    let mut append_texts: Vec<String> = Vec::new();
-    for extra in &args.append_system_prompt {
+    // Each appended text keeps a stable key, so a change to one reaches the
+    // agent as an update note (docs/features/prompt-cache/spec.md, FR-3).
+    let mut append_texts: Vec<(String, String)> = Vec::new();
+    for (index, extra) in args.append_system_prompt.iter().enumerate() {
         let text = read_append_target(extra, &mut context_paths).unwrap_or_else(|| extra.clone());
-        append_texts.push(text);
+        append_texts.push((format!("append:{index}"), text));
     }
     if let Some(selected) = &resource_selection {
         append_texts.extend(
             selected
                 .instructions
                 .iter()
-                .map(|(_, _, text)| text.clone()),
+                .enumerate()
+                .map(|(index, (_, _, text))| (format!("instructions:{index}"), text.clone())),
         );
     }
     if args.append_system_prompt.is_empty() && resource_selection.is_none() {
@@ -961,22 +1003,18 @@ pub async fn build_prepared(
             .flatten()
         {
             if let Some(text) = read_prompt_source(&path, &mut context_paths) {
-                append_texts.push(text);
+                append_texts.push(("append:file".into(), text));
             }
         }
     }
     // Memory across chats: how to use it and its index (`memory.rs`). A chat
     // started without memory gets no section (`--no-memory`).
     // The role a nested session runs as (session_roles.rs, FR-1).
-    append_texts.extend(crate::session_roles::prompt_block());
+    append_texts.extend(crate::session_roles::prompt_block().map(|text| ("role".into(), text)));
     if resource_selection.is_none() && !args.no_memory {
-        append_texts.extend(crate::memory::prompt_block(cwd));
+        append_texts.extend(crate::memory::prompt_block(cwd).map(|text| ("memory".into(), text)));
     }
-    let append_join = if append_texts.is_empty() {
-        None
-    } else {
-        Some(append_texts.join("\n\n"))
-    };
+    let append_join = joined_texts(&append_texts);
 
     // ---- Resource discovery (skills + prompt-templates + context-files) ----
     // The env is OS-backed, rooted at cwd. Each `--no-*` flag suppresses its
@@ -1063,6 +1101,7 @@ pub async fn build_prepared(
         resource_diags.extend(result.resource_diagnostics);
     }
 
+    let mut context_files_loaded = Vec::new();
     let context_block = if args.no_context_files || !project_trusted || resource_selection.is_some()
     {
         String::new()
@@ -1078,7 +1117,9 @@ pub async fn build_prepared(
                 .iter()
                 .map(|file| file.path.to_string_lossy().into_owned()),
         );
-        format_project_context(&files)
+        let block = format_project_context(&files);
+        context_files_loaded = files;
+        block
     };
 
     // Surface resource-discovery diagnostics as startup warnings (verbose-only).
@@ -1131,6 +1172,7 @@ pub async fn build_prepared(
         },
         append_join.as_deref(),
     );
+    let initial_prompt_parts = prompt_parts(&base_prompt, &append_texts, &context_files_loaded);
 
     // ---- Debug: dump the resolved system-prompt sections (verification) ----
     // A verification affordance for Part-A resource discovery: prints the
@@ -1211,8 +1253,13 @@ pub async fn build_prepared(
     let (broadcast, event_rx) = evo_agent::events::BroadcastEmitter::new(256);
     // Every finished response of the chat's own agent goes to the usage
     // history on its way out (a no-op unless the host started recording).
+    // Files the chat's own `edit` / `write` changed owe no prompt update note
+    // (docs/features/prompt-cache/spec.md, A-7).
     let broadcast_emitter: Arc<dyn evo_agent::AgentEmitter> =
-        Arc::new(crate::usage_log::UsageTap::new(Arc::new(broadcast)));
+        Arc::new(crate::prompt_cache::OwnChanges::new(
+            Arc::new(crate::usage_log::UsageTap::new(Arc::new(broadcast))),
+            cwd.to_path_buf(),
+        ));
     // The broadcast half stays live for the whole session (the TUI's drain task
     // holds the receiver); reload re-wraps it in a fresh `TeeEmitter`, so keep
     // a clone for the `ReloadContext` before the tee match consumes the original.
@@ -1377,9 +1424,16 @@ pub async fn build_prepared(
             .map(|h| Arc::new(h) as Arc<dyn evo_ai::ProviderHooks>),
     };
 
+    let prompt_text = options.system_prompt.clone();
     let harness = AgentHarness::create(options)
         .await
         .map_err(|e| BuildError::HarnessCreate(e.to_string()))?;
+    let _ = harness
+        .set_system_prompt_parts(prompt_text, initial_prompt_parts)
+        .await;
+    // Each response's prompt cache outcome reaches the usage history
+    // (docs/features/prompt-cache/spec.md, FR-6, FR-10).
+    harness.set_prefix_observer(Some(crate::prompt_cache::observer()));
     // Manual skill commands read current bodies through the same environment
     // that discovered these host-owned resources, including after /reload.
     harness.set_skill_execution_env(env_dyn.clone());
@@ -2313,10 +2367,10 @@ where
         },
         None => default_prompt(),
     };
-    let mut append_texts: Vec<String> = Vec::new();
-    for extra in &effective_args.append_system_prompt {
+    let mut append_texts: Vec<(String, String)> = Vec::new();
+    for (index, extra) in effective_args.append_system_prompt.iter().enumerate() {
         let text = read_append_target(extra, &mut context_paths).unwrap_or_else(|| extra.clone());
-        append_texts.push(text);
+        append_texts.push((format!("append:{index}"), text));
     }
     if effective_args.append_system_prompt.is_empty() {
         if let Some(path) = project_trusted
@@ -2324,25 +2378,23 @@ where
             .flatten()
         {
             if let Some(text) = read_prompt_source(&path, &mut context_paths) {
-                append_texts.push(text);
+                append_texts.push(("append:file".into(), text));
             }
         }
     }
     // The role a nested session runs as (session_roles.rs, FR-1).
-    append_texts.extend(crate::session_roles::prompt_block());
+    append_texts.extend(crate::session_roles::prompt_block().map(|text| ("role".into(), text)));
     if !effective_args.no_memory {
-        append_texts.extend(crate::memory::prompt_block(&ctx.cwd));
+        append_texts
+            .extend(crate::memory::prompt_block(&ctx.cwd).map(|text| ("memory".into(), text)));
     }
     context_paths.extend(
         context_files
             .iter()
             .map(|file| file.path.to_string_lossy().into_owned()),
     );
-    let append_join = if append_texts.is_empty() {
-        None
-    } else {
-        Some(append_texts.join("\n\n"))
-    };
+    let append_join = joined_texts(&append_texts);
+    let reload_prompt_parts = prompt_parts(&base_prompt, &append_texts, &context_files);
     let system_prompt = compose_system_prompt(
         Some(&base_prompt),
         &[],
@@ -2377,7 +2429,12 @@ where
             Some(prompt_templates.clone())
         },
     };
-    let _ = harness.set_system_prompt(Some(system_prompt)).await;
+    // A reload is not a prompt prefix boundary: what changed reaches the
+    // agent as update notes (docs/features/prompt-cache/spec.md, FR-3, FR-4).
+    crate::prompt_cache::acknowledge_own(harness, &reload_prompt_parts);
+    let _ = harness
+        .set_system_prompt_parts(Some(system_prompt), reload_prompt_parts)
+        .await;
     let _ = harness.set_resources(resources).await;
     let _ = harness.set_agent_emitter(Some(emitter)).await;
     let _ = harness
@@ -2422,7 +2479,13 @@ where
     // not built here: carry them over, or a reload would drop the app's
     // browser, terminal and past-chat tools until it configured them again.
     let (tools, active) = keep_external_tools(harness, tools, active).await;
-    let _ = harness.set_tools(tools, Some(active)).await;
+    let _ = harness
+        .set_tools_for(
+            tools,
+            Some(active),
+            evo_harness::prompt_prefix::PrefixChange::Reload,
+        )
+        .await;
 
     let summary = format!(
         "Reloaded {} plugin(s), {} skill(s), {} prompt(s).",

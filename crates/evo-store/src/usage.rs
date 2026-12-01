@@ -51,7 +51,25 @@ pub struct NewUsage {
     /// From the request going out to the last token.
     #[serde(default)]
     pub duration_ms: Option<i64>,
+    /// Short hashes of the request's prompt prefix parts (migration 0023;
+    /// docs/features/prompt-cache/spec.md, FR-6). Never prompt text.
+    #[serde(default)]
+    pub prefix_tools: Option<String>,
+    #[serde(default)]
+    pub prefix_system: Option<String>,
+    #[serde(default)]
+    pub prefix_model: Option<String>,
+    /// `hit`, `partial`, `miss`, `off` or `unknown`.
+    #[serde(default)]
+    pub cache_outcome: Option<String>,
+    /// Why a miss or partial hit happened: `first`, `boundary:<kind>`,
+    /// `expired`, `unexpected:<part>` or `provider`.
+    #[serde(default)]
+    pub cache_reason: Option<String>,
 }
+
+/// The cache outcomes a row may hold (migration 0023).
+pub const CACHE_OUTCOMES: &[&str] = &["hit", "partial", "miss", "off", "unknown"];
 
 impl NewUsage {
     /// Whether the response used anything worth a row.
@@ -125,6 +143,17 @@ pub struct UsageTotals {
     pub timed: i64,
     pub timed_ms: i64,
     pub timed_output: i64,
+    /// Responses on a provider that caches prompts (outcome hit, partial or
+    /// miss), and their prompt tokens: what the cache hit rate is over
+    /// (docs/features/prompt-cache/spec.md, FR-8). Rows from before the
+    /// outcome was recorded count when they read or wrote the cache, so a
+    /// range that spans the upgrade is not judged by its newest rows alone.
+    pub cache_known: i64,
+    pub cache_known_read: i64,
+    pub cache_known_prompt: i64,
+    /// Misses and partial hits that were neither the first request nor a
+    /// boundary (FR-9).
+    pub cache_misses: i64,
 }
 
 /// One bucket of the time series for one model.
@@ -156,6 +185,9 @@ pub struct ChatUsage {
     pub chat_id: Option<String>,
     pub chat_title: Option<String>,
     pub last_ms: i64,
+    /// The most common reason for the chat's misses that were neither its
+    /// first request nor a boundary (docs/features/prompt-cache/spec.md, FR-9).
+    pub cache_miss_reason: Option<String>,
     #[serde(flatten)]
     pub totals: UsageTotals,
 }
@@ -218,7 +250,16 @@ const TOTALS: &str = "COUNT(*), COALESCE(SUM(u.input), 0), COALESCE(SUM(u.output
      COALESCE(SUM(CASE WHEN u.stop_reason IN ('error', 'aborted') THEN u.cost_usd END), 0.0),
      COALESCE(SUM(u.duration_ms > 0), 0),
      COALESCE(SUM(CASE WHEN u.duration_ms > 0 THEN u.duration_ms END), 0),
-     COALESCE(SUM(CASE WHEN u.duration_ms > 0 THEN u.output END), 0)";
+     COALESCE(SUM(CASE WHEN u.duration_ms > 0 THEN u.output END), 0),
+     COALESCE(SUM(u.cache_outcome IN ('hit', 'partial', 'miss')
+         OR (u.cache_outcome IS NULL AND u.cache_read + u.cache_write > 0)), 0),
+     COALESCE(SUM(CASE WHEN u.cache_outcome IN ('hit', 'partial', 'miss')
+         OR (u.cache_outcome IS NULL AND u.cache_read + u.cache_write > 0) THEN u.cache_read END), 0),
+     COALESCE(SUM(CASE WHEN u.cache_outcome IN ('hit', 'partial', 'miss')
+         OR (u.cache_outcome IS NULL AND u.cache_read + u.cache_write > 0)
+         THEN u.input + u.cache_read + u.cache_write END), 0),
+     COALESCE(SUM(u.cache_outcome IN ('partial', 'miss')
+         AND u.cache_reason IS NOT 'first' AND u.cache_reason NOT LIKE 'boundary:%'), 0)";
 
 /// Read [`TOTALS`] starting at column `at`.
 fn totals_at(row: &Row<'_>, at: usize) -> rusqlite::Result<UsageTotals> {
@@ -239,6 +280,10 @@ fn totals_at(row: &Row<'_>, at: usize) -> rusqlite::Result<UsageTotals> {
         timed: row.get(at + 13)?,
         timed_ms: row.get(at + 14)?,
         timed_output: row.get(at + 15)?,
+        cache_known: row.get(at + 16)?,
+        cache_known_read: row.get(at + 17)?,
+        cache_known_prompt: row.get(at + 18)?,
+        cache_misses: row.get(at + 19)?,
     })
 }
 
@@ -278,8 +323,10 @@ pub fn record(conn: &mut Connection, rows: &[NewUsage]) -> Result<usize, DbError
             "INSERT INTO usage_events (at_ms, chat_id, source, provider_id, model_id,
                  input, output, cache_read, cache_write, reasoning,
                  cost_input, cost_output, cost_cache_read, cost_cache_write, cost_usd, stop_reason,
-                 duration_ms, plugin_id)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18)",
+                 duration_ms, plugin_id, prefix_tools, prefix_system, prefix_model,
+                 cache_outcome, cache_reason)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18,
+                 ?19, ?20, ?21, ?22, ?23)",
         )?;
         for row in &rows {
             statement.execute(params![
@@ -301,6 +348,13 @@ pub fn record(conn: &mut Connection, rows: &[NewUsage]) -> Result<usize, DbError
                 row.stop_reason,
                 row.duration_ms.filter(|ms| *ms > 0),
                 row.plugin_id,
+                row.prefix_tools,
+                row.prefix_system,
+                row.prefix_model,
+                row.cache_outcome
+                    .as_deref()
+                    .filter(|outcome| CACHE_OUTCOMES.contains(outcome)),
+                row.cache_reason,
             ])?;
         }
     }
@@ -346,6 +400,46 @@ fn filter(query: &UsageQuery) -> (String, Vec<SqlValue>) {
         format!("WHERE {}", clauses.join(" AND "))
     };
     (sql, values)
+}
+
+/// Fill each chat's most common miss reason over the same rows
+/// (docs/features/prompt-cache/spec.md, FR-9).
+fn with_miss_reasons(
+    conn: &Connection,
+    filter: &str,
+    values: &[SqlValue],
+    mut chats: Vec<ChatUsage>,
+) -> Result<Vec<ChatUsage>, DbError> {
+    let joiner = if filter.is_empty() { "WHERE" } else { "AND" };
+    let mut counts: std::collections::HashMap<Option<String>, Vec<(String, i64)>> =
+        std::collections::HashMap::new();
+    let rows = conn
+        .prepare(&format!(
+            "SELECT u.chat_id, u.cache_reason, COUNT(*) FROM usage_events u {filter}
+             {joiner} u.cache_outcome IN ('partial', 'miss') AND u.cache_reason IS NOT NULL
+                 AND u.cache_reason IS NOT 'first' AND u.cache_reason NOT LIKE 'boundary:%'
+             GROUP BY u.chat_id, u.cache_reason"
+        ))?
+        .query_map(params_from_iter(values.iter()), |row| {
+            Ok((
+                row.get::<_, Option<String>>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, i64>(2)?,
+            ))
+        })?
+        .collect::<Result<Vec<_>, _>>()?;
+    for (chat, reason, count) in rows {
+        counts.entry(chat).or_default().push((reason, count));
+    }
+    for chat in &mut chats {
+        chat.cache_miss_reason = counts.get(&chat.chat_id).and_then(|reasons| {
+            reasons
+                .iter()
+                .max_by(|a, b| a.1.cmp(&b.1).then_with(|| b.0.cmp(&a.0)))
+                .map(|(reason, _)| reason.clone())
+        });
+    }
+    Ok(chats)
 }
 
 /// Totals, the time series and the breakdowns for `query`.
@@ -406,10 +500,12 @@ pub fn summary(conn: &Connection, query: &UsageQuery) -> Result<UsageSummary, Db
                 chat_id: row.get(0)?,
                 chat_title: row.get(1)?,
                 last_ms: row.get(2)?,
+                cache_miss_reason: None,
                 totals: totals_at(row, 3)?,
             })
         })?
         .collect::<Result<Vec<_>, _>>()?;
+    let by_chat = with_miss_reasons(conn, &filter, &values, by_chat)?;
 
     let by_source = conn
         .prepare(&format!(
@@ -840,5 +936,81 @@ mod tests {
         let all = summary(&conn, &UsageQuery::default()).unwrap();
         assert_eq!(all.totals.cost_usd, 0.0);
         assert_eq!(all.totals.cost_input, 0.0);
+    }
+    // docs/features/prompt-cache/spec.md (FR-8, FR-9; T19): cache figures per
+    // chat count only responses on a caching provider, and the top miss
+    // reason leaves out first requests and boundaries.
+    #[test]
+    fn summary_counts_cache_use_and_names_the_main_miss_reason() {
+        let (_dir, mut conn) = db();
+        let row = |at: i64, outcome: &str, reason: Option<&str>, read: i64| NewUsage {
+            at_ms: at,
+            chat_id: Some("c".into()),
+            source: "chat".into(),
+            provider_id: "p".into(),
+            model_id: "m".into(),
+            input: 100,
+            cache_read: read,
+            cache_outcome: Some(outcome.into()),
+            cache_reason: reason.map(str::to_owned),
+            ..Default::default()
+        };
+        record(
+            &mut conn,
+            &[
+                row(1, "miss", Some("first"), 0),
+                row(2, "hit", None, 900),
+                row(3, "miss", Some("expired"), 0),
+                row(4, "miss", Some("expired"), 0),
+                row(5, "partial", Some("boundary:compaction"), 50),
+                row(6, "miss", Some("provider"), 0),
+                row(7, "unknown", None, 0),
+            ],
+        )
+        .unwrap();
+        let summary = summary(&conn, &UsageQuery::default()).unwrap();
+        let chat = &summary.by_chat[0];
+        assert_eq!(chat.totals.cache_known, 6);
+        assert_eq!(chat.totals.cache_known_read, 950);
+        assert_eq!(chat.totals.cache_known_prompt, 6 * 100 + 950);
+        assert_eq!(chat.totals.cache_misses, 3);
+        assert_eq!(chat.cache_miss_reason.as_deref(), Some("expired"));
+        assert_eq!(summary.totals.cache_known, 6);
+    }
+
+    // FR-8: a range that spans the upgrade keeps the older rows that used the
+    // cache in its hit rate, so four new rows do not stand for thousands of
+    // old ones; older rows with no cache use (a provider that does not
+    // cache) stay out, as `off` rows do.
+    #[test]
+    fn cache_hit_rate_keeps_history_recorded_before_the_outcome() {
+        let (_dir, mut conn) = db();
+        let row = |at: i64, outcome: Option<&str>, read: i64, write: i64| NewUsage {
+            at_ms: at,
+            chat_id: Some("c".into()),
+            source: "chat".into(),
+            provider_id: "p".into(),
+            model_id: "m".into(),
+            input: 100,
+            cache_read: read,
+            cache_write: write,
+            cache_outcome: outcome.map(str::to_owned),
+            ..Default::default()
+        };
+        record(
+            &mut conn,
+            &[
+                row(1, None, 900, 0),
+                row(2, None, 0, 400),
+                row(3, None, 0, 0),
+                row(4, Some("hit"), 900, 0),
+                row(5, Some("off"), 0, 0),
+            ],
+        )
+        .unwrap();
+        let totals = summary(&conn, &UsageQuery::default()).unwrap().totals;
+        assert_eq!(totals.cache_known, 3);
+        assert_eq!(totals.cache_known_read, 1800);
+        assert_eq!(totals.cache_known_prompt, 1000 + 500 + 1000);
     }
 }

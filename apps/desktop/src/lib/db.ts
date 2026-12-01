@@ -160,6 +160,15 @@ export interface UsageTotals {
   timed: number;
   timedMs: number;
   timedOutput: number;
+  /**
+   * Responses on a provider that caches prompts, their cache reads and their
+   * whole prompts: the cache hit rate is over these (prompt-cache FR-8).
+   */
+  cacheKnown: number;
+  cacheKnownRead: number;
+  cacheKnownPrompt: number;
+  /** Misses that were neither a first request nor a boundary (prompt-cache FR-9). */
+  cacheMisses: number;
 }
 
 export interface UsageSummary {
@@ -171,7 +180,13 @@ export interface UsageSummary {
    */
   series: (UsageTotals & { bucket: string; providerId: string; modelId: string })[];
   byModel: (UsageTotals & { providerId: string; modelId: string; lastMs: number })[];
-  byChat: (UsageTotals & { chatId: string | null; chatTitle: string | null; lastMs: number })[];
+  byChat: (UsageTotals & {
+    chatId: string | null;
+    chatTitle: string | null;
+    lastMs: number;
+    /** The chat's most common cache miss reason (prompt-cache FR-9). */
+    cacheMissReason?: string | null;
+  })[];
   bySource: (UsageTotals & { source: UsageSource })[];
   /** Plugins' AI use (plugin-ai FR-15), most expensive first. */
   byPlugin?: (UsageTotals & { pluginId: string })[];

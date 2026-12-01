@@ -184,6 +184,11 @@ pub const MIGRATIONS: &[Migration] = &[
         name: "saved",
         sql: include_str!("migrations/0022_saved.sql"),
     },
+    Migration {
+        version: 23,
+        name: "usage_cache",
+        sql: include_str!("migrations/0023_usage_cache.sql"),
+    },
 ];
 
 /// `application_id` stamped on the file ("evo1"), so tools and evo itself can
@@ -763,6 +768,68 @@ mod tests {
             [],
         );
         assert!(refused.is_err(), "unknown sources are refused");
+    }
+
+    // docs/features/prompt-cache/spec.md (FR-6, FR-11; T12): rows from before
+    // the upgrade read as unknown; new rows keep their outcome and reason, and
+    // an outcome outside the list is refused.
+    #[test]
+    fn usage_cache_upgrade_keeps_old_rows_unknown() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("evo.db");
+        let mut connection = Connection::open(&path).unwrap();
+        connection
+            .pragma_update(None, "foreign_keys", "ON")
+            .unwrap();
+        migrate(&mut connection, &path, &MIGRATIONS[..22]).unwrap();
+        connection
+            .execute(
+                "INSERT INTO usage_events (at_ms, source, provider_id, model_id, input) VALUES (1, 'chat', 'p', 'm', 10)",
+                [],
+            )
+            .unwrap();
+        drop(connection);
+        let mut connection = open_at(&path).unwrap();
+        assert_eq!(version(&connection), MIGRATIONS.len() as i64);
+        let old: (Option<String>, Option<String>) = connection
+            .query_row(
+                "SELECT cache_outcome, cache_reason FROM usage_events",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!(old, (None, None));
+        crate::usage::record(
+            &mut connection,
+            &[crate::usage::NewUsage {
+                at_ms: 2,
+                source: "chat".into(),
+                provider_id: "p".into(),
+                model_id: "m".into(),
+                input: 5,
+                prefix_tools: Some("aaaaaaaaaaaaaaaa".into()),
+                cache_outcome: Some("miss".into()),
+                cache_reason: Some("expired".into()),
+                ..Default::default()
+            }],
+        )
+        .unwrap();
+        let new: (String, String, String) = connection
+            .query_row(
+                "SELECT prefix_tools, cache_outcome, cache_reason FROM usage_events WHERE at_ms = 2",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            )
+            .unwrap();
+        assert_eq!(
+            new,
+            ("aaaaaaaaaaaaaaaa".into(), "miss".into(), "expired".into())
+        );
+        let refused = connection.execute(
+            "INSERT INTO usage_events (at_ms, source, provider_id, model_id, cache_outcome) VALUES (3, 'chat', 'p', 'm', 'great')",
+            [],
+        );
+        assert!(refused.is_err(), "unknown outcomes are refused");
     }
 
     // docs/features/session-roles-and-mail/spec.md (FR-1, NFR-1).

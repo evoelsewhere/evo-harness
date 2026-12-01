@@ -5,7 +5,7 @@ import { Button } from "@/components/ui/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Spinner } from "@/components/ui/spinner";
 import type { ModelDescriptor } from "@/engine/protocol";
-import type { UsageEvent, UsageSource, UsageSummary } from "@/lib/db";
+import type { UsageEvent, UsageSource, UsageSummary, UsageTotals } from "@/lib/db";
 import { formatDuration, formatRelative, formatTokens } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { useEngineStore } from "@/stores/engine-store";
@@ -15,12 +15,14 @@ import { BUCKETS, rangeStart, USAGE_RANGES, useUsageStore, type UsageRange } fro
 import { Badge, EmptyNote } from "@/features/customize/customize-parts";
 import {
   alternatives,
+  cacheHitRate,
   DAY_MS,
   efficiency,
   fillSeries,
   findModel,
   hasPrice,
   insights,
+  missReasonText,
   modelKey,
   OTHER,
   OTHER_COLOR,
@@ -217,7 +219,7 @@ function UsageReport({
         <Stat label="Tokens" value={formatTokens(tokensOf(totals))} note={`${formatTokens(totals.input)} in · ${formatTokens(totals.output)} out`} />
         <Stat
           label="From cache"
-          value={prompt ? `${Math.round((totals.cacheRead / prompt) * 100)}%` : "—"}
+          value={cacheShown(totals, prompt)}
           note={`${formatTokens(totals.cacheRead)} read · ${formatTokens(totals.cacheWrite)} written`}
         />
         <Stat label="Saved by cache" value={saved > 0 ? usd(saved) : "—"} note="at today's models.dev input price" />
@@ -293,6 +295,17 @@ function UsageReport({
       <RecentTable recent={recent} models={models} />
     </>
   );
+}
+
+/**
+ * The cache hit rate over responses on caching providers (prompt-cache
+ * FR-8; the store counts history from before the outcome was recorded when
+ * it used the cache); nothing to go on reads "Unknown".
+ */
+function cacheShown(t: UsageTotals, prompt: number): string {
+  const rate = cacheHitRate(t);
+  if (rate !== null) return `${Math.round(rate * 100)}%`;
+  return prompt > 0 ? "Unknown" : "—";
 }
 
 function Stat({ label, value, note }: { label: string; value: string; note: string }) {
@@ -616,6 +629,9 @@ function ChatTable({ summary }: { summary: UsageSummary }) {
               <th className={cn(TH, "text-right")}>Responses</th>
               <th className={cn(TH, "text-right")}>Tokens</th>
               <th className={cn(TH, "text-right")}>Per response</th>
+              <th className={cn(TH, "text-right")} title="Prompt tokens read from the cache, on models that cache">
+                From cache
+              </th>
               <th className={cn(TH, "text-right")}>Last used</th>
               <th className={cn(TH, "text-right")}>Spend</th>
             </tr>
@@ -638,6 +654,12 @@ function ChatTable({ summary }: { summary: UsageSummary }) {
                   <td className={cn(TD, "text-right tabular-nums")}>{c.requests.toLocaleString()}</td>
                   <td className={cn(TD, "text-right tabular-nums")}>{formatTokens(tokensOf(c))}</td>
                   <td className={cn(TD, "text-right tabular-nums")}>{usd(c.requests ? c.costUsd / c.requests : 0)}</td>
+                  <td
+                    className={cn(TD, "text-right tabular-nums text-muted-foreground")}
+                    title={c.cacheMisses ? `${c.cacheMisses} misses, mostly because ${missReasonText(c.cacheMissReason)}` : undefined}
+                  >
+                    {cacheShown(c, promptOf(c))}
+                  </td>
                   <td className={cn(TD, "text-right whitespace-nowrap text-muted-foreground")}>{formatRelative(c.lastMs)}</td>
                   <td className={cn(TD, "text-right font-medium tabular-nums")}>{usd(c.costUsd)}</td>
                 </tr>

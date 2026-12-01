@@ -156,6 +156,7 @@ function emptyTotals(): UsageTotals {
     requests: 0, input: 0, output: 0, cacheRead: 0, cacheWrite: 0, reasoning: 0,
     costInput: 0, costOutput: 0, costCacheRead: 0, costCacheWrite: 0, costUsd: 0,
     errors: 0, costErrors: 0, timed: 0, timedMs: 0, timedOutput: 0,
+    cacheKnown: 0, cacheKnownRead: 0, cacheKnownPrompt: 0, cacheMisses: 0,
   };
 }
 
@@ -279,11 +280,61 @@ export function insights(
     }
   }
 
+  out.push(...cacheMissInsights(summary));
+
   const sub = summary.bySource.filter((s) => s.source !== "chat").reduce((sum, s) => sum + s.costUsd, 0);
   if (t.costUsd > 0 && sub / t.costUsd >= 0.3) {
     out.push({
       tone: "info",
       text: `${pct(sub / t.costUsd)} of spend came from subagents, plugin runs and side questions rather than the chats themselves.`,
+    });
+  }
+  return out;
+}
+
+// ── Prompt cache ───────────────────────────────────────────────────────────
+
+/**
+ * The share of prompt tokens read from the cache, over responses on a
+ * provider that caches prompts; `null` (unknown) without any
+ * (docs/features/prompt-cache/spec.md, FR-8).
+ */
+export function cacheHitRate(t: UsageTotals): number | null {
+  return t.cacheKnown > 0 && t.cacheKnownPrompt > 0 ? t.cacheKnownRead / t.cacheKnownPrompt : null;
+}
+
+/** Why a chat missed the cache, in words (FR-9). */
+export function missReasonText(reason: string | null | undefined): string {
+  switch (reason) {
+    case "expired":
+      return "the cache expired between requests";
+    case "provider":
+      return "the provider did not reuse its cache";
+    case "unexpected:tools":
+      return "the tool list changed mid-chat";
+    case "unexpected:system":
+      return "the system prompt changed mid-chat, often a plugin rewriting it";
+    case "unexpected:model":
+      return "the model changed mid-chat";
+    default:
+      return reason ? `of ${reason}` : "of reasons it did not report";
+  }
+}
+
+/**
+ * Chats on a caching provider that read under half their prompt from the
+ * cache and missed it at least three times for a reason other than a first
+ * request or a boundary (FR-9).
+ */
+export function cacheMissInsights(summary: UsageSummary): Insight[] {
+  const out: Insight[] = [];
+  for (const chat of summary.byChat) {
+    const rate = cacheHitRate(chat);
+    if (rate === null || rate >= 0.5 || chat.cacheMisses < 3) continue;
+    const title = chat.chatTitle ?? (chat.chatId ? "A deleted chat" : "Work outside a chat");
+    out.push({
+      tone: "warn",
+      text: `“${title}” read only ${pct(rate)} of its prompt from the cache, mostly because ${missReasonText(chat.cacheMissReason)} (${chat.cacheMisses} misses).`,
     });
   }
   return out;

@@ -304,6 +304,7 @@ mod tests {
             cost_usd: cost,
             stop_reason: None,
             duration_ms: None,
+            ..Default::default()
         }
     }
 

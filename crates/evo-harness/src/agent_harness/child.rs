@@ -208,6 +208,8 @@ impl AgentHarness {
         let parent_signal = snap.parent_signal;
         let steering_mode = snap.steering_queue.lock().unwrap().mode;
         let follow_up_mode = snap.follow_up_queue.lock().unwrap().mode;
+        // A child's responses are recorded like its parent's (prompt-cache FR-10).
+        let prefix_observer = snap.prefix_observer.clone();
         let mut child = Self::create(AgentHarnessOptions {
             model: snap.model,
             thinking_level: snap.thinking_level,
@@ -236,6 +238,7 @@ impl AgentHarness {
         })
         .await?;
         child.is_child = true;
+        child.inner.lock().unwrap().prefix_observer = prefix_observer;
         child.max_turns = Some(max_turns);
         child.inner.lock().unwrap().execution_scope = Some(execution_scope.clone());
         Ok(ChildHarness {
@@ -286,6 +289,8 @@ impl AgentHarness {
                 serde_json::json!({"childAgent":false,"tools":[]}),
             ),
         );
+        // A child's responses are recorded like its parent's (prompt-cache FR-10).
+        let prefix_observer = snap.prefix_observer.clone();
         let mut child = Self::create(AgentHarnessOptions {
             model: snap.model,
             thinking_level: snap.thinking_level,
@@ -304,6 +309,7 @@ impl AgentHarness {
             ..Default::default()
         }).await?;
         child.is_child = true;
+        child.inner.lock().unwrap().prefix_observer = prefix_observer;
         child.max_turns = Some(1);
         child.inner.lock().unwrap().execution_scope = Some(execution_scope.clone());
         Ok((

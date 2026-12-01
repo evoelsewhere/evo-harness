@@ -20,6 +20,7 @@ pub mod frontmatter;
 pub mod image_budget;
 mod image_tool;
 pub mod messages;
+pub mod prompt_prefix;
 pub mod prompt_templates;
 pub mod result;
 pub mod run_budget;

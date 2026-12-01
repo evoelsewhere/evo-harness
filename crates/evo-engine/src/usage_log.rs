@@ -236,6 +236,9 @@ fn row_for(
     at_ms: i64,
 ) -> NewUsage {
     let usage = &message.usage;
+    // The prompt cache outcome the harness's observer left for this response
+    // (docs/features/prompt-cache/spec.md, FR-6).
+    let cache = crate::prompt_cache::take(message);
     NewUsage {
         at_ms,
         chat_id,
@@ -257,6 +260,11 @@ fn row_for(
             .ok()
             .and_then(|value| value.as_str().map(str::to_owned)),
         duration_ms: duration(message.timestamp, at_ms),
+        prefix_tools: cache.as_ref().map(|c| c.prefix_tools.clone()),
+        prefix_system: cache.as_ref().map(|c| c.prefix_system.clone()),
+        prefix_model: cache.as_ref().map(|c| c.prefix_model.clone()),
+        cache_outcome: cache.as_ref().map(|c| c.outcome.to_owned()),
+        cache_reason: cache.and_then(|c| c.reason),
     }
 }
 

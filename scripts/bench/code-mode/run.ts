@@ -1,12 +1,16 @@
-// Code mode benchmark (docs/features/code-mode/spec.md, SC-1; tasks.md T42).
+// Code mode benchmark (docs/features/code-mode/spec.md, SC-1; tasks.md T42;
+// docs/features/prompt-cache/spec.md, FR-12).
 //
-// Runs each task of `tasks.ts` in a fresh copy of the sample project, once
-// with code mode off and once on, with the real engine in RPC mode and the
-// approval mode `auto`, and reports model turns, input tokens, cost and
-// whether the task was done. It uses the person's configured model and
-// credentials (`~/.evo/agent`), so it spends real tokens: run it on purpose.
+// Runs each task of `tasks.ts` in a fresh copy of the sample project, with
+// code mode off and on (`--runs` times each, 3 by default), with the real
+// engine in RPC mode and the approval mode `auto`, and reports per arm the
+// cost as charged (fresh input, cache reads and writes and output at their
+// prices), the cache hit rate, model turns and tasks solved. It uses the
+// person's configured model and credentials (`~/.evo/agent`), so it spends
+// real tokens: run it on purpose.
 //
-//   bun scripts/bench/code-mode/run.ts [--set a|b] [--provider p] [--model m] [--only id,id] [--out report.json]
+//   bun scripts/bench/code-mode/run.ts [--set a|b] [--provider p] [--model m] [--only id,id]
+//       [--runs n] [--arms off,on] [--out report.json]
 //
 // EVO_ENGINE_BIN overrides the engine (default: target/debug/evo-engine).
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -20,8 +24,11 @@ interface Run {
   codeMode: boolean;
   passed: boolean;
   turns: number;
+  /** Which repeat of the task this is (0-based). */
+  repeat: number;
   input: number;
   cacheRead: number;
+  cacheWrite: number;
   output: number;
   costUsd: number;
   ms: number;
@@ -44,6 +51,10 @@ const engine = process.env.EVO_ENGINE_BIN ?? join(repo, "target", "debug", proce
 const only = flag("--only")?.split(",");
 /** `--set b`: the multi-step tasks of `tasks-b.ts`; set A (`tasks.ts`) by default. */
 const set = flag("--set") === "b" ? "b" : "a";
+/** Repeats per task and arm (prompt-cache FR-12: at least 3). */
+const repeats = Math.max(1, Number(flag("--runs") ?? 3));
+/** `--arms off` or `--arms on` runs one arm only (to compare engine builds). */
+const arms = (flag("--arms") ?? "off,on").split(",").map((arm) => arm.trim() === "on");
 const modelArgs = [...(flag("--provider") ? ["--provider", flag("--provider")!] : []), ...(flag("--model") ? ["--model", flag("--model")!] : [])];
 const TIMEOUT_MS = 15 * 60 * 1000;
 
@@ -53,11 +64,11 @@ const textOf = (message: any): string =>
     .map((part: any) => part.text)
     .join("\n");
 
-async function runTask(task: Task, codeMode: boolean): Promise<Run> {
+async function runTask(task: Task, codeMode: boolean, repeat: number): Promise<Run> {
   const dir = mkdtempSync(join(tmpdir(), `evo-bench-${task.id}-`));
   (set === "b" ? writeProjectB : writeProject)(dir);
   const started = Date.now();
-  const run: Run = { task: task.id, codeMode, passed: false, turns: 0, input: 0, cacheRead: 0, output: 0, costUsd: 0, ms: 0, codeRuns: 0, tools: [], programs: [] };
+  const run: Run = { task: task.id, codeMode, repeat, passed: false, turns: 0, input: 0, cacheRead: 0, cacheWrite: 0, output: 0, costUsd: 0, ms: 0, codeRuns: 0, tools: [], programs: [] };
   const child = Bun.spawn(
     [engine, "--mode", "rpc", "--no-session", "--approval-mode", "auto", ...(codeMode ? ["--code-mode"] : []), ...modelArgs],
     { cwd: dir, stdin: "pipe", stdout: "pipe", stderr: "ignore" },
@@ -96,6 +107,7 @@ async function runTask(task: Task, codeMode: boolean): Promise<Run> {
           const turn = message.turn ?? {};
           run.input = Number(turn.input ?? 0);
           run.cacheRead = Number(turn.cacheRead ?? 0);
+          run.cacheWrite = Number(turn.cacheWrite ?? 0);
           run.output = Number(turn.output ?? 0);
           run.costUsd = Number(turn.costUsd ?? 0);
           if (turn.model) run.model = `${turn.provider ?? ""}/${turn.model}`;
@@ -126,34 +138,54 @@ async function runTask(task: Task, codeMode: boolean): Promise<Run> {
 
 const tasks = (set === "b" ? TASKS_B : TASKS).filter((task) => !only || only.includes(task.id));
 const runs: Run[] = [];
-for (const task of tasks) {
-  for (const codeMode of [false, true]) {
-    const run = await runTask(task, codeMode);
-    runs.push(run);
-    console.log(
-      `${task.id.padEnd(20)} ${codeMode ? "on " : "off"}  ${run.passed ? "pass" : "FAIL"}  turns ${run.turns}  input ${run.input}  cached ${run.cacheRead}  $${run.costUsd.toFixed(4)}  ${(run.ms / 1000).toFixed(1)} s${run.codeRuns ? `  run_code ×${run.codeRuns}` : ""}${run.error ? `  error: ${run.error}` : ""}
+for (let repeat = 0; repeat < repeats; repeat++) {
+  for (const task of tasks) {
+    for (const codeMode of arms) {
+      const run = await runTask(task, codeMode, repeat);
+      runs.push(run);
+      console.log(
+        `#${repeat + 1} ${task.id.padEnd(20)} ${codeMode ? "on " : "off"}  ${run.passed ? "pass" : "FAIL"}  turns ${run.turns}  input ${run.input}  cache read ${run.cacheRead}  write ${run.cacheWrite}  $${run.costUsd.toFixed(4)}  ${(run.ms / 1000).toFixed(1)} s${run.codeRuns ? `  run_code ×${run.codeRuns}` : ""}${run.error ? `  error: ${run.error}` : ""}
     tools: ${run.tools.join(" ") || "-"}`,
-    );
+      );
+    }
   }
 }
 
+/** One arm's sums. The cache hit rate is cache reads over the whole prompt. */
 const total = (on: boolean) => {
   const set = runs.filter((run) => run.codeMode === on);
+  const prompt = set.reduce((sum, run) => sum + run.input + run.cacheRead + run.cacheWrite, 0);
+  const cacheRead = set.reduce((sum, run) => sum + run.cacheRead, 0);
   return {
+    runs: set.length,
     passed: set.filter((run) => run.passed).length,
     turns: set.reduce((sum, run) => sum + run.turns, 0),
-    input: set.reduce((sum, run) => sum + run.input + run.cacheRead, 0),
+    input: set.reduce((sum, run) => sum + run.input, 0),
+    cacheRead,
+    cacheWrite: set.reduce((sum, run) => sum + run.cacheWrite, 0),
+    prompt,
+    cacheHit: prompt > 0 ? cacheRead / prompt : 0,
     costUsd: set.reduce((sum, run) => sum + run.costUsd, 0),
+    ms: set.reduce((sum, run) => sum + run.ms, 0),
   };
 };
 const off = total(false);
 const on = total(true);
 const less = (a: number, b: number) => (a > 0 ? `${Math.round((1 - b / a) * 100)}%` : "n/a");
+const line = (name: string, t: ReturnType<typeof total>) =>
+  `${name}: ${t.passed}/${t.runs} passed, ${t.turns} turns, $${t.costUsd.toFixed(4)} charged, cache hit ${Math.round(t.cacheHit * 100)}% (${t.cacheRead} read · ${t.cacheWrite} written · ${t.input} fresh), ${(t.ms / 1000).toFixed(0)} s`;
 console.log("");
-console.log(`off: ${off.passed}/${tasks.length} passed, ${off.turns} turns, ${off.input} input tokens, $${off.costUsd.toFixed(4)}`);
-console.log(`on:  ${on.passed}/${tasks.length} passed, ${on.turns} turns, ${on.input} input tokens, $${on.costUsd.toFixed(4)}`);
-console.log(`code mode: ${less(off.turns, on.turns)} fewer turns, ${less(off.input, on.input)} fewer input tokens (target, set B: at least 10% fewer turns, no more input tokens, same or more passed)`);
+if (arms.includes(false)) console.log(line("off", off));
+if (arms.includes(true)) console.log(line("on ", on));
+if (arms.includes(false) && arms.includes(true)) {
+  // Code mode SC-1 (revised 2026-11-30): cost on <= cost off, at least 10%
+  // fewer turns, at least as many tasks solved.
+  const met = on.costUsd <= off.costUsd && on.turns <= off.turns * 0.9 && on.passed >= off.passed;
+  console.log(
+    `code mode: ${less(off.turns, on.turns)} fewer turns, ${less(off.costUsd, on.costUsd)} lower charged cost, cache hit ${Math.round(off.cacheHit * 100)}% off vs ${Math.round(on.cacheHit * 100)}% on — SC-1 ${met ? "met" : "not met"} (no higher cost, at least 10% fewer turns, as many solved)`,
+  );
+}
 const out = flag("--out");
 const models = [...new Set(runs.map((run) => run.model).filter(Boolean))];
 console.log(`model: ${models.join(", ") || "unknown"}`);
-if (out) writeFileSync(out, JSON.stringify({ engine, model: modelArgs, models, runs, off, on }, null, 2));
+if (out) writeFileSync(out, JSON.stringify({ engine, model: modelArgs, models, repeats, runs, off, on }, null, 2));

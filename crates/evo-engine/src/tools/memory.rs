@@ -458,6 +458,14 @@ impl AgentTool for MemoryTool {
         _on_update: Arc<dyn Fn(ToolResultPartial) + Send + Sync>,
     ) -> Result<AgentToolResult, AgentError> {
         let (text, details) = self.run(&params).map_err(AgentError::Validation)?;
+        if matches!(
+            details.get("action").and_then(Value::as_str),
+            Some("saved" | "updated" | "deleted")
+        ) {
+            // The agent knows: no prompt update note for its own change
+            // (docs/features/prompt-cache/spec.md, A-7).
+            crate::prompt_cache::memory_changed_by_chat();
+        }
         Ok(AgentToolResult {
             content: vec![TextContentOrImage::text(text)],
             details,

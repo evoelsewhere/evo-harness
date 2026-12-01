@@ -4052,6 +4052,9 @@ async fn rpc_configure_external_tools(
     }
     let mut definitions: Vec<ExternalToolDefinition> =
         serde_json::from_value(msg["tools"].clone()).map_err(|e| e.to_string())?;
+    // A stable order, whatever order the app sends them in, so the prompt
+    // prefix does not change with it (docs/features/prompt-cache/spec.md, FR-5).
+    definitions.sort_by(|a, b| a.name.cmp(&b.name));
     // A session's role narrows the app's tools too (session_roles.rs, FR-1).
     definitions.retain(|def| crate::session_roles::allows_external(&def.name));
     let mut registry = harness.get_tools().await.map_err(|e| e.to_string())?;
@@ -4075,7 +4078,11 @@ async fn rpc_configure_external_tools(
             .map(|def| HarnessTool::new(create_external_tool(def, backend.clone()))),
     );
     harness
-        .set_tools(registry, Some(active.clone()))
+        .set_tools_for(
+            registry,
+            Some(active.clone()),
+            evo_harness::prompt_prefix::PrefixChange::AppTools,
+        )
         .await
         .map_err(|e| e.to_string())?;
     *old_names = names.clone();
