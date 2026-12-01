@@ -30,7 +30,7 @@ Inspect and act in the same program: read inside it and decide in code instead o
 samples to look at first. Example: const changed = []; for (const f of await files(\"src\", \
 \".js\")) { const t = await read(f); if (t.includes(\"old\")) { await edit(f, \"old\", \"new\"); \
 changed.push(f); } } return { changed, check: await $`sh scripts/check.sh`.nothrow() };
-Calls are checked like direct calls (approvals, hooks, sandbox). Limits: 10 min, 128 calls.";
+Calls are checked like direct calls (approvals, hooks, sandbox). Time limit: 10 min.";
 
 /// Nesting past this depth is `unknown`; it also ends `$ref` cycles.
 const MAX_DEPTH: usize = 6;

@@ -38,8 +38,10 @@ pub struct Limits {
     pub memory_bytes: usize,
     /// Running time, not counting time [`Program::paused`] reports.
     pub time: Duration,
-    /// Tool calls one program may start.
-    pub max_calls: usize,
+    /// Tool calls one program may start; `None` is no cap (the default: a
+    /// program that reads every file of a large folder needs more than any
+    /// fixed number, and time and memory still bound it).
+    pub max_calls: Option<usize>,
 }
 
 impl Default for Limits {
@@ -47,7 +49,7 @@ impl Default for Limits {
         Self {
             memory_bytes: 64 * 1024 * 1024,
             time: Duration::from_secs(10 * 60),
-            max_calls: 128,
+            max_calls: None,
         }
     }
 }
@@ -88,7 +90,7 @@ impl Limit {
             ),
             Limit::Calls => format!(
                 "The program reached the limit of {} tool calls.",
-                limits.max_calls
+                limits.max_calls.unwrap_or(usize::MAX)
             ),
             Limit::Cancelled => "The program was stopped.".into(),
         }
@@ -300,7 +302,7 @@ fn install_host<'js>(
             let args: Json = serde_json::from_str(&args)
                 .map_err(|e| Exception::throw_type(&ctx, &format!("arguments: {e}")))?;
             let mut state = call_shared.borrow_mut();
-            if state.calls >= max_calls {
+            if let Some(max_calls) = max_calls.filter(|max| state.calls >= *max) {
                 state.limit.get_or_insert(Limit::Calls);
                 return Err(Exception::throw_range(
                     &ctx,

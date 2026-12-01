@@ -434,7 +434,7 @@ async fn the_call_cap_ends_the_run() {
     let result = run_with(
         "for (let i = 0; i < 10; i++) await tools.echo({ value: String(i) });",
         runtime::Limits {
-            max_calls: 3,
+            max_calls: Some(3),
             ..Default::default()
         },
         fakes(),
@@ -446,6 +446,18 @@ async fn the_call_cap_ends_the_run() {
     let d = details(&result);
     assert_eq!(d["limit"], "calls");
     assert_eq!(d["calls"].as_array().unwrap().len(), 3);
+}
+
+// FR-13: by default a program has no call cap (a folder of 200 files is
+// read in one program).
+#[tokio::test]
+async fn a_program_has_no_call_cap_by_default() {
+    let result = run(
+        "let n = 0; for (let i = 0; i < 200; i++) { await tools.echo({ value: String(i) }); n++; } n",
+    )
+    .await;
+    assert!(!result.is_error, "{}", text(&result));
+    assert_eq!(details(&result)["result"], 200);
 }
 
 // FR-13: the result is cut to the usual limit.

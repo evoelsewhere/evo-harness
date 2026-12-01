@@ -261,6 +261,11 @@ UI: **Settings → Experimental → Code mode**.
 
 ## 5. As-built notes
 
+- 2026-12-01 — FR-13: no call cap. `runtime::Limits::max_calls` is an
+  `Option` (`None` by default; tests still set a cap), and the tool program
+  capability gains `set_start_limit`, which `run_code` raises to no limit.
+  The start budget is shared by a program's invocation tree, so a plugin
+  tool called from code shares it; JSON callers (plugins) keep 128.
 - 2026-11-22 — Phase 1 (refactors) implemented first, at the owner's
   request, before the interpreter (T1–T9).
   - The hook output path is split into pure functions
@@ -365,7 +370,7 @@ UI: **Settings → Experimental → Code mode**.
   the notices, and rejects with a `ToolError` for a line over the page
   limit or a file over 64 pages. A call with `offset` or `limit` is one call,
   as the tool answers. `.nothrow()` reports `truncated` from the same
-  `details`. Each page is one call against the 128-call cap (FR-13).
+  `details`. Each page is one call (FR-13).
 - 2026-11-23 — Typed declarations (FR-18, T44). `declarations.rs` turns
   each callable tool's JSON Schema into a method of one
   `declare const tools: { ... }` block in the `run_code` description, in a

@@ -227,7 +227,7 @@ fn runaway_memory_stops_at_the_memory_limit() {
 fn the_call_cap_stops_the_program() {
     let setup = Run {
         limits: Limits {
-            max_calls: 3,
+            max_calls: Some(3),
             ..Limits::default()
         },
         ..Default::default()

@@ -456,6 +456,30 @@ async fn total_starts_budget_and_argument_bounds() {
     .await;
 }
 
+// docs/features/code-mode/spec.md FR-13: a trusted host lifts the start
+// budget; JSON callers keep 128.
+#[tokio::test]
+async fn a_host_can_lift_the_start_budget() {
+    run(
+        Arc::new(|p| {
+            Box::pin(async move {
+                p.set_start_limit(usize::MAX);
+                for _ in 0..200 {
+                    let id = start(&p).await;
+                    assert_eq!(poll(&p, &id).await["status"], "done");
+                    p.handle(json!({"op":"dispose", "requestId":id}))
+                        .await
+                        .unwrap();
+                }
+            })
+        }),
+        common::base_config(),
+        Arc::new(AtomicUsize::new(0)),
+        0,
+    )
+    .await;
+}
+
 #[tokio::test]
 async fn parallel_program_admission_fails_closed() {
     run_tools(

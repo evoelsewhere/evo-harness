@@ -39,6 +39,8 @@ pub enum ToolProgramContentPart {
 }
 
 const MAX_BYTES: usize = 1024 * 1024;
+/// Starts one invocation tree may make unless its host raises the limit.
+const DEFAULT_START_LIMIT: usize = 128;
 /// The per-call `timeoutMs` cap for JSON callers (plugins). Only native code
 /// can raise it ([`ToolProgram::set_timeout_limit_ms`]).
 const TIMEOUT_LIMIT_MS: u64 = 120_000;
@@ -88,6 +90,9 @@ pub struct ToolProgram {
     child_scope: Option<Arc<crate::tool_execution_scope::ToolExecutionScope>>,
     observer: Option<Arc<dyn ToolProgramObserver>>,
     starts: Arc<AtomicUsize>,
+    /// The most starts the invocation tree may make: 128 for JSON callers
+    /// (plugins), raised by a trusted host ([`ToolProgram::set_start_limit`]).
+    start_limit: Arc<AtomicUsize>,
     state: Mutex<State>,
     serial: RwLock<()>,
     active: Arc<Semaphore>,
@@ -179,6 +184,10 @@ impl ToolProgram {
                 .as_ref()
                 .map(|p| p.starts.clone())
                 .unwrap_or_default(),
+            start_limit: previous
+                .as_ref()
+                .map(|p| p.start_limit.clone())
+                .unwrap_or_else(|| Arc::new(AtomicUsize::new(DEFAULT_START_LIMIT))),
             tree_active: previous
                 .as_ref()
                 .map(|p| p.tree_active.clone())
@@ -232,6 +241,13 @@ impl ToolProgram {
     /// the 120 s cap.
     pub fn set_timeout_limit_ms(&self, max: u64) {
         self.timeout_limit.store(max.max(1), Ordering::SeqCst);
+    }
+    /// Raise (or lower) how many calls the invocation tree may start. A
+    /// trusted host such as the code tool passes `usize::MAX` for no cap
+    /// (docs/features/code-mode/spec.md, FR-13); plugins keep 128. Nested
+    /// programs share the limit with the tree they run in.
+    pub fn set_start_limit(&self, max: usize) {
+        self.start_limit.store(max.max(1), Ordering::SeqCst);
     }
     /// End the program for `reason` (the person's "Stop code", FR-11, FR-14):
     /// no new starts, active children cancelled, finished results kept. Unlike
@@ -415,11 +431,12 @@ impl ToolProgram {
                     if state.requests.len() >= 16 {
                         return Err("ToolProgram retained/active request limit exceeded".into());
                     }
+                    let start_limit = self.start_limit.load(Ordering::SeqCst);
                     #[allow(deprecated)] // Keep the workspace Rust 1.88 MSRV.
                     let previous = self
                         .starts
                         .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |n| {
-                            (n < 128).then_some(n + 1)
+                            (n < start_limit).then_some(n + 1)
                         })
                         .map_err(|_| "ToolProgram start budget exceeded")?;
                     ordinal = previous + 1;

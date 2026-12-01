@@ -158,6 +158,7 @@ const CALL_TIMEOUT_MS: u64 = 24 * 60 * 60 * 1000;
 async fn run_program(program: &Arc<ToolProgram>, code: String, limits: runtime::Limits) -> Run {
     let timeout_ms = CALL_TIMEOUT_MS;
     program.set_timeout_limit_ms(timeout_ms);
+    program.set_start_limit(limits.max_calls.unwrap_or(usize::MAX));
     let prelude = format!(
         "globalThis.__evo_catalog = JSON.parse({});\n{PRELUDE}",
         serde_json::to_string(&catalog(program).await.to_string()).unwrap_or_default()

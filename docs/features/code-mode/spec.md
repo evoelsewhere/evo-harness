@@ -5,10 +5,10 @@
 | Status | In progress |
 | Area | engine, protocol, desktop UI, hooks |
 | Created | 2026-11-22 |
-| Updated | 2026-11-23 |
+| Updated | 2026-11-30 |
 | Plan | [plan.md](plan.md) |
 | Tasks | [tasks.md](tasks.md) |
-| Related | [ADR 0025](../../architecture/decisions/0025-model-written-code-runs-in-an-embedded-interpreter.md), [Approval modes](../approval-modes/spec.md), [Agent tools by layer](../agent-tools-layers/spec.md), [Customize: hooks](../customize-skills-plugins-connectors/spec.md), [Source control: turn checkpoints](../source-control/spec.md), [Subagents and nested sessions](../subagents-and-nested-sessions/spec.md) |
+| Related | [ADR 0025](../../architecture/decisions/0025-model-written-code-runs-in-an-embedded-interpreter.md), [Approval modes](../approval-modes/spec.md), [Agent tools by layer](../agent-tools-layers/spec.md), [Customize: hooks](../customize-skills-plugins-connectors/spec.md), [Source control: turn checkpoints](../source-control/spec.md), [Subagents and nested sessions](../subagents-and-nested-sessions/spec.md), [Prompt cache](../prompt-cache/spec.md) |
 
 ## 1. Summary
 
@@ -223,7 +223,7 @@ Acceptance scenarios:
 | FR-10 | Every call from a program passes the same checks as a direct call, in the same order and under the tool's own name: read-only guard, self-kill guard, `PreToolUse` hooks, plugin handlers, approval mode (classified with the call's real arguments), chat grants, turn checkpoints. Shell commands keep the sandbox settings. Connector tools keep the app's connector permissions. | Test matrix: for each mode and each check, a call from code gives the same outcome as the same direct call. |
 | FR-11 | A prompt for a call from code looks like the prompt for the direct call, labelled **From code**, with the options Allow, Allow <kind> for this chat, **Deny this call** and **Stop code** (Esc). Deny this call fails only that call with the usual declined message. Stop code ends the program, keeps the effects of finished calls and tells the agent which calls ran. Time spent waiting on a prompt does not count toward the time limit. | Deny one edit: the program continues and the next edit runs. Esc: the program stops and the result lists the finished calls. |
 | FR-12 | A program can call every tool of the chat except `run_code`, `ask_user`, browser page tools, computer app control tools, agent terminal tools, and session and subagent tools. `tools.list()` leaves these out, and calling one fails with "<name> cannot be called from code". | Calling `ask_user` from code fails with that message. |
-| FR-13 | Limits per run: 10 minutes of running time, 128 tool calls, 64 MB of program memory. A shell command from code follows the shell tool's own timeout, not a shorter one. The result given to the agent is cut to the usual tool output limit, with a note. Reaching a limit stops the program with an error that names the limit. | One test per limit; a 5-minute `npm test` from code completes. |
+| FR-13 | Limits per run: 10 minutes of running time and 64 MB of program memory. There is no cap on the number of tool calls; time, memory, Stop code and the approvals bound a program (6.2, 2026-12-01). A shell command from code follows the shell tool's own timeout, not a shorter one. The result given to the agent is cut to the usual tool output limit, with a note. Reaching a limit stops the program with an error that names the limit. | One test per limit; a program making 200 calls completes; a 5-minute `npm test` from code completes. |
 | FR-14 | Stopping the turn stops the program and cancels its in-flight calls. Nothing it started keeps running after the turn ends. | Stop during a program running `sleep 60`; the command is gone and the turn ends. |
 | FR-15 | The transcript shows each `run_code` call as one collapsible **Code** row: description, status (running, done, failed, stopped, interrupted), duration and number of calls. Expanded, it shows the code and each call as its usual tool card, in start order. The row looks the same after the chat is reloaded or the app restarts. | Reload a chat with a finished program; the row and its cards match. |
 | FR-16 | Edits made from code are part of the turn's checkpoint, and **Revert this turn** reverts them. | Program edits two files; Revert this turn restores both. |
@@ -246,10 +246,13 @@ Acceptance scenarios:
 
 ## 5. Success criteria
 
-- SC-1 On a fixed set of multi-step coding tasks (benchmark set B), chats
-  with code mode on need at least 10% fewer model turns and no more input
-  tokens than with it off, and solve at least as many tasks (6.2, Q5 and
-  its revision).
+- SC-1 On a fixed set of multi-step coding tasks (benchmark set B), run at
+  least three times per task and arm with one fixed model, chats with code
+  mode on cost no more as charged (fresh input, cache reads, cache writes
+  and output at their prices) than with it off, need at least 10% fewer
+  model turns, and solve at least as many tasks. The report also gives each
+  arm's cache hit rate (6.2, Q5 and its revisions;
+  [prompt cache FR-12](../prompt-cache/spec.md)).
 - SC-2 No call from code runs without the approval, hook or guard decision
   it would have had as a direct call. The FR-10 matrix shows zero
   differences.
@@ -301,6 +304,17 @@ n/a — none open. All five questions were answered on 2026-11-22
   input tokens and at least as many tasks solved, on set B (SC-1). The value
   of code mode is control (each call approved, Stop code), not mainly
   savings.
+- 2026-11-30 — Q5 revised again: input plus cache reads counts a cached
+  token like a fresh one, which overstates both savings and costs. → A
+  (owner): SC-1 is judged on charged cost instead of input tokens, with
+  turns and tasks solved kept, over at least three runs per task, and the
+  cache hit rate reported (SC-1; [prompt cache](../prompt-cache/spec.md)
+  FR-12).
+- 2026-12-01 — Q: Keep the cap of 128 tool calls per program? A real
+  analysis of a mail folder stopped at its 128th `read`. → A (owner): No
+  cap on calls. Time (10 minutes), memory, Stop code and the approvals
+  still bound a program, and the transcript keeps a bounded copy of the
+  calls (FR-13).
 
 ## 7. History
 
@@ -338,3 +352,8 @@ n/a — none open. All five questions were answered on 2026-11-22
   one-sentence doc comments, so a program's API reads like a typed library
   instead of field names only. Each doc is cut to its first sentence to keep
   the cost per request bounded (plan section 5).
+- 2026-11-30 — SC-1 judged on charged cost and cache hit rate over at least
+  three runs, instead of input plus cache reads (6.2). The 2026-11-22 result
+  was measured against the earlier target and is to be measured again.
+- 2026-12-01 — FR-13: no cap on tool calls per program (6.2). Plugins that
+  use the tool program capability keep their 128-start budget.
