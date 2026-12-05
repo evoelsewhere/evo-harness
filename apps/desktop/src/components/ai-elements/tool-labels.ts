@@ -375,27 +375,78 @@ export interface ToolHeader {
   fileVerb?: string;
   /** An edit's diff. */
   diff?: ReturnType<typeof parseDiff>;
+  /** The connector a connector call uses, for its app's logo. */
+  connector?: ConnectorCall;
 }
 
 /** A service's name from its toolkit slug (`gmail` → `Gmail`). */
 const serviceName = (toolkit: string) => toolkit.charAt(0).toUpperCase() + toolkit.slice(1);
 
 /**
+ * The app name people know a connector by (`official_github` → "GitHub"), from
+ * the server part of a tool's name and, for a Connected apps call, its
+ * service's toolkit; `undefined` keeps the server's own name.
+ */
+export type AppNamer = (server: string, toolkit?: string) => string | undefined;
+
+/** A connector tool call: its server, tool and arguments, and for a Connected apps call the service it runs. */
+export interface ConnectorCall {
+  server: string;
+  tool: string;
+  args: unknown;
+  /** The Connected apps tool it runs (`GMAIL_SEND_EMAIL`). */
+  slug?: string;
+  /** That tool's service (`gmail`). */
+  toolkit?: string;
+}
+
+/**
+ * The connector a call uses, read from the arguments still streaming too, so
+ * the row names the app while the model writes the call. `undefined` until the
+ * tool's full name is known (`mcp_call_tool` names it in its arguments).
+ */
+export function connectorCall(part: ToolPart): ConnectorCall | undefined {
+  const parsed = (part.args && typeof part.args === "object" ? part.args : undefined) as Record<string, any> | undefined;
+  const viaSearch = part.name === "mcp_call_tool";
+  const name = viaSearch ? String(parsed?.name ?? partialField(part.argsText ?? "", "name") ?? "") : part.name;
+  const [prefix, server = "", ...rest] = name.split("__");
+  // A name still streaming ("mcp__git") is not the server's yet.
+  if (prefix !== "mcp" || !server || !rest.length) return undefined;
+  const tool = rest.join("__");
+  const args = viaSearch ? parsed?.arguments : part.args;
+  if (server !== "connected_apps") return { server, tool, args };
+  const a = (args && typeof args === "object" ? args : {}) as Record<string, any>;
+  let slug: string | undefined;
+  let toolkit: string | undefined;
+  if (tool === "COMPOSIO_MULTI_EXECUTE_TOOL") {
+    const first = Array.isArray(a.tools) ? a.tools[0] : undefined;
+    slug = first?.tool_slug ? String(first.tool_slug) : partialField(part.argsText ?? "", "tool_slug");
+    // Its prefix names the service once the model wrote past it ("GMAIL_").
+    if (slug && slug.includes("_")) toolkit = slug.split("_")[0].toLowerCase();
+  } else if (tool === "COMPOSIO_MANAGE_CONNECTIONS" && Array.isArray(a.toolkits) && a.toolkits.length === 1) {
+    toolkit = String(a.toolkits[0]).toLowerCase();
+  }
+  return { server, tool, args, slug, toolkit };
+}
+
+/**
  * A Connected apps call in one line (docs/features/connected-apps/spec.md,
  * FR-19): "Called Gmail · GMAIL_SEND_EMAIL (work)" for the app tools it runs,
- * the meta-tool's own words otherwise.
+ * the meta-tool's own words otherwise. `slug`: the tool it runs, while its
+ * arguments still stream.
  */
-export function connectedAppLabel(tool: string, args: unknown, phase: ToolPart["phase"]): string {
+export function connectedAppLabel(tool: string, args: unknown, phase: ToolPart["phase"], appName?: AppNamer, slug?: string): string {
   const verb = phase === "error" ? "Failed" : verbs.mcp[phase];
   const a = (args && typeof args === "object" ? args : {}) as Record<string, any>;
   if (tool === "COMPOSIO_MULTI_EXECUTE_TOOL") {
     const tools: Record<string, any>[] = Array.isArray(a.tools) ? a.tools : [];
-    const first = tools[0];
-    if (!first?.tool_slug) return `${verb} connected apps`;
-    const slug = String(first.tool_slug);
+    const first = tools[0] ?? (slug ? { tool_slug: slug } : undefined);
+    if (!first?.tool_slug || (!tools.length && !slug?.includes("_"))) return `${verb} connected apps`;
+    const toolSlug = String(first.tool_slug);
+    const toolkit = toolSlug.split("_")[0].toLowerCase();
     const account = first.account ?? first.connected_account_id ?? first.alias;
     const more = tools.length > 1 ? ` +${tools.length - 1}` : "";
-    return `${verb} ${serviceName(slug.split("_")[0].toLowerCase())} · ${slug}${account ? ` (${String(account)})` : ""}${more}`;
+    return `${verb} ${appName?.("connected_apps", toolkit) ?? serviceName(toolkit)} · ${toolSlug}${account ? ` (${String(account)})` : ""}${more}`;
   }
   if (tool === "COMPOSIO_SEARCH_TOOLS") {
     const queries: Record<string, any>[] = Array.isArray(a.queries) ? a.queries : [];
@@ -405,13 +456,17 @@ export function connectedAppLabel(tool: string, args: unknown, phase: ToolPart["
   }
   if (tool === "COMPOSIO_MANAGE_CONNECTIONS") {
     const toolkits = Array.isArray(a.toolkits) ? a.toolkits.map(String) : [];
-    return `${phase === "done" ? "Asked to connect" : "Asking to connect"}${toolkits.length ? ` · ${toolkits.map(serviceName).join(", ")}` : ""}`;
+    return `${phase === "done" ? "Asked to connect" : "Asking to connect"}${toolkits.length ? ` · ${toolkits.map((t) => appName?.("connected_apps", t.toLowerCase()) ?? serviceName(t)).join(", ")}` : ""}`;
   }
   return `${verb} connected apps · ${tool.replace(/^COMPOSIO_/, "").toLowerCase().replace(/_/g, " ")}`;
 }
 
-/** The line of a tool call; `streaming`: its turn is still running. */
-export function toolHeader(part: ToolPart, streaming: boolean): ToolHeader {
+/**
+ * The line of a tool call; `streaming`: its turn is still running. `appName`
+ * names a connector's app (FR-19 of connected-apps); without it a connector
+ * reads by its server's name.
+ */
+export function toolHeader(part: ToolPart, streaming: boolean, appName?: AppNamer): ToolHeader {
   const kind = toolKind(part.name);
   const about = subject(part);
   // A call that never finished while the turn is over was interrupted; one
@@ -472,12 +527,12 @@ export function toolHeader(part: ToolPart, streaming: boolean): ToolHeader {
         }`
       : kind === "mcp"
       ? (() => {
+          const verb = phase === "error" ? "Failed" : verbs.mcp[phase];
           // `mcp_call_tool` runs the tool named in its arguments.
-          const name = part.name === "mcp_call_tool" ? String((part.args as any)?.name ?? "") : part.name;
-          const args = part.name === "mcp_call_tool" ? (part.args as any)?.arguments : part.args;
-          const [, server = "", ...rest] = name.split("__");
-          if (server === "connected_apps") return connectedAppLabel(rest.join("__"), args, phase);
-          return `${phase === "error" ? "Failed" : verbs.mcp[phase]} ${server} · ${rest.join("__")}`;
+          const call = connectorCall(part);
+          if (!call) return `${verb} a connector`;
+          if (call.server === "connected_apps") return connectedAppLabel(call.tool, call.args, phase, appName, call.slug);
+          return `${verb} ${appName?.(call.server) ?? call.server} · ${call.tool}`;
         })()
       : part.name.startsWith("terminal_")
       ? terminalLabel(part, phase)
@@ -504,5 +559,6 @@ export function toolHeader(part: ToolPart, streaming: boolean): ToolHeader {
         : verbs[kind][phase]
       : undefined;
   const diff = kind === "edit" && typeof part.details?.diff === "string" ? parseDiff(part.details.diff) : undefined;
-  return { kind, about, phase, stopped, live, failed, child, label: shownLabel, fileVerb, diff };
+  const connector = kind === "mcp" ? connectorCall(part) : undefined;
+  return { kind, about, phase, stopped, live, failed, child, label: shownLabel, fileVerb, diff, connector };
 }

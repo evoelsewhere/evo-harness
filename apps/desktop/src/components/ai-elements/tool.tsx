@@ -42,9 +42,12 @@ import { SentFiles } from "./sent-files";
 import { WidgetFrame } from "@/components/widget-frame";
 import { PluginCard } from "@/features/plugin-ui";
 import { type Kind } from "./tool-kinds";
-import { activity, skillBody, subject, toolHeader, toolKind, touchedLine, webPageBody, widgetLoading, type parseDiff } from "./tool-labels";
+import { activity, skillBody, subject, toolHeader, toolKind, touchedLine, webPageBody, widgetLoading, type AppNamer, type parseDiff } from "./tool-labels";
 
 export { activity, toolKind };
+import { ServiceTile } from "@/features/connected-apps";
+import { connectorApp, type ConnectorApp } from "@/lib/connected-apps";
+import { useConnectedAppsStore } from "@/stores/connected-apps-store";
 import { useEngineStore } from "@/stores/engine-store";
 import { useSessionStore } from "@/stores/session-store";
 
@@ -77,6 +80,35 @@ const icons: Record<Kind, React.ComponentType<{ className?: string }>> = {
   other: WrenchIcon,
 };
 
+
+let appsAsked = false;
+
+/**
+ * The app behind a connector's tools — its name and logo — from the services
+ * Evo knows (built-in connectors, official servers, Connected apps), asked for
+ * once the first connector call shows (docs/features/connected-apps/spec.md, FR-19).
+ */
+function useConnectorApp(): (server: string, toolkit?: string) => ConnectorApp | undefined {
+  const builtins = useConnectedAppsStore((s) => s.builtins);
+  const providers = useConnectedAppsStore((s) => s.providers);
+  const toolkits = useConnectedAppsStore((s) => s.toolkits);
+  return React.useCallback(
+    (server: string, toolkit?: string) => {
+      if (!appsAsked && !useConnectedAppsStore.getState().loaded) {
+        appsAsked = true;
+        queueMicrotask(() => void useConnectedAppsStore.getState().load());
+      }
+      return connectorApp(server, toolkit, { builtins, providers, toolkits });
+    },
+    [builtins, providers, toolkits],
+  );
+}
+
+/** A connector call's icon: its app's logo, else the plug. */
+function ConnectorIcon({ app }: { app?: ConnectorApp }) {
+  if (!app?.logo) return <PlugIcon />;
+  return <ServiceTile slug={app.logo} name={app.name} className="size-4 rounded-[4px] p-px text-[9px] dark:bg-white" />;
+}
 
 /** Search results as links that open in the browser. */
 function WebResults({ results }: { results: { title: string; url: string; snippet: string }[] }) {
@@ -245,11 +277,14 @@ export function Tool({
   /** Just the row, never a body (a subagent's steps). */
   lineOnly?: boolean;
 }) {
+  const appOf = useConnectorApp();
+  const appName = React.useCallback<AppNamer>((server, toolkit) => appOf(server, toolkit)?.name, [appOf]);
   // A program the agent ran is one Code row with its calls inside
   // (docs/features/code-mode/spec.md, FR-15).
   if (part.name === CODE_TOOL) return <CodeRun part={part} streaming={streaming} lineOnly={lineOnly} />;
-  const { kind, about, phase, stopped, live, failed, child, label: shownLabel, fileVerb, diff } = toolHeader(part, streaming);
+  const { kind, about, phase, stopped, live, failed, child, label: shownLabel, fileVerb, diff, connector } = toolHeader(part, streaming, appName);
   const Icon = icons[kind];
+  const app = connector ? appOf(connector.server, connector.toolkit) : undefined;
   // A file the call read or changed opens in the Files tool, at the line it touched.
   const fileTitle =
     about && fileVerb ? (
@@ -263,6 +298,8 @@ export function Tool({
       <TraceIcon>
         {kind === "agent" ? (
           <AgentIcon agentType={child?.agentType} background={child?.background} live={live} tinted />
+        ) : kind === "mcp" ? (
+          <ConnectorIcon app={app} />
         ) : (
           <Icon />
         )}

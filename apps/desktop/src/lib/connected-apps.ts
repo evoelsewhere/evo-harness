@@ -215,3 +215,42 @@ export interface ServiceGrant {
 }
 
 export const SERVICE_PREFIX = "composio:";
+
+/** The app behind a connector's tools, as a transcript row shows it: its name and its logo (the logo host's slug). */
+export interface ConnectorApp {
+  name: string;
+  logo?: string;
+}
+
+/**
+ * The app a connector tool belongs to, from the server part of its name
+ * (`mcp__<server>__<tool>`) and, for a Connected apps call, the service it
+ * runs (`gmail`). A server of your own named after a known service (`github`)
+ * shows as that service; any other has no app.
+ */
+export function connectorApp(
+  server: string,
+  toolkit: string | undefined,
+  known: { builtins: Builtin[]; providers: Providers | null; toolkits: Toolkit[] },
+): ConnectorApp | undefined {
+  const titled = (slug: string) => slug.charAt(0).toUpperCase() + slug.slice(1);
+  const toolkitApp = (slug: string): ConnectorApp | undefined => {
+    const found = known.toolkits.find((t) => t.slug === slug);
+    return found ? { name: found.name, logo: found.logoSlug ?? found.slug } : undefined;
+  };
+  if (server === APP_SERVER_NAME) return toolkit ? (toolkitApp(toolkit) ?? { name: titled(toolkit), logo: toolkit }) : undefined;
+  if (server === "zapier") return { name: "Zapier", logo: "zapier" };
+  const builtin = known.builtins.find((b) => b.card.id === server);
+  if (builtin) return { name: builtin.card.name, logo: builtin.card.logoSlug };
+  const officials = known.providers?.official ?? [];
+  if (server.startsWith("official_")) {
+    const id = server.slice("official_".length);
+    const official = officials.find((o) => o.id === id);
+    return official ? { name: official.name, logo: official.composio[0] ?? official.id } : { name: titled(id), logo: id };
+  }
+  const name = server.toLowerCase();
+  const official = officials.find((o) => o.id === name || o.name.toLowerCase() === name);
+  if (official) return { name: official.name, logo: official.composio[0] ?? official.id };
+  const toolkitNamed = known.toolkits.find((t) => t.name.toLowerCase() === name);
+  return toolkitApp(name) ?? (toolkitNamed && toolkitApp(toolkitNamed.slug));
+}

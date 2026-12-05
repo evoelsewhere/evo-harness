@@ -1133,18 +1133,43 @@ function parseDiff(diff) {
   return { lines, added, removed };
 }
 var serviceName = (toolkit) => toolkit.charAt(0).toUpperCase() + toolkit.slice(1);
-function connectedAppLabel(tool, args, phase) {
+function connectorCall(part) {
+  const parsed = part.args && typeof part.args === "object" ? part.args : undefined;
+  const viaSearch = part.name === "mcp_call_tool";
+  const name = viaSearch ? String(parsed?.name ?? partialField(part.argsText ?? "", "name") ?? "") : part.name;
+  const [prefix, server = "", ...rest] = name.split("__");
+  if (prefix !== "mcp" || !server || !rest.length)
+    return;
+  const tool = rest.join("__");
+  const args = viaSearch ? parsed?.arguments : part.args;
+  if (server !== "connected_apps")
+    return { server, tool, args };
+  const a = args && typeof args === "object" ? args : {};
+  let slug;
+  let toolkit;
+  if (tool === "COMPOSIO_MULTI_EXECUTE_TOOL") {
+    const first = Array.isArray(a.tools) ? a.tools[0] : undefined;
+    slug = first?.tool_slug ? String(first.tool_slug) : partialField(part.argsText ?? "", "tool_slug");
+    if (slug && slug.includes("_"))
+      toolkit = slug.split("_")[0].toLowerCase();
+  } else if (tool === "COMPOSIO_MANAGE_CONNECTIONS" && Array.isArray(a.toolkits) && a.toolkits.length === 1) {
+    toolkit = String(a.toolkits[0]).toLowerCase();
+  }
+  return { server, tool, args, slug, toolkit };
+}
+function connectedAppLabel(tool, args, phase, appName, slug) {
   const verb = phase === "error" ? "Failed" : verbs.mcp[phase];
   const a = args && typeof args === "object" ? args : {};
   if (tool === "COMPOSIO_MULTI_EXECUTE_TOOL") {
     const tools = Array.isArray(a.tools) ? a.tools : [];
-    const first = tools[0];
-    if (!first?.tool_slug)
+    const first = tools[0] ?? (slug ? { tool_slug: slug } : undefined);
+    if (!first?.tool_slug || !tools.length && !slug?.includes("_"))
       return `${verb} connected apps`;
-    const slug = String(first.tool_slug);
+    const toolSlug = String(first.tool_slug);
+    const toolkit = toolSlug.split("_")[0].toLowerCase();
     const account = first.account ?? first.connected_account_id ?? first.alias;
     const more = tools.length > 1 ? ` +${tools.length - 1}` : "";
-    return `${verb} ${serviceName(slug.split("_")[0].toLowerCase())} · ${slug}${account ? ` (${String(account)})` : ""}${more}`;
+    return `${verb} ${appName?.("connected_apps", toolkit) ?? serviceName(toolkit)} · ${toolSlug}${account ? ` (${String(account)})` : ""}${more}`;
   }
   if (tool === "COMPOSIO_SEARCH_TOOLS") {
     const queries = Array.isArray(a.queries) ? a.queries : [];
@@ -1154,11 +1179,11 @@ function connectedAppLabel(tool, args, phase) {
   }
   if (tool === "COMPOSIO_MANAGE_CONNECTIONS") {
     const toolkits = Array.isArray(a.toolkits) ? a.toolkits.map(String) : [];
-    return `${phase === "done" ? "Asked to connect" : "Asking to connect"}${toolkits.length ? ` · ${toolkits.map(serviceName).join(", ")}` : ""}`;
+    return `${phase === "done" ? "Asked to connect" : "Asking to connect"}${toolkits.length ? ` · ${toolkits.map((t) => appName?.("connected_apps", t.toLowerCase()) ?? serviceName(t)).join(", ")}` : ""}`;
   }
   return `${verb} connected apps · ${tool.replace(/^COMPOSIO_/, "").toLowerCase().replace(/_/g, " ")}`;
 }
-function toolHeader(part, streaming) {
+function toolHeader(part, streaming, appName) {
   const kind = toolKind(part.name);
   const about = subject(part);
   const interrupted = !streaming && (part.phase === "running" || part.phase === "preparing");
@@ -1189,17 +1214,19 @@ function toolHeader(part, streaming) {
     const done = todos.filter((t) => t?.status === "completed").length;
     return ` · ${done}/${todos.length} done`;
   })()}` : part.name === "mcp_search_tools" ? `${phase === "error" ? "Tool search failed" : phase === "done" ? "Searched connector tools" : "Searching connector tools"}${part.args?.query ? ` · ${String(part.args.query)}` : ""}` : kind === "mcp" ? (() => {
-    const name = part.name === "mcp_call_tool" ? String(part.args?.name ?? "") : part.name;
-    const args = part.name === "mcp_call_tool" ? part.args?.arguments : part.args;
-    const [, server = "", ...rest] = name.split("__");
-    if (server === "connected_apps")
-      return connectedAppLabel(rest.join("__"), args, phase);
-    return `${phase === "error" ? "Failed" : verbs.mcp[phase]} ${server} · ${rest.join("__")}`;
+    const verb = phase === "error" ? "Failed" : verbs.mcp[phase];
+    const call = connectorCall(part);
+    if (!call)
+      return `${verb} a connector`;
+    if (call.server === "connected_apps")
+      return connectedAppLabel(call.tool, call.args, phase, appName, call.slug);
+    return `${verb} ${appName?.(call.server) ?? call.server} · ${call.tool}`;
   })() : part.name.startsWith("terminal_") ? terminalLabel(part, phase) : kind === "agent" ? agentLabel(part, failed ? "error" : phase, child?.description) : kind === "skill" ? `${verbs[kind][phase]}${about ? ` · ${about}` : ""}` : kind === "browser" ? browserLabel(part, phase) : kind === "computer" ? computerLabel(part, phase) : kind === "web" ? webLabel(part, phase) : kind === "visual" ? visualLabel(part, phase) : `${verbs[kind][phase]} ${about ?? (kind === "other" ? part.name : "")}`.trim();
   const shownLabel = stopped ? `${label} · stopped` : label;
   const fileVerb = about && (kind === "read" || kind === "write" || kind === "edit") ? part.name === "show_file" ? phase === "done" ? "Showed" : verbs[kind][phase] : verbs[kind][phase] : undefined;
   const diff = kind === "edit" && typeof part.details?.diff === "string" ? parseDiff(part.details.diff) : undefined;
-  return { kind, about, phase, stopped, live, failed, child, label: shownLabel, fileVerb, diff };
+  const connector = kind === "mcp" ? connectorCall(part) : undefined;
+  return { kind, about, phase, stopped, live, failed, child, label: shownLabel, fileVerb, diff, connector };
 }
 // src/lib/format.ts
 function formatTokens(value) {
