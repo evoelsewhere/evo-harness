@@ -272,6 +272,7 @@ pub(crate) fn build_request(model: &Model, ctx: &Context, opts: &SimpleStreamOpt
                             .thinking_signature
                             .as_ref()
                             .map(|data| json!({"reasoningContent": {"redactedContent": data}})),
+                        Content::ServerTool(tool) => Some(json!({"text": tool.as_text()})),
                         Content::ToolCall(call) => Some(json!({"toolUse": {
                             "toolUseId": call.id,
                             "name": call.name,

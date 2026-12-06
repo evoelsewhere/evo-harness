@@ -221,6 +221,89 @@ impl<'de> Deserialize<'de> for ToolCallType {
     }
 }
 
+/// A tool the provider ran on its own servers — its web search or page
+/// reader (docs/features/web-search-and-fetch, FR-11, FR-13). Never run by
+/// Evo: it is a record of what the model did, shown in the transcript, and
+/// its `raw` blocks go back unchanged to the model that produced them.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ServerToolContent {
+    #[serde(default, rename = "type")]
+    pub kind: ServerToolContentType,
+    pub id: String,
+    /// `web_search` or `web_fetch`, as the transcript names Evo's own tools.
+    pub name: String,
+    /// What it was asked: `{"query": …}` or `{"url": …}`.
+    #[serde(default)]
+    pub input: serde_json::Value,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub sources: Vec<ServerToolSource>,
+    /// The provider's error code when the search or read failed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+    /// The provider's own blocks, exactly as received, to replay.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub raw: Vec<serde_json::Value>,
+}
+
+/// A page a provider's search returned or its reader opened.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ServerToolSource {
+    pub url: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct ServerToolContentType;
+impl Serialize for ServerToolContentType {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        s.serialize_str("serverTool")
+    }
+}
+impl<'de> Deserialize<'de> for ServerToolContentType {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        let s = String::deserialize(d)?;
+        if s != "serverTool" {
+            return Err(serde::de::Error::custom(format!(
+                "expected \"serverTool\", got {s:?}"
+            )));
+        }
+        Ok(Self)
+    }
+}
+
+impl ServerToolContent {
+    /// What another model sees instead of the raw blocks: the search or read
+    /// and its sources, as text.
+    pub fn as_text(&self) -> String {
+        let what = self
+            .input
+            .get("query")
+            .or_else(|| self.input.get("url"))
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or_default();
+        let verb = if self.name == "web_fetch" {
+            "Read"
+        } else {
+            "Searched the web for"
+        };
+        let mut text = format!("[{verb} {what}]");
+        for source in &self.sources {
+            text.push_str(&format!(
+                "
+- {}",
+                source.url
+            ));
+            if let Some(title) = &source.title {
+                text.push_str(&format!(" — {title}"));
+            }
+        }
+        text
+    }
+}
+
 /// `TextContent | ImageContent | ThinkingContent | ToolCall` — assistant-side
 /// content blocks. User messages use only text/image; assistant messages may carry
 /// all four. Tagged via the `type` field so it round-trips the TS union exactly.
@@ -231,6 +314,7 @@ pub enum Content {
     Thinking(ThinkingContent),
     Image(ImageContent),
     ToolCall(ToolCall),
+    ServerTool(ServerToolContent),
 }
 
 // Each concrete block already serializes its own `type` marker. Deriving an
@@ -243,6 +327,7 @@ impl Serialize for Content {
             Self::Thinking(block) => block.serialize(serializer),
             Self::Image(block) => block.serialize(serializer),
             Self::ToolCall(block) => block.serialize(serializer),
+            Self::ServerTool(block) => block.serialize(serializer),
         }
     }
 }
@@ -279,6 +364,21 @@ impl Content {
             namespace: None,
             recorded: None,
         })
+    }
+
+    /// An assistant turn's text for a model that cannot take its provider
+    /// blocks: its `Text` blocks and, in place, what a provider's own search
+    /// or read found ([`ServerToolContent::as_text`]).
+    pub fn text_with_server_tools(content: &[Content], sep: &str) -> String {
+        content
+            .iter()
+            .filter_map(|c| match c {
+                Content::Text(t) => Some(t.text.clone()),
+                Content::ServerTool(tool) => Some(tool.as_text()),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+            .join(sep)
     }
 
     /// Plain-text extraction (mirrors `contentText`): joins all `Text` blocks with
@@ -1144,6 +1244,14 @@ fn message_payload_bytes(message: &AssistantMessage) -> usize {
                 }
                 Content::Image(image) => image.data.len() + image.mime_type.len(),
                 Content::ToolCall(tool) => tool_payload_bytes(tool),
+                Content::ServerTool(tool) => {
+                    tool.input.to_string().len()
+                        + tool
+                            .raw
+                            .iter()
+                            .map(|raw| raw.to_string().len())
+                            .sum::<usize>()
+                }
             };
     }
     bytes
@@ -1252,5 +1360,37 @@ impl Serialize for AssistantMessageEvent {
                 m.end()
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod server_tool_tests {
+    use super::*;
+
+    #[test]
+    fn server_tool_round_trips_and_reads_as_text() {
+        let block = Content::ServerTool(ServerToolContent {
+            kind: ServerToolContentType,
+            id: "srvtoolu_1".into(),
+            name: "web_search".into(),
+            input: serde_json::json!({"query": "rust 2026"}),
+            sources: vec![ServerToolSource {
+                url: "https://example.com/a".into(),
+                title: Some("A".into()),
+            }],
+            error: None,
+            raw: vec![serde_json::json!({"type": "server_tool_use"})],
+        });
+        let json = serde_json::to_value(&block).unwrap();
+        assert_eq!(json["type"], "serverTool");
+        assert_eq!(serde_json::from_value::<Content>(json).unwrap(), block);
+        let Content::ServerTool(tool) = &block else {
+            unreachable!()
+        };
+        assert_eq!(
+            tool.as_text(),
+            "[Searched the web for rust 2026]
+- https://example.com/a — A"
+        );
     }
 }

@@ -34,6 +34,18 @@ fn blocks() -> Vec<Content> {
             namespace: Some("synthetic".into()),
             recorded: None,
         }),
+        Content::ServerTool(evo_ai::types::ServerToolContent {
+            kind: Default::default(),
+            id: "srvtoolu_synthetic".into(),
+            name: "web_search".into(),
+            input: json!({"query": "synthetic"}),
+            sources: vec![evo_ai::types::ServerToolSource {
+                url: "https://example.com".into(),
+                title: Some("Example".into()),
+            }],
+            error: None,
+            raw: vec![json!({"synthetic": ["provider", "block"]})],
+        }),
     ]
 }
 
@@ -76,6 +88,7 @@ fn standalone_blocks_keep_their_discriminator_and_match_content_encoding() {
             Content::Thinking(inner) => check(inner, &block, "thinking"),
             Content::Image(inner) => check(inner, &block, "image"),
             Content::ToolCall(inner) => check(inner, &block, "toolCall"),
+            Content::ServerTool(inner) => check(inner, &block, "serverTool"),
         }
     }
 }

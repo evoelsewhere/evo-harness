@@ -94,6 +94,18 @@ pub enum AnthropicContentBlock {
     ToolReference {
         tool_name: String,
     },
+    /// A block the API sent and wants back unchanged (`server_tool_use`,
+    /// `web_search_tool_result`, `web_fetch_tool_result`).
+    #[serde(untagged)]
+    Raw(Value),
+}
+
+/// Whether `block` is one of Anthropic's server-tool blocks.
+pub(crate) fn is_anthropic_server_block(block: &Value) -> bool {
+    matches!(
+        block.get("type").and_then(Value::as_str),
+        Some("server_tool_use" | "web_search_tool_result" | "web_fetch_tool_result")
+    )
 }
 
 /// The `source` of an `image` block.
@@ -848,6 +860,16 @@ pub fn transform_messages(messages: &[Message], model: &Model) -> Vec<Message> {
                             // Assistant-side images are not expected; pass through.
                             new_content.push(block.clone());
                         }
+                        // The provider's own search: its raw blocks only mean
+                        // something to the model that ran it; another model
+                        // reads what was searched and found.
+                        Content::ServerTool(tool) => {
+                            if same {
+                                new_content.push(block.clone());
+                            } else {
+                                new_content.push(Content::text(tool.as_text()));
+                            }
+                        }
                     }
                 }
                 let mut new_msg = a.clone();
@@ -1378,6 +1400,23 @@ fn convert_messages_impl<'message>(
                         }
                         Content::Image(_) => {
                             // Assistant-side images are not emitted by the protocol.
+                        }
+                        // Anthropic's own blocks go back exactly as received
+                        // (web-search-and-fetch FR-11); another provider's
+                        // search reads as text.
+                        Content::ServerTool(tool) => {
+                            if tool.raw.iter().all(is_anthropic_server_block)
+                                && !tool.raw.is_empty()
+                            {
+                                wire_blocks.extend(
+                                    tool.raw.iter().cloned().map(AnthropicContentBlock::Raw),
+                                );
+                            } else {
+                                wire_blocks.push(AnthropicContentBlock::Text {
+                                    text: tool.as_text(),
+                                    cache_control: None,
+                                });
+                            }
                         }
                     }
                 }

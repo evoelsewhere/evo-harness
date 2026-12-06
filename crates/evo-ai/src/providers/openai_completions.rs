@@ -365,7 +365,7 @@ fn build_request(model: &Model, ctx: &Context, opts: &SimpleStreamOptions) -> Va
                         Value::Array(parts)
                     }
                 } else {
-                    let text = Content::text_only(&message.content, "\n");
+                    let text = Content::text_with_server_tools(&message.content, "\n");
                     if text.is_empty() {
                         Value::Null
                     } else {

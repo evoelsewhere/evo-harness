@@ -339,6 +339,7 @@ fn assistant_text(assistant: &evo_ai::types::AssistantMessage) -> String {
             }
             evo_ai::types::Content::ToolCall(tc) => Some(format!("[Tool Call: {}]", tc.name)),
             evo_ai::types::Content::Image(_) => Some("[Image]".to_string()),
+            evo_ai::types::Content::ServerTool(tool) => Some(tool.as_text()),
         })
         .collect::<Vec<_>>()
         .join("\n\n")

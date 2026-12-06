@@ -182,6 +182,7 @@ fn content_to_assistant_text(content: &[Content]) -> String {
             Content::Thinking(t) => t.thinking.clone(),
             Content::ToolCall(tc) => format!("{}:{}", tc.name, tc.arguments),
             Content::Image(_) => String::new(),
+            Content::ServerTool(tool) => format!("{}:{}", tool.name, tool.input),
         })
         .collect::<Vec<_>>()
         .join("\n")
@@ -839,6 +840,10 @@ async fn stream_with_deltas(
             }
             Content::Image(_) => {
                 // Faux doesn't stream image blocks — mirrors TS (no image arm).
+            }
+            Content::ServerTool(_) => {
+                // A provider's own tool run arrives whole, with no deltas.
+                partial.content.push(block.clone());
             }
         }
     }
