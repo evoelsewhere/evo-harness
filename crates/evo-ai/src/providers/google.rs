@@ -25,7 +25,7 @@ use crate::event_stream::{
     create_assistant_message_event_stream_with_cancellation, AssistantMessageEventStream,
     AssistantMessageEventStreamProducer,
 };
-use crate::model::Model;
+use crate::model::{Model, NativeWebPlan};
 use crate::provider::{Provider, SimpleStreamOptions};
 use crate::providers::anthropic::cost::calculate_cost;
 use crate::providers::anthropic::retry::retry_provider_request;
@@ -121,6 +121,18 @@ fn sanitize_schema(schema: &Value) -> Value {
 
 fn inline_image(data: &str, mime: &str) -> Value {
     json!({"inlineData": {"mimeType": mime, "data": data}})
+}
+
+/// Which of Evo's web tools this request swaps for Gemini's own: only on
+/// models that think at named levels (Gemini 3 and later), the generation
+/// that may mix built-in tools with function declarations
+/// (web-search-and-fetch FR-11, FR-13). Others keep Evo's tools.
+fn native_web_plan(model: &Model, ctx: &Context, opts: &SimpleStreamOptions) -> NativeWebPlan {
+    if named_thinking_levels(model) {
+        NativeWebPlan::for_request(model, &ctx.tools, opts)
+    } else {
+        NativeWebPlan::default()
+    }
 }
 
 /// What models.dev says about the model's thinking controls, when it does.
@@ -259,6 +271,7 @@ fn thinking_config(model: &Model, level: ThinkingLevel) -> Option<Value> {
 }
 
 pub(crate) fn build_request(model: &Model, ctx: &Context, opts: &SimpleStreamOptions) -> Value {
+    let native_web = native_web_plan(model, ctx, opts);
     let images = model.input.contains(&InputModality::Image);
     let signed = requires_signatures(model);
     let mut contents: Vec<Value> = Vec::new();
@@ -335,6 +348,21 @@ pub(crate) fn build_request(model: &Model, ctx: &Context, opts: &SimpleStreamOpt
                             }
                             parts.push(part);
                         }
+                        // The maker's own search / page read: its parts go
+                        // back exactly as given to the model that ran them
+                        // while the tools are declared; otherwise as text.
+                        Content::ServerTool(tool) => {
+                            let own = !tool.raw.is_empty()
+                                && tool.raw.iter().all(|raw| {
+                                    raw.get("toolCall").is_some()
+                                        || raw.get("toolResponse").is_some()
+                                });
+                            if same_model && own && (native_web.search || native_web.fetch) {
+                                parts.extend(tool.raw.iter().cloned());
+                            } else {
+                                parts.push(json!({"text": tool.as_text()}));
+                            }
+                        }
                         _ => {}
                     }
                 }
@@ -409,9 +437,14 @@ pub(crate) fn build_request(model: &Model, ctx: &Context, opts: &SimpleStreamOpt
     if !generation.is_empty() {
         body.insert("generationConfig".into(), Value::Object(generation));
     }
-    if !ctx.tools.is_empty() {
-        let declarations: Vec<Value> = ctx
-            .tools
+    let declared: Vec<&crate::types::Tool> = ctx
+        .tools
+        .iter()
+        .filter(|tool| native_web.keeps(&tool.name))
+        .collect();
+    let mut tools: Vec<Value> = Vec::new();
+    if !declared.is_empty() {
+        let declarations: Vec<Value> = declared
             .iter()
             .map(|tool| {
                 json!({
@@ -421,9 +454,23 @@ pub(crate) fn build_request(model: &Model, ctx: &Context, opts: &SimpleStreamOpt
                 })
             })
             .collect();
+        tools.push(json!({"functionDeclarations": declarations}));
+    }
+    // The maker's own tools (web-search-and-fetch FR-11, FR-13); beside
+    // function declarations they need server-side invocations on.
+    if native_web.search {
+        tools.push(json!({"google_search": {}}));
+    }
+    if native_web.fetch {
+        tools.push(json!({"url_context": {}}));
+    }
+    if !tools.is_empty() {
+        body.insert("tools".into(), Value::Array(tools));
+    }
+    if native_web.search || native_web.fetch {
         body.insert(
-            "tools".into(),
-            json!([{"functionDeclarations": declarations}]),
+            "toolConfig".into(),
+            json!({"includeServerSideToolInvocations": true}),
         );
     }
     if let Some(params) = &model.sampling_params {
@@ -449,6 +496,9 @@ struct StreamState {
     calls: usize,
     finish: Option<String>,
     started: bool,
+    /// Search queries the maker ran (`groundingMetadata.webSearchQueries`),
+    /// each billed (web-search-and-fetch FR-11).
+    search_queries: usize,
 }
 
 fn now_ms() -> i64 {
@@ -471,6 +521,7 @@ impl StreamState {
             calls: 0,
             finish: None,
             started: false,
+            search_queries: 0,
         }
     }
 
@@ -574,6 +625,77 @@ impl StreamState {
         part: &Value,
     ) {
         let signature = part.get("thoughtSignature").and_then(Value::as_str);
+        // The maker's own search / page read (Gemini 3+ with server-side
+        // invocations): recorded whole, its parts replayed as given.
+        if let Some(call) = part.get("toolCall") {
+            self.close(producer).await;
+            let id = call
+                .get("id")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_string();
+            let fetch = call.get("toolType").and_then(Value::as_str) == Some("URL_CONTEXT");
+            let first = |key: &str| {
+                call.pointer(&format!("/args/{key}/0"))
+                    .cloned()
+                    .unwrap_or(Value::Null)
+            };
+            let input = if fetch {
+                json!({"url": first("urls")})
+            } else {
+                json!({"query": first("queries")})
+            };
+            self.output
+                .content
+                .push(Content::ServerTool(crate::types::ServerToolContent {
+                    kind: crate::types::ServerToolContentType,
+                    id,
+                    name: if fetch { "web_fetch" } else { "web_search" }.into(),
+                    input,
+                    sources: Vec::new(),
+                    error: None,
+                    raw: vec![part.clone()],
+                }));
+            return;
+        }
+        if let Some(response) = part.get("toolResponse") {
+            let id = response
+                .get("id")
+                .and_then(Value::as_str)
+                .unwrap_or_default();
+            let sources: Vec<crate::types::ServerToolSource> = response
+                .pointer("/response/url_metadata")
+                .or_else(|| response.pointer("/response/urlMetadata"))
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+                .filter_map(|meta| {
+                    let url = meta
+                        .get("retrieved_url")
+                        .or_else(|| meta.get("retrievedUrl"))?;
+                    Some(crate::types::ServerToolSource {
+                        url: url.as_str()?.to_string(),
+                        title: None,
+                    })
+                })
+                .collect();
+            let tool = self
+                .output
+                .content
+                .iter_mut()
+                .rev()
+                .find_map(|content| match content {
+                    Content::ServerTool(tool) if tool.id == id => Some(tool),
+                    _ => None,
+                });
+            if let Some(tool) = tool {
+                tool.raw.push(part.clone());
+                if !sources.is_empty() {
+                    tool.sources = sources;
+                }
+            }
+            return;
+        }
         if let Some(call) = part.get("functionCall") {
             self.close(producer).await;
             self.calls += 1;
@@ -661,6 +783,42 @@ impl StreamState {
         }
     }
 
+    /// The pages a grounded answer drew on, on the last search, and the
+    /// number of queries it ran.
+    fn apply_grounding(&mut self, grounding: &Value) {
+        if let Some(queries) = grounding.get("webSearchQueries").and_then(Value::as_array) {
+            self.search_queries = self.search_queries.max(queries.len());
+        }
+        let sources: Vec<crate::types::ServerToolSource> = grounding
+            .get("groundingChunks")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(|chunk| {
+                let web = chunk.get("web")?;
+                Some(crate::types::ServerToolSource {
+                    url: web.get("uri")?.as_str()?.to_string(),
+                    title: web.get("title").and_then(Value::as_str).map(str::to_string),
+                })
+            })
+            .collect();
+        if sources.is_empty() {
+            return;
+        }
+        let search = self
+            .output
+            .content
+            .iter_mut()
+            .rev()
+            .find_map(|content| match content {
+                Content::ServerTool(tool) if tool.name == "web_search" => Some(tool),
+                _ => None,
+            });
+        if let Some(tool) = search {
+            tool.sources = sources;
+        }
+    }
+
     async fn apply(&mut self, producer: &mut AssistantMessageEventStreamProducer, chunk: &Value) {
         if let Some(reason) = chunk
             .pointer("/promptFeedback/blockReason")
@@ -679,6 +837,9 @@ impl StreamState {
             }
             if let Some(reason) = candidate.get("finishReason").and_then(Value::as_str) {
                 self.finish = Some(reason.to_string());
+            }
+            if let Some(grounding) = candidate.get("groundingMetadata") {
+                self.apply_grounding(grounding);
             }
         }
         if let Some(usage) = chunk.get("usageMetadata") {
@@ -724,6 +885,11 @@ impl StreamState {
         self.output.raw_stop_reason = self.finish.clone();
         self.output.stop_reason = reason.into();
         self.output.usage.cost = calculate_cost(&model.cost, &self.output.usage);
+        // The maker's own searches bill per query, on top of tokens.
+        if let (Some(native), true) = (model.native_web, self.search_queries > 0) {
+            self.output.usage.cost.total +=
+                self.search_queries as f64 * native.search_cost_per1k / 1000.0;
+        }
         producer
             .push(AssistantMessageEvent::Done {
                 reason,
@@ -1013,6 +1179,100 @@ mod tests {
         model.reasoning = true;
         model.max_tokens = 65_536;
         model
+    }
+
+    fn native(model: &mut Model, levels: bool) {
+        model.compat = Some(crate::model::StreamingProtocolCompat::Google(
+            crate::model::GoogleCompat {
+                thinking_levels: Some(levels),
+                thinking_budget_max: None,
+            },
+        ));
+        model.native_web = Some(crate::model::NativeWeb {
+            search: true,
+            fetch: true,
+            search_cost_per1k: 14.0,
+        });
+    }
+
+    fn web_tool(name: &str) -> crate::types::Tool {
+        crate::types::Tool {
+            name: name.into(),
+            description: "d".into(),
+            parameters: crate::types::Schema::new(json!({"type": "object"})),
+            constrained_sampling: None,
+        }
+    }
+
+    #[tokio::test]
+    async fn gemini_3_uses_its_own_search_and_replays_its_parts() {
+        let mut model = gemini("gemini-3.8-flash");
+        native(&mut model, true);
+        let mut ctx = Context::new(vec![Message::User(UserMessage::new("hi", 0))]);
+        ctx.tools = vec![
+            web_tool("web_search"),
+            web_tool("web_fetch"),
+            web_tool("read"),
+        ];
+        let mut opts = SimpleStreamOptions::default();
+        opts.native_web = true;
+        let body = build_request(&model, &ctx, &opts);
+        assert_eq!(
+            body["tools"][0]["functionDeclarations"]
+                .as_array()
+                .unwrap()
+                .len(),
+            1
+        );
+        assert_eq!(body["tools"][1], json!({"google_search": {}}));
+        assert_eq!(body["tools"][2], json!({"url_context": {}}));
+        assert_eq!(body["toolConfig"]["includeServerSideToolInvocations"], true);
+
+        // Gemini 2.5 cannot mix them with function tools: Evo's stay.
+        let mut older = gemini("gemini-2.5-flash");
+        native(&mut older, false);
+        let body = build_request(&older, &ctx, &opts);
+        assert_eq!(body["tools"].as_array().unwrap().len(), 1);
+        assert_eq!(
+            body["tools"][0]["functionDeclarations"]
+                .as_array()
+                .unwrap()
+                .len(),
+            3
+        );
+        assert!(body.get("toolConfig").is_none());
+
+        // The stream: a call, its response, the answer and its grounding.
+        let call = json!({"thoughtSignature": "sig", "toolCall": {"toolType": "GOOGLE_SEARCH_WEB", "args": {"queries": ["q"]}, "id": "a1"}});
+        let response = json!({"thoughtSignature": "sig2", "toolResponse": {"toolType": "GOOGLE_SEARCH_WEB", "response": {}, "id": "a1"}});
+        let (mut producer, _stream) = crate::event_stream::create_assistant_message_event_stream();
+        let mut state = StreamState::new(&model);
+        state.apply(&mut producer, &json!({"candidates": [{"content": {"parts": [call.clone(), response.clone(), {"text": "answer"}]},
+            "groundingMetadata": {"webSearchQueries": ["q", "q2"], "groundingChunks": [{"web": {"uri": "https://g/1", "title": "one.com"}}]},
+            "finishReason": "STOP"}]})).await;
+        state.finish(&mut producer, &model).await;
+        let Content::ServerTool(tool) = &state.output.content[0] else {
+            panic!("{:?}", state.output.content)
+        };
+        assert_eq!(tool.input, json!({"query": "q"}));
+        assert_eq!(tool.raw, vec![call.clone(), response.clone()]);
+        assert_eq!(tool.sources[0].title.as_deref(), Some("one.com"));
+        assert!((state.output.usage.cost.total - 0.028).abs() < 1e-9);
+
+        // The next request gives the same model its parts back as they were.
+        let mut assistant = state.output.clone();
+        assistant.stop_reason = StopReason::Stop;
+        let next = Context {
+            messages: vec![
+                Message::User(UserMessage::new("hi", 0)),
+                Message::Assistant(Box::new(assistant)),
+                Message::User(UserMessage::new("more", 0)),
+            ],
+            ..ctx.clone()
+        };
+        let body = build_request(&model, &next, &opts);
+        assert_eq!(body["contents"][1]["parts"][0], call);
+        assert_eq!(body["contents"][1]["parts"][1], response);
     }
 
     #[test]

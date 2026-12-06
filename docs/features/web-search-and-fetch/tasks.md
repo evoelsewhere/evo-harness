@@ -56,8 +56,8 @@ model keeps Evo's tools.
 - [x] T17 [FR-11, FR-13] `nativeWeb` catalog facts → `Model`; `SimpleStreamOptions.native_web` — `crates/evo-runtime/`, `crates/evo-ai/src/provider.rs` — check: catalog test
 - [x] T18 [FR-11, FR-13] Anthropic: declare, map, replay, deferred result, `pause_turn`, search count — `crates/evo-ai/src/providers/anthropic/` — check: tests on recorded SSE streams
 - [x] T19 [FR-11] OpenAI Responses: declare, map `web_search_call`, replay, count — `crates/evo-ai/src/providers/openai_responses.rs` — check: tests on recorded streams
-- [ ] T20 [FR-11, FR-13] Gemini 3+: declare with `includeServerSideToolInvocations`, map parts and grounding, replay, count; other models report "not offered" — `crates/evo-ai/src/providers/google.rs` — check: tests on recorded streams
-- [ ] T21 [FR-11] Search cost in the turn's usage — `crates/evo-ai/src/providers/anthropic/cost.rs` — check: cost test
+- [x] T20 [FR-11, FR-13] Gemini 3+: declare with `includeServerSideToolInvocations`, map parts and grounding, replay, count; other models report "not offered" — `crates/evo-ai/src/providers/google.rs` — check: tests on recorded streams
+- [x] T21 [FR-11] Search cost in the turn's usage — `crates/evo-ai/src/providers/anthropic/cost.rs` — check: cost test
 - [ ] T22 [FR-11, FR-13] Engine: `webNativeSearch` setting; leave Evo's tools out and set `native_web` when offered — `crates/evo-engine/src/session.rs`, `settings.rs` — check: engine test of the tool list per model
 - [ ] T23 [FR-11, FR-13] Transcript rendering of `serverTool`; **Settings → Web** switch; UI map — `apps/desktop/src/components/ai-elements/tool.tsx`, settings, `apps/desktop/README.md` — check: manual check in the running app with a Claude, a GPT and a Gemini model
 - [ ] T24 [FR-12] *(Proposed.)* Result list with favicon, domain and title; citations as numbered chips — `apps/desktop/src/components/ai-elements/tool.tsx` — check: manual check in the running app
