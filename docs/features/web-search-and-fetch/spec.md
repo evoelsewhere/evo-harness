@@ -2,10 +2,10 @@
 
 | | |
 | --- | --- |
-| Status | Implemented |
+| Status | Accepted spec, plan pending (FR-11, FR-13 added 2026-12-06; FR-1–FR-8 implemented) |
 | Area | crate `evo-web` · engine · desktop UI |
 | Created | 2026-11-06 |
-| Updated | 2026-11-07 |
+| Updated | 2026-12-06 |
 | Plan | [plan.md](plan.md) |
 | Tasks | [tasks.md](tasks.md) |
 | Related | [Agent tools](../agent-tools/spec.md) |
@@ -17,8 +17,10 @@ model and without a key or account. `web_search` returns a short list of
 results from free search services, falling back from one to the next when a
 service is blocked or empty; `web_fetch` reads one public page as Markdown.
 Pages are untrusted data, never instructions, and only public addresses are
-reachable. Keyed search services, per-domain fetch permissions and the model
-provider's own search are proposed, not built.
+reachable. With a model whose maker runs its own search and page reading
+(Anthropic, OpenAI, Google Gemini), the model uses those instead, and Evo's
+tools stay the fallback for every other model. Keyed search services and
+per-domain fetch permissions are proposed, not built.
 
 ## 2. Scope
 
@@ -31,8 +33,10 @@ provider's own search are proposed, not built.
 - Use free search services honestly and at low volume, and say clearly when
   none of them answers.
 - Show searches and reads in the transcript in a readable form.
-- Later (proposed): keyed search services, per-domain fetch permissions, the
-  model provider's own search with citations.
+- Use the model maker's own search and page reading when the model has
+  them (better ranking, citations the model was trained on), and Evo's
+  tools for every other model.
+- Later (proposed): keyed search services, per-domain fetch permissions.
 
 ### 2.2 Non-goals
 
@@ -88,6 +92,26 @@ Acceptance scenarios:
 1. **Given** `webTools: false` in settings, **then** neither tool is offered
    to the model.
 
+### US-5 Search with the model's own search (priority P1)
+
+A person chats with a Claude, GPT or Gemini model through its maker's own
+API.
+
+Acceptance scenarios:
+
+1. **Given** web tools on and **Use the model's own search** on (the
+   default), **when** the model needs the web, **then** it searches with
+   its maker's search, the transcript shows the search and its sources like
+   Evo's own search, and the turn's usage shows the search cost.
+2. **Given** the same chat, **when** the model reads a page, **then** it
+   reads it with its maker's page reader where the maker has one
+   (Anthropic, Gemini) and with Evo's `web_fetch` otherwise (OpenAI).
+3. **Given** a model reached through a gateway (OpenRouter, Copilot,
+   Bedrock, any Chat Completions provider), **then** Evo's `web_search` and
+   `web_fetch` are used, as before.
+4. **Given** **Use the model's own search** off, **then** every model uses
+   Evo's tools.
+
 ### Edge cases
 
 - A company proxy answers with its own block page: `web_fetch` returns it as
@@ -99,6 +123,13 @@ Acceptance scenarios:
 - An `offset` past the end of the page: refused.
 - Queries are sent as typed to the search services (third parties); secrets
   in a query are not redacted.
+- A model whose maker's search cannot be used together with Evo's other
+  tools in one request: Evo's `web_search` and `web_fetch` are used for it.
+- The maker's page reader runs on the maker's servers: it cannot reach the
+  person's private network either (as FR-2), and the page is still untrusted
+  data (as FR-3).
+- A chat that switches model mid-way: earlier provider searches stay in the
+  transcript; the new model gets their text, not the maker's search records.
 
 ## 4. Requirements
 
@@ -118,7 +149,8 @@ The tool schemas below are a contract the model sees.
 | FR-8 | The transcript shows a search as "Searched the web · query" with the results as links that open in the browser, and a read as "Read · host/path" with the page text. | Manual check in the running app. |
 | FR-9 | *(Proposed.)* Keyed search services (Brave, Tavily, Exa, Serper, a SearXNG URL) can be chosen in **Settings → Web**, with the key stored with the other credentials and applied without a restart, and a **Test** button. | Given a configured key, when the agent searches, then the chosen service answers. |
 | FR-10 | *(Proposed.)* `web_fetch` asks per domain: Allow / Ask / Block, default Ask for a domain not seen before in the chat, with **Always allow this domain** saved in settings; **Settings → Web** lists the domains. | Given a new domain, when the agent fetches it, then the person is asked first. |
-| FR-11 | *(Proposed.)* When the chosen model supports the provider's own web search and **Use the model's own search** is on, the provider's search is used instead of (or beside) `web_search`; its results keep working across turns, its citations show in the transcript, and its cost shows in the turn's usage. | Given a model with provider search and the setting on, then a search turn shows provider citations and the search cost. |
+| FR-11 | *(Draft.)* When web tools are on, **Use the model's own search** is on (default on, in **Settings → Web**) and the model is reached through its maker's own API — Anthropic's Messages API, OpenAI's Responses API, the Gemini API or Vertex AI — the maker's web search replaces `web_search` for that request. Its results stay available to the model on later turns, its sources show in the transcript as a search with links (FR-8), and each search's cost is added to the turn's usage and cost. Every other model, or the setting off, keeps `web_search`. | Given Claude on the Anthropic API with the setting on, when the agent searches, then the request carries the maker's search and not `web_search`, the transcript shows its sources and the usage counts the search; given the setting off or a gateway model, then `web_search` is offered. |
+| FR-13 | *(Draft.)* Under the same conditions as FR-11, the maker's page reader replaces `web_fetch` where the maker has one (Anthropic web fetch, Gemini URL context); OpenAI models keep `web_fetch`. A page it reads shows in the transcript as a read (FR-8). | Given Claude on the Anthropic API with the setting on, then `web_fetch` is not offered and the maker's page reader is; given a GPT model on OpenAI, then `web_fetch` is offered. |
 | FR-12 | *(Proposed.)* The search result list shows a favicon, domain and title per result, and citations show as numbered chips linking to their sources. | Manual check in the running app. |
 
 ### 4.2 Non-functional
@@ -136,6 +168,9 @@ The tool schemas below are a contract the model sees.
 - SC-2 No fetch ever reaches a private-network or metadata address.
 - SC-3 When one search service is blocked, a search still answers whenever
   another service has results.
+- SC-4 With Claude, GPT or Gemini on their makers' APIs, a question about a
+  current fact is answered with sources from the maker's own search, with
+  nothing configured; every other model still searches with Evo's tools.
 
 ## 6. Clarifications
 
@@ -153,6 +188,26 @@ None.
 - 2026-11-07 — Q: Per chat, per project or global domain permissions? → A: Ask per
   chat for a domain not seen before in the chat; **Always allow this
   domain** saves it in settings (FR-10).
+- 2026-12-06 — Q: Which providers use the model's own search? → A: The
+  makers' own APIs only (Anthropic, OpenAI Responses, Gemini API, Vertex
+  AI); gateways keep Evo's tools (FR-11).
+- 2026-12-06 — Q: Does the maker's page reader replace `web_fetch` too? →
+  A: Yes, where the maker has one (FR-13).
+- 2026-12-06 — Q: On by default, given searches are billed by the maker? →
+  A: On by default with a switch in **Settings → Web**; the search cost
+  shows in the turn's usage (FR-11).
+- 2026-12-06 — Q: How many searches may one request make? → A: No limit
+  set by Evo; the model decides, and the cost shows in the turn's usage
+  (FR-11).
+- 2026-12-06 — The owner accepted FR-11 and FR-13 (Gate A).
+
+### 6.3 Assumptions
+
+- A-1 The maker's search and page reader need no approval prompt, like
+  `web_search` and `web_fetch` (FR-7) — they only read public pages.
+- A-2 Search prices come from the makers' published prices, kept as
+  provider data beside the catalog's other connection facts, because
+  models.dev lists no search prices.
 
 ## 7. History
 
@@ -162,3 +217,6 @@ None.
   chain (DuckDuckGo, then Exa, then Wikipedia) instead of keyed services.
 - 2026-11-07 — Moved to the spec / plan / tasks format.
 - 2026-11-07 — Open clarifications answered by the owner (accepted as proposed).
+- 2026-12-06 — FR-11 drafted from the owner's decisions (the maker's own
+  search on its own API, Evo's tools as the fallback); FR-13 added (the
+  maker's page reader); US-5, SC-4 and edge cases added.
