@@ -100,6 +100,67 @@ pub enum AnthropicContentBlock {
     Raw(Value),
 }
 
+/// Turn replayed server-tool blocks into text, for a request that does not
+/// declare the server tools (the switch is off, or web tools are).
+fn server_blocks_as_text(messages: &mut [AnthropicMessage]) {
+    for message in messages {
+        let AnthropicMessageContent::Blocks(blocks) = &mut message.content else {
+            continue;
+        };
+        for block in blocks.iter_mut() {
+            let AnthropicContentBlock::Raw(raw) = block else {
+                continue;
+            };
+            let text = match raw.get("type").and_then(Value::as_str) {
+                Some("server_tool_use") => {
+                    let what = raw
+                        .pointer("/input/query")
+                        .or_else(|| raw.pointer("/input/url"))
+                        .and_then(Value::as_str)
+                        .unwrap_or_default();
+                    format!(
+                        "[{} {what}]",
+                        if raw["name"] == "web_fetch" {
+                            "Read"
+                        } else {
+                            "Searched the web for"
+                        }
+                    )
+                }
+                _ => {
+                    let content = raw.get("content").unwrap_or(&Value::Null);
+                    let urls: Vec<&str> = match content {
+                        Value::Array(items) => items
+                            .iter()
+                            .filter_map(|i| i.get("url")?.as_str())
+                            .collect(),
+                        other => other
+                            .get("url")
+                            .and_then(Value::as_str)
+                            .into_iter()
+                            .collect(),
+                    };
+                    if urls.is_empty() {
+                        "[no results]".to_string()
+                    } else {
+                        urls.iter()
+                            .map(|url| format!("- {url}"))
+                            .collect::<Vec<_>>()
+                            .join(
+                                "
+",
+                            )
+                    }
+                }
+            };
+            *block = AnthropicContentBlock::Text {
+                text,
+                cache_control: None,
+            };
+        }
+    }
+}
+
 /// Whether `block` is one of Anthropic's server-tool blocks.
 pub(crate) fn is_anthropic_server_block(block: &Value) -> bool {
     matches!(
@@ -1991,6 +2052,14 @@ fn build_params_internal(
         }
     };
     let convert_messages_ns = elapsed_ns(phase_started);
+    // The maker's own search / page reader replace Evo's tools where offered
+    // (web-search-and-fetch FR-11, FR-13). Without them declared, earlier
+    // server-tool blocks cannot go back as they are: they read as text.
+    let native_web = crate::model::NativeWebPlan::for_request(model, &ctx.tools, opts);
+    let mut messages = messages;
+    if !native_web.search && !native_web.fetch {
+        server_blocks_as_text(&mut messages);
+    }
 
     // max_tokens: opts.max_tokens wins; else model.max_tokens. Thinking may
     // inflate this (handled below for budget-based models).
@@ -2089,7 +2158,6 @@ fn build_params_internal(
     // `web_search` / `web_fetch` where offered (web-search-and-fetch FR-11,
     // FR-13); the basic versions need no code-execution caller and also work
     // behind Vertex and Foundry.
-    let native_web = crate::model::NativeWebPlan::for_request(model, &ctx.tools, opts);
     let immediate: Vec<Tool> = immediate
         .into_iter()
         .filter(|tool| native_web.keeps(&tool.name))
@@ -3122,6 +3190,11 @@ mod tests {
             .unwrap()
             .iter()
             .all(|t| t.get("type").is_none()));
+        // …and the earlier search goes back as text, not as blocks nobody declared.
+        let replayed = &body["messages"][1]["content"];
+        assert_eq!(replayed[0]["type"], "text");
+        assert_eq!(replayed[0]["text"], "[Searched the web for q]");
+        assert_eq!(replayed[1]["text"], "- https://a");
 
         // Another model reads the search as text.
         let mut other = model.clone();

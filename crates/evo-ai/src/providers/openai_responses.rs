@@ -947,6 +947,11 @@ impl ResponsesStreamState {
         p: &mut AssistantMessageEventStreamProducer,
     ) {
         for (output_index, item) in items.iter().enumerate() {
+            if item.get("type").and_then(Value::as_str) == Some("web_search_call") {
+                // A gateway that sent no per-item events still reports it.
+                push_web_search_call(out, item);
+                continue;
+            }
             let Some(kind) = response_slot_kind(item.get("type").and_then(Value::as_str)) else {
                 continue;
             };
@@ -1684,6 +1689,16 @@ async fn run_stream(
                             .append_custom_tool_input(index, &input, true, &mut out, p)
                             .await;
                     }
+                    "response.output_item.done"
+                        if value.pointer("/item/type").and_then(Value::as_str)
+                            == Some("web_search_call") =>
+                    {
+                        // The maker's own search (web-search-and-fetch
+                        // FR-11): recorded whole, replayed as is.
+                        if let Some(item) = value.get("item") {
+                            push_web_search_call(&mut out, item);
+                        }
+                    }
                     "response.output_item.done" => {
                         if let Some(item) = value.get("item") {
                             let index_hint = value
@@ -1814,6 +1829,10 @@ impl ToolCallIndex {
 /// `function_call_output`; sending only the latter is the source of the
 /// "No tool output found for function call ..." 400 error.
 fn build_request(model: &Model, ctx: &Context, opts: &SimpleStreamOptions) -> Value {
+    // The maker's own search replaces Evo's `web_search` where offered
+    // (web-search-and-fetch FR-11); OpenAI has no page reader of its own, so
+    // `web_fetch` stays.
+    let native_web = crate::model::NativeWebPlan::for_request(model, &ctx.tools, opts);
     let grammar_tool_properties = grammar_tool_properties(model, &ctx.tools);
     let mut index = ToolCallIndex::default();
 
@@ -1968,6 +1987,26 @@ fn build_request(model: &Model, ctx: &Context, opts: &SimpleStreamOptions) -> Va
                             input.push(item);
                             pending.push(prepared.canonical_id.clone());
                         }
+                        // The maker's own search goes back as its item to the
+                        // model that ran it; another reads it as text.
+                        Content::ServerTool(tool) => {
+                            let own: Vec<&Value> = tool
+                                .raw
+                                .iter()
+                                .filter(|raw| {
+                                    raw.get("type").and_then(Value::as_str)
+                                        == Some("web_search_call")
+                                })
+                                .collect();
+                            if can_replay_reasoning && native_web.search && !own.is_empty() {
+                                input.extend(own.into_iter().cloned());
+                            } else {
+                                let fallback_id =
+                                    format!("msg_evo_{message_index}_{text_block_index}");
+                                text_block_index = text_block_index.saturating_add(1);
+                                input.push(text_message_item_text(&tool.as_text(), &fallback_id));
+                            }
+                        }
                         _ => {}
                     }
                 }
@@ -2048,8 +2087,13 @@ fn build_request(model: &Model, ctx: &Context, opts: &SimpleStreamOptions) -> Va
             }
         }
     }
-    if !ctx.tools.is_empty() {
-        body["tools"] = Value::Array(ctx.tools.iter().map(|t| {
+    let client_tools: Vec<&Tool> = ctx
+        .tools
+        .iter()
+        .filter(|t| native_web.keeps(&t.name))
+        .collect();
+    if !client_tools.is_empty() {
+        body["tools"] = Value::Array(client_tools.iter().map(|t| {
             if let Some((syntax, definition, _property)) =
                 grammar_tool_spec(t, supports_openai_grammar_tools(model))
             {
@@ -2080,6 +2124,22 @@ fn build_request(model: &Model, ctx: &Context, opts: &SimpleStreamOptions) -> Va
                 tool
             }
         }).collect());
+    }
+    if native_web.search {
+        // No location: the API would otherwise assume the US.
+        let search = json!({"type": "web_search", "user_location": {"type": "approximate"}});
+        match body.get_mut("tools").and_then(Value::as_array_mut) {
+            Some(tools) => tools.push(search),
+            None => body["tools"] = json!([search]),
+        }
+        let include = body
+            .get_mut("include")
+            .and_then(Value::as_array_mut)
+            .map(std::mem::take)
+            .unwrap_or_default();
+        let mut include = include;
+        include.push(json!("web_search_call.action.sources"));
+        body["include"] = Value::Array(include);
     }
     if let Some(params) = &model.sampling_params {
         if let Value::Object(map) = &mut body {
@@ -2638,6 +2698,15 @@ async fn finish(
         _ => StopReason::Stop,
     };
     out.usage.cost = calculate_cost(&model.cost, &out.usage);
+    // The maker's own searches bill per call, on top of tokens.
+    let searches = out
+        .content
+        .iter()
+        .filter(|c| matches!(c, Content::ServerTool(tool) if tool.name == "web_search"))
+        .count();
+    if let (Some(native), true) = (model.native_web, searches > 0) {
+        out.usage.cost.total += searches as f64 * native.search_cost_per1k / 1000.0;
+    }
     if matches!(out.stop_reason, StopReason::Error | StopReason::Aborted) {
         if out.error_message.is_none() {
             out.error_message = match terminal_status {
@@ -2751,6 +2820,74 @@ mod tests {
         assert_eq!(body["service_tier"], "priority");
         assert_eq!(body["reasoning"]["mode"], "pro");
         assert_eq!(body["reasoning"]["effort"], "high");
+    }
+
+    fn search_tool(name: &str) -> Tool {
+        Tool {
+            name: name.into(),
+            description: "d".into(),
+            parameters: crate::types::Schema::new(json!({"type": "object"})),
+            constrained_sampling: None,
+        }
+    }
+
+    #[test]
+    fn the_makers_search_replaces_web_search_and_replays_its_item() {
+        let mut model = model();
+        model.native_web = Some(crate::model::NativeWeb {
+            search: true,
+            fetch: false,
+            search_cost_per1k: 10.0,
+        });
+        let call = json!({"type": "web_search_call", "id": "ws_1", "status": "completed",
+            "action": {"type": "search", "query": "q", "sources": [{"type": "url", "url": "https://a"}]}});
+        let mut assistant =
+            AssistantMessage::empty(model.api.clone(), &model.provider, &model.id, 0);
+        let mut answered =
+            AssistantMessage::empty(model.api.clone(), &model.provider, &model.id, 0);
+        push_web_search_call(&mut answered, &call);
+        push_web_search_call(&mut answered, &call);
+        assert_eq!(answered.content.len(), 1, "an item is recorded once");
+        let Content::ServerTool(tool) = &answered.content[0] else {
+            panic!()
+        };
+        assert_eq!(tool.input, json!({"query": "q"}));
+        assert_eq!(tool.sources[0].url, "https://a");
+        assistant.content = answered.content.clone();
+        assistant.content.push(Content::text("answer"));
+        let mut ctx = Context::new(vec![
+            Message::User(crate::UserMessage::new("hi", 0)),
+            Message::Assistant(Box::new(assistant)),
+            Message::User(crate::UserMessage::new("more", 0)),
+        ]);
+        ctx.tools = vec![search_tool("web_search"), search_tool("web_fetch")];
+        let mut opts = SimpleStreamOptions::default();
+        opts.native_web = true;
+        let body = build_request(&model, &ctx, &opts);
+        let tools = body["tools"].as_array().unwrap();
+        assert_eq!(tools.len(), 2);
+        assert_eq!(tools[0]["name"], "web_fetch");
+        assert_eq!(
+            tools[1],
+            json!({"type": "web_search", "user_location": {"type": "approximate"}})
+        );
+        assert!(body["include"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("web_search_call.action.sources")));
+        assert!(body["input"].as_array().unwrap().contains(&call));
+
+        // Off: Evo's tool stays and the item goes back as text to keep context.
+        opts.native_web = false;
+        let body = build_request(&model, &ctx, &opts);
+        assert_eq!(body["tools"].as_array().unwrap().len(), 2);
+        assert!(body["tools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|t| t["type"] == "function"));
+        assert!(!body["input"].as_array().unwrap().contains(&call));
+        assert!(body["input"].to_string().contains("Searched the web for q"));
     }
 
     #[test]
@@ -4459,4 +4596,57 @@ mod tests {
 
         server.await.unwrap();
     }
+}
+
+/// Record a `web_search_call` output item as the maker's own search: its query
+/// (or the page it opened), its sources, and the item to replay.
+fn push_web_search_call(out: &mut AssistantMessage, item: &Value) {
+    let id = item
+        .get("id")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_string();
+    if out
+        .content
+        .iter()
+        .any(|c| matches!(c, Content::ServerTool(tool) if tool.id == id))
+    {
+        return;
+    }
+    let action = item.get("action").unwrap_or(&Value::Null);
+    let input = match action.get("type").and_then(Value::as_str) {
+        Some("open_page") | Some("find_in_page") => {
+            json!({"url": action.get("url").cloned().unwrap_or(Value::Null)})
+        }
+        _ => json!({"query": action.get("query").cloned().unwrap_or(Value::Null)}),
+    };
+    let sources = action
+        .get("sources")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|source| {
+            Some(crate::types::ServerToolSource {
+                url: source.get("url")?.as_str()?.to_string(),
+                title: source
+                    .get("title")
+                    .and_then(Value::as_str)
+                    .map(str::to_string),
+            })
+        })
+        .collect();
+    let error = match item.get("status").and_then(Value::as_str) {
+        Some(status @ ("failed" | "incomplete")) => Some(status.to_string()),
+        _ => None,
+    };
+    out.content
+        .push(Content::ServerTool(crate::types::ServerToolContent {
+            kind: crate::types::ServerToolContentType,
+            id,
+            name: "web_search".into(),
+            input,
+            sources,
+            error,
+            raw: vec![item.clone()],
+        }));
 }
