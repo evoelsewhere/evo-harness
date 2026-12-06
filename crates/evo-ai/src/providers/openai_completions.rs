@@ -858,13 +858,15 @@ fn apply_thinking_fields(
                 body.insert("preserve_thinking".into(), Value::Bool(true));
             }
         }
+        // Kimi turns thinking off with `thinking: disabled`, on models with
+        // or without an effort ladder (k2.6 has only the toggle).
         Format::Kimi => {
-            if has_efforts {
-                if enabled {
+            if enabled {
+                if has_efforts {
                     effort(body);
-                } else if model.reasoning && can_disable {
-                    body.insert("thinking".into(), json!({"type": "disabled"}));
                 }
+            } else if model.reasoning && can_disable {
+                body.insert("thinking".into(), json!({"type": "disabled"}));
             }
         }
     }
@@ -2357,6 +2359,54 @@ mod tests {
         assert_eq!(messages[3]["tool_call_id"], calls[1]);
         assert_eq!(messages[3]["content"], "No result provided");
         assert_eq!(messages[4]["role"], "user");
+    }
+
+    #[test]
+    fn kimi_toggle_only_models_turn_thinking_off() {
+        let mut model = model();
+        model.compat = Some(StreamingProtocolCompat::OpenaiCompletions(
+            OpenaiCompletionsCompat {
+                thinking_format: Some(crate::model::OpenaiThinkingFormat::Kimi),
+                ..Default::default()
+            },
+        ));
+        let context = Context::new(vec![Message::User(UserMessage::new("hi", 0))]);
+        let mut off = SimpleStreamOptions::default();
+        off.reasoning = Some(ThinkingLevel::Off);
+        let body = build_request(&model, &context, &off);
+        assert_eq!(body["thinking"], json!({"type": "disabled"}));
+
+        let mut on = SimpleStreamOptions::default();
+        on.reasoning = Some(ThinkingLevel::High);
+        let body = build_request(&model, &context, &on);
+        assert!(body.get("thinking").is_none());
+        assert!(body.get("reasoning_effort").is_none());
+    }
+
+    #[test]
+    fn a_model_without_reasoning_controls_gets_no_effort() {
+        let mut model = model();
+        model.thinking_level_map = Some(
+            [
+                ThinkingLevel::Off,
+                ThinkingLevel::Minimal,
+                ThinkingLevel::Low,
+                ThinkingLevel::Medium,
+                ThinkingLevel::High,
+                ThinkingLevel::Xhigh,
+                ThinkingLevel::Max,
+            ]
+            .into_iter()
+            .map(|level| (level, None))
+            .collect(),
+        );
+        assert!(model.supported_thinking_levels().is_empty());
+        let level = model.clamp_thinking_level(ThinkingLevel::High);
+        let context = Context::new(vec![Message::User(UserMessage::new("hi", 0))]);
+        let mut opts = SimpleStreamOptions::default();
+        opts.reasoning = Some(level);
+        let body = build_request(&model, &context, &opts);
+        assert!(body.get("reasoning_effort").is_none());
     }
 
     #[tokio::test]

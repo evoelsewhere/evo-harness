@@ -46,6 +46,11 @@ pub struct DevModel {
     pub none_effort: bool,
     /// Named efforts (adaptive thinking) rather than only a token budget.
     pub effort_control: bool,
+    /// models.dev lists `reasoning_options: []`: the model reasons and takes
+    /// no control at all (no effort, toggle or budget).
+    pub no_controls: bool,
+    /// The largest thinking budget it takes (`budget_tokens.max`).
+    pub budget_max: Option<u64>,
     /// Prior reasoning must be replayed in this field (`reasoning_content`).
     pub interleaved_field: Option<String>,
     /// Per-model adapter override (`provider.npm`).
@@ -192,6 +197,7 @@ fn parse_model(id: &str, value: &Value) -> DevModel {
     // named efforts, an off toggle, a token budget (EvoFlux's
     // `_thinking_from_model`).
     if let Some(options) = value.get("reasoning_options").and_then(Value::as_array) {
+        model.no_controls = options.is_empty();
         let mut budget = false;
         for option in options {
             match option.get("type").and_then(Value::as_str) {
@@ -215,6 +221,7 @@ fn parse_model(id: &str, value: &Value) -> DevModel {
                 Some("toggle") => model.can_disable = true,
                 Some("budget_tokens") => {
                     budget = true;
+                    model.budget_max = option.get("max").and_then(Value::as_u64);
                     if option.get("min").and_then(Value::as_u64) == Some(0) {
                         model.can_disable = true;
                     }
@@ -347,6 +354,24 @@ impl DevModel {
     /// ones are unsupported (`None`), and `off` is unsupported unless the
     /// model can stop reasoning. `None` when models.dev states no controls.
     pub fn thinking_level_map(&self) -> Option<ThinkingLevelMap> {
+        if self.reasoning && self.no_controls {
+            // It always reasons and takes no control: every level, off
+            // included, is unsupported, so no adapter sends one.
+            return Some(
+                [
+                    ThinkingLevel::Off,
+                    ThinkingLevel::Minimal,
+                    ThinkingLevel::Low,
+                    ThinkingLevel::Medium,
+                    ThinkingLevel::High,
+                    ThinkingLevel::Xhigh,
+                    ThinkingLevel::Max,
+                ]
+                .into_iter()
+                .map(|level| (level, None))
+                .collect(),
+            );
+        }
         if !self.reasoning || self.efforts.is_empty() {
             return None;
         }
@@ -466,6 +491,21 @@ mod tests {
         assert_eq!(map[&ThinkingLevel::Medium].as_deref(), Some("medium"));
         assert_eq!(map[&ThinkingLevel::Max], None);
         assert!(!map.contains_key(&ThinkingLevel::Off));
+    }
+
+    #[test]
+    fn a_model_without_controls_supports_no_level() {
+        let model = parse_model(
+            "m",
+            &serde_json::json!({"reasoning": true, "reasoning_options": []}),
+        );
+        let map = model.thinking_level_map().unwrap();
+        assert!(map.values().all(Option::is_none));
+        assert!(map.contains_key(&ThinkingLevel::Off));
+
+        // No `reasoning_options` at all says nothing: the adapter default stays.
+        let unknown = parse_model("m", &serde_json::json!({"reasoning": true}));
+        assert!(unknown.thinking_level_map().is_none());
     }
 
     #[test]

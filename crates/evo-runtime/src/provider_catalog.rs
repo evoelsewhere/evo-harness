@@ -527,6 +527,12 @@ impl CatalogProvider {
             Api::AnthropicMessages => {
                 dev.map(|dev| StreamingProtocolCompat::AnthropicMessages(dev.anthropic_compat()))
             }
+            Api::GoogleGenerativeAi => dev.filter(|dev| dev.reasoning).map(|dev| {
+                StreamingProtocolCompat::Google(evo_ai::model::GoogleCompat {
+                    thinking_levels: Some(dev.effort_control),
+                    thinking_budget_max: dev.budget_max,
+                })
+            }),
             Api::BedrockConverseStream => dev.filter(|dev| dev.effort_control).map(|_| {
                 StreamingProtocolCompat::Bedrock(evo_ai::model::BedrockCompat {
                     adaptive_thinking: Some(true),
@@ -875,6 +881,33 @@ mod tests {
             glm.headers.as_ref().unwrap()["x-opencode-session"],
             "evo-test"
         );
+    }
+
+    #[test]
+    fn gemini_thinking_controls_come_from_models_dev() {
+        let db = ModelsDev::parse(
+            &serde_json::json!({"google": {"id": "google", "models": {
+                "budget-model": {"id": "budget-model", "reasoning": true,
+                    "reasoning_options": [{"type": "budget_tokens", "min": 128, "max": 32768}]},
+                "level-model": {"id": "level-model", "reasoning": true,
+                    "reasoning_options": [{"type": "effort", "values": ["low", "high"]}]}
+            }}})
+            .to_string(),
+        )
+        .unwrap();
+        let state = ProviderState {
+            models_dev: Some(&db),
+            session_id: "s",
+            ..Default::default()
+        };
+        let models = find("googlegenai").unwrap().models(&state, &NoEnv);
+        let compat = |id: &str| match &models.iter().find(|m| m.id == id).unwrap().compat {
+            Some(StreamingProtocolCompat::Google(compat)) => compat.clone(),
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(compat("budget-model").thinking_levels, Some(false));
+        assert_eq!(compat("budget-model").thinking_budget_max, Some(32_768));
+        assert_eq!(compat("level-model").thinking_levels, Some(true));
     }
 
     #[test]

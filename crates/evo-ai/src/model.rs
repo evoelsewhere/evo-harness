@@ -190,6 +190,17 @@ pub struct BedrockCompat {
     pub adaptive_thinking: Option<bool>,
 }
 
+/// Compatibility flags for the Gemini API, from models.dev.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(default, rename_all = "camelCase")]
+pub struct GoogleCompat {
+    /// Named thinking levels (`thinkingLevel`, Gemini 3 and later) rather
+    /// than a token budget (`thinkingBudget`).
+    pub thinking_levels: Option<bool>,
+    /// The largest `thinkingBudget` the model takes.
+    pub thinking_budget_max: Option<u64>,
+}
+
 /// Per-API compat blob. Matches the TS `compat?` discriminator on `Model`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -199,6 +210,7 @@ pub enum StreamingProtocolCompat {
     OpenaiCompletions(OpenaiCompletionsCompat),
     OpenaiResponses(OpenaiResponsesCompat),
     Bedrock(BedrockCompat),
+    Google(GoogleCompat),
     /// Custom / unknown API compat (opaque passthrough).
     Other(serde_json::Value),
     /// No compat configured (default for faux and simple providers).

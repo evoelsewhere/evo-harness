@@ -123,10 +123,28 @@ fn inline_image(data: &str, mime: &str) -> Value {
     json!({"inlineData": {"mimeType": mime, "data": data}})
 }
 
-/// Gemini 3 and later sign their reasoning; earlier models never do.
+/// What models.dev says about the model's thinking controls, when it does.
+fn compat(model: &Model) -> Option<&crate::model::GoogleCompat> {
+    match model.compat.as_ref() {
+        Some(crate::model::StreamingProtocolCompat::Google(compat)) => Some(compat),
+        _ => None,
+    }
+}
+
+/// Whether the model thinks at named levels (Gemini 3 and later); otherwise it
+/// takes a token budget. Unknown to models.dev: whether it lists levels.
+fn named_thinking_levels(model: &Model) -> bool {
+    compat(model)
+        .and_then(|compat| compat.thinking_levels)
+        .unwrap_or(model.thinking_level_map.is_some())
+}
+
+/// Models that think at named levels sign their reasoning, and their function
+/// calls need a signature even when it is lost; budget models never sign.
 fn requires_signatures(model: &Model) -> bool {
-    let id = model.id.to_ascii_lowercase();
-    !(id.starts_with("gemini-1") || id.starts_with("gemini-2") || id.contains("gemma"))
+    compat(model)
+        .and_then(|compat| compat.thinking_levels)
+        .unwrap_or(true)
 }
 
 /// Answer calls the history left without a response (an interrupted turn):
@@ -189,21 +207,27 @@ fn effort_for(model: &Model, level: ThinkingLevel) -> Option<String> {
 }
 
 fn thinking_budget(model: &Model, level: ThinkingLevel) -> Option<i64> {
-    let pro = model.id.to_ascii_lowercase().contains("pro");
-    Some(match level {
-        ThinkingLevel::Off => return (!pro).then_some(0),
+    // models.dev maps "off" to unsupported for a model whose budget cannot
+    // reach zero: leave its default then.
+    let can_stop = !matches!(
+        model
+            .thinking_level_map
+            .as_ref()
+            .and_then(|map| map.get(&ThinkingLevel::Off)),
+        Some(None)
+    );
+    let budget: i64 = match level {
+        ThinkingLevel::Off => return can_stop.then_some(0),
         ThinkingLevel::Minimal => 512,
         ThinkingLevel::Low => 2048,
         ThinkingLevel::Medium => 8192,
         ThinkingLevel::High => 16_384,
-        ThinkingLevel::Xhigh | ThinkingLevel::Max => {
-            if pro {
-                32_768
-            } else {
-                24_576
-            }
-        }
-    })
+        ThinkingLevel::Xhigh | ThinkingLevel::Max => 32_768,
+    };
+    let ceiling = compat(model)
+        .and_then(|compat| compat.thinking_budget_max)
+        .map_or(24_576, |max| max as i64);
+    Some(budget.min(ceiling))
 }
 
 /// `thinkingConfig` for the requested level, or `None` to leave the model's
@@ -212,7 +236,7 @@ fn thinking_config(model: &Model, level: ThinkingLevel) -> Option<Value> {
     if !model.reasoning {
         return None;
     }
-    if model.thinking_level_map.is_some() {
+    if named_thinking_levels(model) {
         // Named efforts (Gemini 3). Thinking cannot be switched off; "off"
         // asks for the least and hides it.
         let effective = if level == ThinkingLevel::Off {
@@ -983,10 +1007,25 @@ mod tests {
             thinking_config(&flash, ThinkingLevel::Off).unwrap(),
             json!({"thinkingBudget": 0})
         );
+        // A budget model that cannot stop (models.dev: off unsupported) keeps
+        // its default, even with an effort map built from its budget.
+        let mut pro = gemini("gemini-2.5-pro");
+        pro.compat = Some(crate::model::StreamingProtocolCompat::Google(
+            crate::model::GoogleCompat {
+                thinking_levels: Some(false),
+                thinking_budget_max: Some(32_768),
+            },
+        ));
+        pro.thinking_level_map = Some(crate::types::ThinkingLevelMap::from([
+            (ThinkingLevel::Off, None),
+            (ThinkingLevel::High, Some("high".to_string())),
+        ]));
+        assert_eq!(thinking_config(&pro, ThinkingLevel::Off), None);
         assert_eq!(
-            thinking_config(&gemini("gemini-2.5-pro"), ThinkingLevel::Off),
-            None
+            thinking_config(&pro, ThinkingLevel::Xhigh).unwrap(),
+            json!({"thinkingBudget": 32_768, "includeThoughts": true})
         );
+        assert!(!requires_signatures(&pro));
         assert_eq!(
             thinking_config(&flash, ThinkingLevel::Medium).unwrap(),
             json!({"thinkingBudget": 8192, "includeThoughts": true})
