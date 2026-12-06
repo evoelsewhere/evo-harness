@@ -16,6 +16,9 @@ pub mod aws_credentials;
 pub mod bedrock;
 
 #[cfg(feature = "providers")]
+pub mod gcp_credentials;
+
+#[cfg(feature = "providers")]
 pub mod google;
 
 #[cfg(feature = "providers")]

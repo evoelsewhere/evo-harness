@@ -90,7 +90,7 @@ Shell commands: `chat_delete`, `workspace_remove`. Engine RPC: `get_provider_usa
 | Anthropic | API key | Anthropic Messages |
 | Xiaomi MiMo | API key, or "Sign in with Xiaomi" (the platform mints a key and returns it X25519/AES-GCM-sealed to a loopback port; token plans also return their host) | Chat Completions (`thinking` with `budget_tokens` + `reasoning_content` replay) |
 | Google Gemini | API key (`x-goog-api-key`) | Gemini API `streamGenerateContent` (thought signatures replayed, `thinkingConfig` level or budget) |
-| Google Vertex AI | Cloud API key; express mode or project + location | The same Gemini provider under `…/publishers/google` (Gemini models only) |
+| Google Vertex AI | Cloud API key (express mode or project + location), or Application Default Credentials (`gcloud auth application-default login` or a service account file) sent as an OAuth token, at the saved project or the ADC's own | The same Gemini provider under `…/publishers/google` (Gemini models only) |
 | DeepSeek, Z.ai, Kimi/Moonshot, Qwen | API key | Chat Completions with each vendor's thinking dialect (`thinkingFormat`: deepseek, glm, kimi, qwen), plan rows included |
 | OpenCode Zen / Go | API key | Chat Completions, Responses or Anthropic Messages per model (models.dev routes) |
 | OpenAI Codex | ChatGPT sign-in (PKCE on `localhost:1455`), refresh tokens | Responses at `chatgpt.com/backend-api/codex/responses` |

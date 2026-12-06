@@ -228,6 +228,16 @@ pub(crate) fn resolve_refreshable(
             return credential(key, CredentialSource::Environment(name.into()), bearer);
         }
     }
+    // Vertex AI also takes Google Cloud Application Default Credentials (a
+    // `gcloud auth application-default login` or service account file),
+    // turned into an OAuth token per request by evo-ai.
+    if provider == "vertexai" && evo_ai::providers::gcp_credentials::adc_available() {
+        return credential(
+            evo_ai::providers::gcp_credentials::ADC_CREDENTIAL.to_string(),
+            CredentialSource::Environment("GOOGLE_APPLICATION_CREDENTIALS".into()),
+            false,
+        );
+    }
     // Bedrock also signs with the AWS default chain: access keys, a named
     // profile, a web identity (EKS) or a container endpoint (ECS/EKS) in the
     // environment (resolved per request by evo-ai).

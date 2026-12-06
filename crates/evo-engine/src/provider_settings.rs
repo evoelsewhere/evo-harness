@@ -382,8 +382,8 @@ fn fields(
             vec![
                 secret(
                     "apiKey",
-                    "Google Cloud API key",
-                    true,
+                    "Google Cloud API key (optional with gcloud credentials)",
+                    !evo_ai::providers::gcp_credentials::adc_available(),
                     stored_key.is_some(),
                     provider.api_key_env.as_deref(),
                     env_key,

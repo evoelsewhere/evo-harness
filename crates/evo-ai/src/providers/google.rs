@@ -779,6 +779,23 @@ pub(crate) fn stream_url(model: &Model) -> String {
     format!("{base}/models/{}:streamGenerateContent?alt=sse", model.id)
 }
 
+/// An OAuth token only works on a project's endpoint, not express mode's:
+/// without a saved project, Vertex's express URL gets the ADC's own project
+/// (at the `global` location).
+fn with_adc_project(url: String, project: Option<String>) -> String {
+    const EXPRESS: &str = "aiplatform.googleapis.com/v1/publishers/";
+    match project {
+        Some(project) if url.contains(EXPRESS) => url.replacen(
+            EXPRESS,
+            &format!(
+                "aiplatform.googleapis.com/v1/projects/{project}/locations/global/publishers/"
+            ),
+            1,
+        ),
+        _ => url,
+    }
+}
+
 async fn run_stream(
     producer: &mut AssistantMessageEventStreamProducer,
     http: reqwest::Client,
@@ -797,7 +814,10 @@ async fn run_stream(
             .await;
         return;
     };
-    let url = stream_url(model);
+    let mut url = stream_url(model);
+    if key == super::gcp_credentials::ADC_CREDENTIAL {
+        url = with_adc_project(url, super::gcp_credentials::adc_project());
+    }
     let bytes = match serde_json::to_vec(&body) {
         Ok(bytes) => bytes,
         Err(error) => {
@@ -822,7 +842,28 @@ async fn run_stream(
         }
     }
     crate::provider::set_http_header(&mut headers, "authorization", None);
-    crate::provider::set_http_header(&mut headers, "x-goog-api-key", Some(&key));
+    if key == super::gcp_credentials::ADC_CREDENTIAL {
+        // Vertex AI with Application Default Credentials: an OAuth token.
+        match super::gcp_credentials::access_token(&http).await {
+            Ok((token, quota_project)) => {
+                let bearer = format!("Bearer {token}");
+                crate::provider::set_http_header(&mut headers, "authorization", Some(&bearer));
+                if let Some(project) = quota_project {
+                    crate::provider::set_http_header(
+                        &mut headers,
+                        "x-goog-user-project",
+                        Some(&project),
+                    );
+                }
+            }
+            Err(error) => {
+                state.error(producer, error, false).await;
+                return;
+            }
+        }
+    } else {
+        crate::provider::set_http_header(&mut headers, "x-goog-api-key", Some(&key));
+    }
     crate::http::ensure_user_agent(&mut headers);
     let timeout = opts.request_timeout();
     let signal = opts.signal.clone();
@@ -973,6 +1014,21 @@ mod tests {
         model.reasoning = true;
         model.max_tokens = 65_536;
         model
+    }
+
+    #[test]
+    fn adc_requests_go_to_a_project_endpoint() {
+        let express = "https://aiplatform.googleapis.com/v1/publishers/google/models/g:streamGenerateContent?alt=sse";
+        assert_eq!(
+            with_adc_project(express.into(), Some("proj".into())),
+            "https://aiplatform.googleapis.com/v1/projects/proj/locations/global/publishers/google/models/g:streamGenerateContent?alt=sse"
+        );
+        let regional = "https://us-central1-aiplatform.googleapis.com/v1/projects/p/locations/us-central1/publishers/google/models/g:streamGenerateContent";
+        assert_eq!(
+            with_adc_project(regional.into(), Some("other".into())),
+            regional
+        );
+        assert_eq!(with_adc_project(express.into(), None), express);
     }
 
     #[test]
