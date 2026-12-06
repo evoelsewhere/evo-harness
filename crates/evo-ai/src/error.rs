@@ -15,6 +15,8 @@ pub enum AiError {
     Http {
         status: Option<u16>,
         message: String,
+        /// What the response said about retrying, when it said anything.
+        retry: Option<Box<RetryHint>>,
     },
     /// SSE parse / stream-corruption failure.
     Sse { message: String },
@@ -30,18 +32,81 @@ pub enum AiError {
     Usage { message: String },
 }
 
+/// The retry headers of a failed response (`retry-after`, `retry-after-ms`,
+/// `x-should-retry`), raw.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct RetryHint {
+    pub retry_after: Option<String>,
+    pub retry_after_ms: Option<String>,
+    pub should_retry: Option<String>,
+}
+
+impl RetryHint {
+    /// The hint the headers `header` reads carry, or `None` when they carry none.
+    pub fn from_headers<'a>(mut header: impl FnMut(&str) -> Option<&'a str>) -> Option<Box<Self>> {
+        let mut read = |name: &str| header(name).map(|value| value.trim().to_string());
+        let hint = Self {
+            retry_after: read("retry-after"),
+            retry_after_ms: read("retry-after-ms"),
+            should_retry: read("x-should-retry"),
+        };
+        (hint != Self::default()).then(|| Box::new(hint))
+    }
+}
+
+impl AiError {
+    /// An HTTP failure with no retry hint.
+    pub fn http(status: Option<u16>, message: impl Into<String>) -> Self {
+        AiError::Http {
+            status,
+            message: message.into(),
+            retry: None,
+        }
+    }
+
+    /// A failed response: its status and retry headers. The body, read after,
+    /// goes in with [`with_message`].
+    #[cfg(feature = "providers")]
+    pub(crate) fn http_response(response: &reqwest::Response) -> Self {
+        let headers = response.headers();
+        AiError::Http {
+            status: Some(response.status().as_u16()),
+            message: String::new(),
+            retry: RetryHint::from_headers(|name| {
+                headers.get(name).and_then(|value| value.to_str().ok())
+            }),
+        }
+    }
+}
+
+/// `error` with its message replaced (a failed response's body, read after
+/// its headers).
+#[cfg_attr(not(feature = "providers"), allow(dead_code))]
+pub(crate) fn with_message(error: AiError, message: impl Into<String>) -> AiError {
+    match error {
+        AiError::Http { status, retry, .. } => AiError::Http {
+            status,
+            message: message.into(),
+            retry,
+        },
+        other => other,
+    }
+}
+
 impl fmt::Display for AiError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             AiError::Http {
                 status: Some(s),
                 message,
+                ..
             } => {
                 write!(f, "http error {s}: {message}")
             }
             AiError::Http {
                 status: None,
                 message,
+                ..
             } => write!(f, "http error: {message}"),
             AiError::Sse { message } => write!(f, "sse error: {message}"),
             AiError::Auth { message } => write!(f, "auth error: {message}"),

@@ -569,6 +569,12 @@ pub fn is_retryable_assistant_error(message: &AssistantMessage) -> bool {
         "try your request again",
         "please retry your request",
         "resourceexhausted",
+        // Bedrock's mid-stream exceptions, which AWS says to retry
+        // (`<exceptionType>: <message>`).
+        "throttlingexception",
+        "serviceunavailableexception",
+        "modelstreamerrorexception",
+        "internalserverexception",
         // The request body was too big. The harness retry loop trims older
         // images before the next attempt (`image_budget`).
         "413",
@@ -1034,6 +1040,21 @@ mod tests {
         let ops = extract_file_operations(&[], &[compaction], Some(0));
         assert!(ops.read.contains("/r"));
         assert!(ops.edited.contains("/m"));
+    }
+
+    #[test]
+    fn bedrock_stream_exceptions_are_retryable() {
+        for kind in [
+            "throttlingException",
+            "serviceUnavailableException",
+            "modelStreamErrorException",
+            "internalServerException",
+        ] {
+            let mut message = AssistantMessage::empty(evo_ai::types::Api::Faux, "p", "m", 0);
+            message.stop_reason = StopReason::Error;
+            message.error_message = Some(format!("{kind}: try later"));
+            assert!(is_retryable_assistant_error(&message), "{kind}");
+        }
     }
 
     /// A host error that fails a turn closed so a recorded tool call cannot run

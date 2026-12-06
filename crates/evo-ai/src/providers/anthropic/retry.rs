@@ -53,12 +53,16 @@ impl From<&AiError> for ProviderRequestError {
     /// status the retry predicate needs; `Abort` is not retryable.
     fn from(err: &AiError) -> Self {
         match err {
-            AiError::Http { status, message } => ProviderRequestError {
+            AiError::Http {
+                status,
+                message,
+                retry,
+            } => ProviderRequestError {
                 status: *status,
                 message: message.clone(),
-                retry_after: None,
-                retry_after_ms: None,
-                x_should_retry: None,
+                retry_after: retry.as_ref().and_then(|r| r.retry_after.clone()),
+                retry_after_ms: retry.as_ref().and_then(|r| r.retry_after_ms.clone()),
+                x_should_retry: retry.as_ref().and_then(|r| r.should_retry.clone()),
             },
             other => ProviderRequestError {
                 status: None,
@@ -211,10 +215,7 @@ mod tests {
     use std::sync::Arc;
 
     fn http_err(status: Option<u16>) -> AiError {
-        AiError::Http {
-            status,
-            message: "boom".to_string(),
-        }
+        AiError::http(status, "boom")
     }
 
     #[tokio::test]
@@ -369,6 +370,25 @@ mod tests {
         .unwrap_err();
         handle.await.unwrap();
         assert!(matches!(err, AiError::Abort { .. }));
+    }
+
+    #[test]
+    fn a_failed_response_carries_its_retry_headers() {
+        let headers = [("retry-after", "7"), ("x-should-retry", "true")];
+        let err = AiError::Http {
+            status: Some(429),
+            message: "slow down".into(),
+            retry: crate::error::RetryHint::from_headers(|name| {
+                headers.iter().find(|(n, _)| *n == name).map(|(_, v)| *v)
+            }),
+        };
+        let projected = ProviderRequestError::from(&err);
+        assert_eq!(projected.x_should_retry.as_deref(), Some("true"));
+        assert_eq!(
+            retry_delay(&projected, 0, None).unwrap(),
+            Duration::from_secs(7)
+        );
+        assert!(crate::error::RetryHint::from_headers(|_| None).is_none());
     }
 
     #[test]

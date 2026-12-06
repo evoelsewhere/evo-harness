@@ -352,10 +352,10 @@ impl SseEventStream {
                         None => std::future::pending::<()>().await,
                     }
                 } => {
-                    return Err(AiError::Http {
-                        status: Some(408),
-                        message: "stream idle timeout: no response bytes received; retry the request or increase --stream-idle-timeout".into(),
-                    });
+                    return Err(AiError::http(
+                        Some(408),
+                        "stream idle timeout: no response bytes received; retry the request or increase --stream-idle-timeout",
+                    ));
                 }
             };
 

@@ -233,12 +233,9 @@ async fn run_stream(
                 if status.is_success() {
                     Ok(response)
                 } else {
-                    let code = status.as_u16();
+                    let failed = AiError::http_response(&response);
                     let message = response.text().await.unwrap_or_default();
-                    Err(AiError::Http {
-                        status: Some(code),
-                        message,
-                    })
+                    Err(crate::error::with_message(failed, message))
                 }
             }
         },
@@ -319,8 +316,18 @@ fn build_request(model: &Model, ctx: &Context, opts: &SimpleStreamOptions) -> Va
     }
     let mut pending_tool_images = Vec::new();
     let mut last_was_tool_result = false;
+    let ids = foreign_tool_call_ids(model, &ctx.messages);
+    let wire_id = |id: &str| ids.get(id).cloned().unwrap_or_else(|| id.to_string());
+    // Calls of the last assistant turn still waiting for their result.
+    let mut unanswered: Vec<(String, String)> = Vec::new();
     for message in &ctx.messages {
         if !matches!(message, Message::ToolResult(_)) {
+            answer_unanswered(
+                model,
+                &mut messages,
+                &mut unanswered,
+                &mut last_was_tool_result,
+            );
             flush_tool_result_images(model, &mut messages, &mut pending_tool_images);
         }
         match message {
@@ -370,7 +377,7 @@ fn build_request(model: &Model, ctx: &Context, opts: &SimpleStreamOptions) -> Va
                     .iter()
                     .filter_map(|content| match content {
                         Content::ToolCall(call) => Some(json!({
-                            "id": call.id,
+                            "id": wire_id(&call.id),
                             "type": "function",
                             "function": {
                                 "name": call.name,
@@ -393,6 +400,14 @@ fn build_request(model: &Model, ctx: &Context, opts: &SimpleStreamOptions) -> Va
                     "content": assistant_content,
                 });
                 if !tool_calls.is_empty() {
+                    unanswered = message
+                        .content
+                        .iter()
+                        .filter_map(|content| match content {
+                            Content::ToolCall(call) => Some((wire_id(&call.id), call.name.clone())),
+                            _ => None,
+                        })
+                        .collect();
                     value["tool_calls"] = Value::Array(tool_calls);
                 }
                 if compat(model).and_then(|compat| compat.requires_reasoning_content) == Some(true)
@@ -406,6 +421,31 @@ fn build_request(model: &Model, ctx: &Context, opts: &SimpleStreamOptions) -> Va
                         })
                         .collect();
                     value["reasoning_content"] = Value::String(reasoning);
+                }
+                // Signed reasoning goes back only to the model that wrote it.
+                if message.provider == model.provider
+                    && message.api == model.api
+                    && message.model == model.id
+                {
+                    for content in &message.content {
+                        let Content::Thinking(thinking) = content else {
+                            continue;
+                        };
+                        let Some(replay) = thinking
+                            .thinking_signature
+                            .as_deref()
+                            .and_then(|s| serde_json::from_str::<Value>(s).ok())
+                        else {
+                            continue;
+                        };
+                        if let Some(details) = replay.get("reasoning_details") {
+                            value["reasoning_details"] = details.clone();
+                        }
+                        if let Some(opaque) = replay.get("reasoning_opaque") {
+                            value["reasoning_opaque"] = opaque.clone();
+                            value["reasoning_text"] = Value::String(thinking.thinking.clone());
+                        }
+                    }
                 }
                 messages.push(value);
                 last_was_tool_result = false;
@@ -423,9 +463,11 @@ fn build_request(model: &Model, ctx: &Context, opts: &SimpleStreamOptions) -> Va
                 } else {
                     "(no tool output)".to_string()
                 };
+                let tool_call_id = wire_id(&message.tool_call_id);
+                unanswered.retain(|(id, _)| *id != tool_call_id);
                 let mut value = json!({
                     "role": "tool",
-                    "tool_call_id": message.tool_call_id,
+                    "tool_call_id": tool_call_id,
                     "content": content,
                 });
                 if requires_tool_result_name(model) && !message.tool_name.is_empty() {
@@ -449,6 +491,12 @@ fn build_request(model: &Model, ctx: &Context, opts: &SimpleStreamOptions) -> Va
             }
         }
     }
+    answer_unanswered(
+        model,
+        &mut messages,
+        &mut unanswered,
+        &mut last_was_tool_result,
+    );
     flush_tool_result_images(model, &mut messages, &mut pending_tool_images);
 
     let mut body = Map::new();
@@ -495,6 +543,66 @@ fn build_request(model: &Model, ctx: &Context, opts: &SimpleStreamOptions) -> Va
         }
     }
     Value::Object(body)
+}
+
+/// Tool-call ids written by another model, mapped to ids every
+/// OpenAI-compatible endpoint takes: nine ASCII letters and digits (Mistral
+/// accepts nothing else; OpenAI caps ids at 40 characters, and Responses ids
+/// run to hundreds). Derived from the original, so a call and its result
+/// still match; this model's own ids are left alone.
+fn foreign_tool_call_ids(
+    model: &Model,
+    messages: &[Message],
+) -> std::collections::HashMap<String, String> {
+    use sha2::{Digest, Sha256};
+    const ALPHABET: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
+    let mut ids = std::collections::HashMap::new();
+    for message in messages {
+        let Message::Assistant(assistant) = message else {
+            continue;
+        };
+        if assistant.provider == model.provider
+            && assistant.api == model.api
+            && assistant.model == model.id
+        {
+            continue;
+        }
+        for content in &assistant.content {
+            if let Content::ToolCall(call) = content {
+                let digest = Sha256::digest(call.id.as_bytes());
+                let id: String = digest
+                    .iter()
+                    .take(9)
+                    .map(|byte| ALPHABET[*byte as usize % ALPHABET.len()] as char)
+                    .collect();
+                ids.insert(call.id.clone(), id);
+            }
+        }
+    }
+    ids
+}
+
+/// Answer calls the history left without a result (an interrupted turn):
+/// every endpoint rejects an assistant `tool_calls` entry with no `tool`
+/// message after it.
+fn answer_unanswered(
+    model: &Model,
+    messages: &mut Vec<Value>,
+    unanswered: &mut Vec<(String, String)>,
+    last_was_tool_result: &mut bool,
+) {
+    for (id, name) in unanswered.drain(..) {
+        let mut value = json!({
+            "role": "tool",
+            "tool_call_id": id,
+            "content": "No result provided",
+        });
+        if requires_tool_result_name(model) && !name.is_empty() {
+            value["name"] = Value::String(name);
+        }
+        messages.push(value);
+        *last_was_tool_result = true;
+    }
 }
 
 fn flush_tool_result_images(
@@ -714,16 +822,22 @@ fn apply_thinking_fields(
     };
     match format {
         Format::Openai => effort(body),
+        // These dialects switch reasoning off with the toggle; an effort
+        // (even `none`) rides along only while it is on.
         Format::Deepseek => {
             toggle(body, json!({"type": "enabled"}));
-            effort(body);
+            if enabled {
+                effort(body);
+            }
         }
         Format::Budget => {
             toggle(
                 body,
                 json!({"type": "enabled", "budget_tokens": thinking_budget(model, opts)}),
             );
-            effort(body);
+            if enabled {
+                effort(body);
+            }
         }
         Format::Glm => toggle(body, json!({"type": "enabled", "clear_thinking": false})),
         Format::Qwen => {
@@ -828,6 +942,10 @@ struct StreamState {
     pending_thinking: String,
     /// When a batched delta was last emitted, for [`DELTA_FLUSH_INTERVAL`].
     last_flush: Instant,
+    /// OpenRouter-style `reasoning_details`, merged by their `index`.
+    reasoning_details: BTreeMap<u64, Value>,
+    /// Copilot's opaque reasoning signature (`reasoning_opaque`).
+    reasoning_opaque: String,
 }
 
 impl StreamState {
@@ -848,7 +966,52 @@ impl StreamState {
             pending_text: String::new(),
             pending_thinking: String::new(),
             last_flush: Instant::now(),
+            reasoning_details: BTreeMap::new(),
+            reasoning_opaque: String::new(),
         }
+    }
+
+    /// Fold one streamed `reasoning_details` entry into the entry with its
+    /// `index`: text-like fields arrive in pieces, the rest once.
+    fn merge_reasoning_detail(&mut self, detail: &Value) {
+        let Some(incoming) = detail.as_object() else {
+            return;
+        };
+        let index = incoming
+            .get("index")
+            .and_then(Value::as_u64)
+            .unwrap_or(self.reasoning_details.len() as u64);
+        let entry = self
+            .reasoning_details
+            .entry(index)
+            .or_insert_with(|| Value::Object(serde_json::Map::new()));
+        let Some(entry) = entry.as_object_mut() else {
+            return;
+        };
+        for (key, value) in incoming {
+            match (key.as_str(), entry.get_mut(key), value) {
+                (
+                    "text" | "summary" | "data" | "signature",
+                    Some(Value::String(have)),
+                    Value::String(more),
+                ) => have.push_str(more),
+                (_, Some(have), _) if !have.is_null() => {}
+                _ => {
+                    entry.insert(key.clone(), value.clone());
+                }
+            }
+        }
+    }
+
+    /// What the next request must send back verbatim for this turn's
+    /// reasoning, kept as the thinking block's signature.
+    fn reasoning_replay(&self) -> Option<Value> {
+        if !self.reasoning_details.is_empty() {
+            let details: Vec<Value> = self.reasoning_details.values().cloned().collect();
+            return Some(json!({ "reasoning_details": details }));
+        }
+        (!self.reasoning_opaque.is_empty())
+            .then(|| json!({ "reasoning_opaque": self.reasoning_opaque }))
     }
 
     /// Whether a pending batch should be emitted now: either it has grown past
@@ -957,6 +1120,29 @@ impl StreamState {
             .filter(|s| !s.is_empty());
         if let Some(thinking) = thinking {
             self.push_thinking(producer, thinking).await;
+        }
+        if let Some(details) = delta.get("reasoning_details").and_then(Value::as_array) {
+            for detail in details {
+                self.merge_reasoning_detail(detail);
+            }
+            // Gateways that send only the structured form still show its text.
+            if thinking.is_none() {
+                let text: String = details
+                    .iter()
+                    .filter_map(|d| d.get("text").or_else(|| d.get("summary")))
+                    .filter_map(Value::as_str)
+                    .collect();
+                if !text.is_empty() {
+                    self.push_thinking(producer, &text).await;
+                }
+            }
+        }
+        if let Some(opaque) = delta
+            .get("reasoning_opaque")
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty())
+        {
+            self.reasoning_opaque.push_str(opaque);
         }
         if let Some(tool_calls) = delta.get("tool_calls").and_then(Value::as_array) {
             for tool in tool_calls {
@@ -1119,6 +1305,18 @@ impl StreamState {
         // Terminal boundary: emit the last batched delta before the `*End`
         // events, otherwise the tail of a short final chunk would be visible in
         // the final message but never in the delta stream.
+        if let Some(replay) = self.reasoning_replay() {
+            if self.thinking_index.is_none() {
+                // Encrypted-only reasoning: an empty block carries it.
+                self.push_thinking(producer, "").await;
+            }
+            if let Some(Content::Thinking(thinking)) = self
+                .thinking_index
+                .and_then(|index| self.output.content.get_mut(index))
+            {
+                thinking.thinking_signature = Some(replay.to_string());
+            }
+        }
         self.flush_pending(producer).await;
         if let Some(index) = self.text_index {
             let content = match self.output.content.get(index) {
@@ -1605,6 +1803,33 @@ mod tests {
         );
     }
 
+    #[test]
+    fn thinking_off_sends_the_none_effort_a_model_lists() {
+        let mut model = model();
+        model.thinking_level_map = Some(crate::types::ThinkingLevelMap::from([
+            (ThinkingLevel::Off, Some("none".to_string())),
+            (ThinkingLevel::High, Some("high".to_string())),
+        ]));
+        let context = Context::new(vec![Message::User(UserMessage::new("hi", 0))]);
+        let mut off = SimpleStreamOptions::default();
+        off.reasoning = Some(ThinkingLevel::Off);
+        assert_eq!(
+            build_request(&model, &context, &off)["reasoning_effort"],
+            "none"
+        );
+
+        // A toggle dialect turns thinking off with its toggle alone.
+        model.compat = Some(StreamingProtocolCompat::OpenaiCompletions(
+            OpenaiCompletionsCompat {
+                thinking_format: Some(crate::model::OpenaiThinkingFormat::Deepseek),
+                ..Default::default()
+            },
+        ));
+        let body = build_request(&model, &context, &off);
+        assert_eq!(body["thinking"], json!({"type": "disabled"}));
+        assert!(body.get("reasoning_effort").is_none());
+    }
+
     fn model() -> Model {
         let mut model = Model::new(
             "gpt-test",
@@ -2032,6 +2257,130 @@ mod tests {
             "data:image/png;base64,aW1hZ2U="
         );
         assert_eq!(body["store"], false);
+    }
+
+    #[tokio::test]
+    async fn opaque_reasoning_is_kept_and_replayed_to_the_same_model() {
+        let model = model();
+        let (mut producer, _stream) = create_assistant_message_event_stream();
+        let mut state = StreamState::new(&model);
+        state.start(&mut producer).await;
+        for delta in [
+            json!({"reasoning": "Let me ", "reasoning_details": [
+                {"type": "reasoning.text", "text": "Let me ", "format": "anthropic-claude-v1", "index": 0}]}),
+            json!({"reasoning": "think.", "reasoning_details": [
+                {"type": "reasoning.text", "text": "think.", "index": 0}]}),
+            json!({"reasoning_details": [
+                {"type": "reasoning.text", "signature": "sig", "index": 0}]}),
+        ] {
+            state
+                .apply_chunk(&mut producer, &json!({"choices": [{"delta": delta}]}))
+                .await;
+        }
+        state
+            .apply_chunk(
+                &mut producer,
+                &json!({"choices": [{"delta": {"content": "done"}, "finish_reason": "stop"}]}),
+            )
+            .await;
+        state.finish(&mut producer, &model).await;
+        let Content::Thinking(thinking) = &state.output.content[0] else {
+            panic!("thinking first");
+        };
+        assert_eq!(thinking.thinking, "Let me think.");
+
+        let history = |assistant: AssistantMessage| {
+            Context::new(vec![
+                Message::User(UserMessage::new("hi", 0)),
+                Message::Assistant(Box::new(assistant)),
+                Message::User(UserMessage::new("more", 0)),
+            ])
+        };
+        let body = build_request(
+            &model,
+            &history(state.output.clone()),
+            &SimpleStreamOptions::default(),
+        );
+        assert_eq!(
+            body["messages"][1]["reasoning_details"],
+            json!([{"type": "reasoning.text", "text": "Let me think.",
+                    "format": "anthropic-claude-v1", "index": 0, "signature": "sig"}])
+        );
+
+        // Another model never receives it.
+        let mut other = model.clone();
+        other.id = "other".into();
+        let body = build_request(
+            &other,
+            &history(state.output.clone()),
+            &SimpleStreamOptions::default(),
+        );
+        assert!(body["messages"][1].get("reasoning_details").is_none());
+    }
+
+    #[test]
+    fn foreign_tool_ids_are_rewritten_and_unanswered_calls_answered() {
+        let model = model();
+        let mut foreign = AssistantMessage::empty(Api::OpenaiResponses, "openai", "gpt-x", 0);
+        foreign.content = vec![
+            Content::tool_call(
+                "call_1|fc_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                "read",
+                json!({}),
+            ),
+            Content::tool_call("call_2|fc_b", "read", json!({})),
+        ];
+        let result: crate::ToolResultMessage = serde_json::from_value(json!({
+            "role": "toolResult", "toolCallId": "call_1|fc_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "toolName": "read", "content": [{"type": "text", "text": "ok"}],
+            "isError": false, "timestamp": 0
+        }))
+        .unwrap();
+        let ctx = Context::new(vec![
+            Message::User(UserMessage::new("hi", 0)),
+            Message::Assistant(Box::new(foreign)),
+            Message::ToolResult(Box::new(result)),
+            Message::User(UserMessage::new("go on", 0)),
+        ]);
+        let body = build_request(&model, &ctx, &SimpleStreamOptions::default());
+        let messages = body["messages"].as_array().unwrap();
+        let calls: Vec<&str> = messages[1]["tool_calls"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|call| call["id"].as_str().unwrap())
+            .collect();
+        assert!(calls
+            .iter()
+            .all(|id| id.len() == 9 && id.chars().all(|c| c.is_ascii_alphanumeric())));
+        assert_eq!(messages[2]["tool_call_id"], calls[0]);
+        assert_eq!(messages[3]["tool_call_id"], calls[1]);
+        assert_eq!(messages[3]["content"], "No result provided");
+        assert_eq!(messages[4]["role"], "user");
+    }
+
+    #[tokio::test]
+    async fn copilot_reasoning_opaque_round_trips() {
+        let model = model();
+        let (mut producer, _stream) = create_assistant_message_event_stream();
+        let mut state = StreamState::new(&model);
+        state.start(&mut producer).await;
+        state
+            .apply_chunk(
+                &mut producer,
+                &json!({"choices": [{"delta": {"reasoning_text": "hmm", "reasoning_opaque": "op", "content": "ok"},
+                                     "finish_reason": "stop"}]}),
+            )
+            .await;
+        state.finish(&mut producer, &model).await;
+        let ctx = Context::new(vec![
+            Message::User(UserMessage::new("hi", 0)),
+            Message::Assistant(Box::new(state.output.clone())),
+            Message::User(UserMessage::new("more", 0)),
+        ]);
+        let body = build_request(&model, &ctx, &SimpleStreamOptions::default());
+        assert_eq!(body["messages"][1]["reasoning_opaque"], "op");
+        assert_eq!(body["messages"][1]["reasoning_text"], "hmm");
     }
 
     #[tokio::test]

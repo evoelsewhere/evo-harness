@@ -1216,6 +1216,52 @@ fn apply_api_key(
     }
 }
 
+/// How a request to one of Bedrock's OpenAI-compatible endpoints (Mantle,
+/// `bedrock-runtime`) is signed when its credential is AWS keys or a profile.
+#[derive(Clone)]
+struct AwsSigning {
+    credential: String,
+    region: String,
+    service: &'static str,
+}
+
+/// SigV4 signing for an AWS credential (`aws-iam:` keys or `aws-profile:`), or
+/// `None` for a bearer API key, which goes out as `Authorization` as usual.
+async fn aws_signing(
+    http: &reqwest::Client,
+    url: &str,
+    opts: &SimpleStreamOptions,
+) -> Result<Option<AwsSigning>, String> {
+    use super::aws_credentials::{resolve, PROFILE_CREDENTIAL_PREFIX};
+    use super::bedrock::{decode_iam_credential, encode_iam_credential, region_of};
+    let Some(key) = opts.api_key.as_deref() else {
+        return Ok(None);
+    };
+    let credential = if let Some(profile) = key.strip_prefix(PROFILE_CREDENTIAL_PREFIX) {
+        let iam = resolve(http, profile)
+            .await
+            .map_err(|error| format!("AWS credentials: {error}"))?;
+        encode_iam_credential(&iam)
+    } else if decode_iam_credential(key).is_some() {
+        key.to_string()
+    } else {
+        return Ok(None);
+    };
+    let host = reqwest::Url::parse(url)
+        .ok()
+        .and_then(|url| url.host_str().map(str::to_string))
+        .unwrap_or_default();
+    Ok(Some(AwsSigning {
+        credential,
+        region: region_of(url).unwrap_or_else(|| "us-east-1".into()),
+        service: if host.starts_with("bedrock-mantle.") {
+            "bedrock-mantle"
+        } else {
+            "bedrock"
+        },
+    }))
+}
+
 async fn run_stream(
     p: &mut AssistantMessageEventStreamProducer,
     http: reqwest::Client,
@@ -1243,28 +1289,109 @@ async fn run_stream(
     let url = responses_url(&model.base_url);
     let timeout = opts.request_timeout();
     let signal = opts.signal.clone();
-    let mut builder = http.post(&url).timeout(timeout);
-    for (name, value) in headers {
-        builder = builder.header(name, value);
-    }
-    let request = match super::request::PreparedJsonRequest::new(builder, &body) {
-        Ok(request) => request,
+    let aws = match aws_signing(&http, &url, opts).await {
+        Ok(aws) => aws,
         Err(error) => {
-            emit_error(
-                p,
-                &mut out,
-                format!("failed to encode request: {error}"),
-                false,
-            )
-            .await;
+            emit_error(p, &mut out, error, false).await;
             return;
         }
     };
-    drop(body);
-    let response = retry_provider_request(move || { let request=request.clone(); let signal=signal.clone(); async move {
-        let response = tokio::select! { r=request.send()=>r?, _=signal.cancelled()=>return Err(AiError::Abort{message:"Request aborted".into()})};
-        if response.status().is_success() { Ok(response) } else { let status=response.status().as_u16(); let msg=response.text().await.unwrap_or_default(); Err(AiError::Http{status:Some(status),message:msg}) }
-    }}, opts.max_retries, opts.max_retry_delay, &opts.signal).await;
+    let response = if let Some(aws) = aws {
+        let (url, bytes) = match (reqwest::Url::parse(&url), serde_json::to_vec(&body)) {
+            (Ok(url), Ok(bytes)) => (url, bytes),
+            (Err(error), _) => {
+                emit_error(
+                    p,
+                    &mut out,
+                    format!("Invalid endpoint {url}: {error}"),
+                    false,
+                )
+                .await;
+                return;
+            }
+            (_, Err(error)) => {
+                emit_error(
+                    p,
+                    &mut out,
+                    format!("failed to encode request: {error}"),
+                    false,
+                )
+                .await;
+                return;
+            }
+        };
+        drop(body);
+        let mut headers = headers;
+        headers.retain(|name, _| !name.eq_ignore_ascii_case("authorization"));
+        retry_provider_request(
+            move || {
+                let (http, url, bytes, headers, aws, signal) = (
+                    http.clone(),
+                    url.clone(),
+                    bytes.clone(),
+                    headers.clone(),
+                    aws.clone(),
+                    signal.clone(),
+                );
+                async move {
+                    // Signed per attempt: a SigV4 signature carries its timestamp.
+                    let auth = super::bedrock::auth_headers(
+                        &aws.credential,
+                        &aws.region,
+                        aws.service,
+                        "POST",
+                        &url,
+                        &bytes,
+                    );
+                    let mut request = http
+                        .post(url)
+                        .timeout(timeout)
+                        .header("content-type", "application/json");
+                    for (name, value) in headers.iter().chain(auth.iter()) {
+                        request = request.header(name, value);
+                    }
+                    let response = tokio::select! {
+                        r = request.body(bytes).send() => r.map_err(|error| AiError::http(None, format!("http transport error: {error}")))?,
+                        _ = signal.cancelled() => return Err(AiError::Abort { message: "Request aborted".into() }),
+                    };
+                    if response.status().is_success() {
+                        Ok(response)
+                    } else {
+                        let failed = AiError::http_response(&response);
+                        let message = response.text().await.unwrap_or_default();
+                        Err(crate::error::with_message(failed, message))
+                    }
+                }
+            },
+            opts.max_retries,
+            opts.max_retry_delay,
+            &opts.signal,
+        )
+        .await
+    } else {
+        let mut builder = http.post(&url).timeout(timeout);
+        for (name, value) in headers {
+            builder = builder.header(name, value);
+        }
+        let request = match super::request::PreparedJsonRequest::new(builder, &body) {
+            Ok(request) => request,
+            Err(error) => {
+                emit_error(
+                    p,
+                    &mut out,
+                    format!("failed to encode request: {error}"),
+                    false,
+                )
+                .await;
+                return;
+            }
+        };
+        drop(body);
+        retry_provider_request(move || { let request=request.clone(); let signal=signal.clone(); async move {
+            let response = tokio::select! { r=request.send()=>r?, _=signal.cancelled()=>return Err(AiError::Abort{message:"Request aborted".into()})};
+            if response.status().is_success() { Ok(response) } else { let failed=AiError::http_response(&response); let msg=response.text().await.unwrap_or_default(); Err(crate::error::with_message(failed, msg)) }
+        }}, opts.max_retries, opts.max_retry_delay, &opts.signal).await
+    };
     let response = match response {
         Ok(r) => r,
         Err(e) => {
@@ -1874,8 +2001,13 @@ fn build_request(model: &Model, ctx: &Context, opts: &SimpleStreamOptions) -> Va
             // reasoning itself only survives to the next turn as encrypted
             // content, so ask for it and replay it (EvoFlux thinking.py /
             // responses.py).
-            body["reasoning"] = json!({"effort": e, "summary": "auto"});
-            body["include"] = json!(["reasoning.encrypted_content"]);
+            if e == "none" {
+                // Off: no reasoning, so nothing to summarise or replay.
+                body["reasoning"] = json!({"effort": e});
+            } else {
+                body["reasoning"] = json!({"effort": e, "summary": "auto"});
+                body["include"] = json!(["reasoning.encrypted_content"]);
+            }
         }
     }
     if !ctx.tools.is_empty() {
@@ -2534,6 +2666,30 @@ mod tests {
             "openai",
             "https://example.test/v1",
         )
+    }
+
+    #[test]
+    fn thinking_off_sends_the_none_effort_without_summary() {
+        let mut model = model();
+        model.reasoning = true;
+        model.thinking_level_map = Some(crate::types::ThinkingLevelMap::from([
+            (ThinkingLevel::Off, Some("none".to_string())),
+            (ThinkingLevel::High, Some("high".to_string())),
+        ]));
+        let context = Context::new(vec![Message::User(crate::UserMessage::new("hi", 0))]);
+        let mut off = SimpleStreamOptions::default();
+        off.reasoning = Some(ThinkingLevel::Off);
+        let body = build_request(&model, &context, &off);
+        assert_eq!(body["reasoning"], json!({"effort": "none"}));
+        assert!(body.get("include").is_none());
+
+        let mut high = SimpleStreamOptions::default();
+        high.reasoning = Some(ThinkingLevel::High);
+        let body = build_request(&model, &context, &high);
+        assert_eq!(
+            body["reasoning"],
+            json!({"effort": "high", "summary": "auto"})
+        );
     }
 
     fn strict_model() -> Model {

@@ -687,7 +687,9 @@ pub fn map_stop_reason(
             stop_reason: StopReason::Stop,
             error_message: None,
         }),
-        "max_tokens" => Ok(MappedStop {
+        // The answer hit the context window rather than `max_tokens`: still
+        // a truncation, so the agent can compact and go on.
+        "max_tokens" | "model_context_window_exceeded" => Ok(MappedStop {
             stop_reason: StopReason::Length,
             error_message: None,
         }),
@@ -1438,6 +1440,10 @@ mod tests {
         let stop = |r: &str| map_stop_reason(r, None).unwrap();
         assert_eq!(stop("end_turn").stop_reason, StopReason::Stop);
         assert_eq!(stop("max_tokens").stop_reason, StopReason::Length);
+        assert_eq!(
+            stop("model_context_window_exceeded").stop_reason,
+            StopReason::Length
+        );
         assert_eq!(stop("tool_use").stop_reason, StopReason::ToolUse);
         assert_eq!(stop("pause_turn").stop_reason, StopReason::Stop);
         assert_eq!(stop("stop_sequence").stop_reason, StopReason::Stop);

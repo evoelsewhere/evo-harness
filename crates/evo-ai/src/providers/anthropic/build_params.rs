@@ -606,7 +606,13 @@ fn is_same_model(msg: &AssistantMessage, model: &Model) -> bool {
 
 /// Common histories already satisfy the transform contract. Inspect them by
 /// reference and retain the full normalizer for migrations and interrupted runs.
-fn request_messages<'a>(messages: &'a [Message], model: &Model) -> std::borrow::Cow<'a, [Message]> {
+///
+/// Shared by the Bedrock and Gemini adapters: their wire formats, too, reject
+/// another vendor's tool-call ids and calls left without a result.
+pub(crate) fn request_messages<'a>(
+    messages: &'a [Message],
+    model: &Model,
+) -> std::borrow::Cow<'a, [Message]> {
     let supports_images = model.input.contains(&InputModality::Image);
     let mut pending = std::collections::HashSet::new();
     let canonical = messages.iter().all(|message| match message {

@@ -113,7 +113,11 @@ pub fn thinking_map_from_efforts(efforts: &[String]) -> Option<evo_ai::types::Th
             named.iter().any(|n| n == name).then(|| name.to_string()),
         );
     }
-    if !named.iter().any(|n| n == "none" || n == "off") {
+    if named.iter().any(|n| n == "none") {
+        // An endpoint that lists `none` turns reasoning off with that effort;
+        // leaving it out would run its default.
+        map.insert(ThinkingLevel::Off, Some("none".into()));
+    } else if !named.iter().any(|n| n == "off") {
         map.insert(ThinkingLevel::Off, None);
     }
     Some(map)
@@ -269,6 +273,27 @@ fn api_for_npm(npm: &str) -> Option<Api> {
     }
 }
 
+/// The wire API a models.dev `provider.shape` names, for adapters evo does not
+/// know by name (Bedrock's OpenAI-compatible Mantle endpoint, for one).
+fn api_for_shape(shape: &str) -> Option<Api> {
+    match shape {
+        "responses" => Some(Api::OpenaiResponses),
+        "completions" => Some(Api::OpenaiCompletions),
+        _ => None,
+    }
+}
+
+/// models.dev writes region-scoped endpoints as `${AWS_REGION}` templates;
+/// fill one in with the region of the provider's own endpoint.
+fn expand_region_template(url: &str, root: &str) -> Option<String> {
+    if !url.contains("${AWS_REGION}") {
+        return Some(url.to_string());
+    }
+    let region = evo_ai::providers::bedrock::region_of(root)?;
+    let url = url.replace("${AWS_REGION}", &region);
+    (!url.contains("${")).then_some(url)
+}
+
 /// Normalise a Foundry resource name, hostname or URL to its OpenAI v1 base
 /// (EvoFlux `foundry_base_url`).
 pub fn foundry_base_url(resource: &str) -> String {
@@ -348,12 +373,14 @@ impl CatalogProvider {
     }
 
     /// Wire API for `model_id`, or `None` when it needs a protocol evo lacks.
-    /// Precedence: catalog route, the provider's own report, models.dev, default.
+    /// Precedence: catalog route, the provider's own report, models.dev's
+    /// adapter, then its request shape, default.
     pub fn api_for(
         &self,
         model_id: &str,
         reported: Option<&str>,
         dev_npm: Option<&str>,
+        dev_shape: Option<&str>,
     ) -> Option<Api> {
         if let Some(route) = self.route(model_id) {
             return route.api.as_deref().map(parse_api);
@@ -364,6 +391,7 @@ impl CatalogProvider {
         Some(
             dev_npm
                 .and_then(api_for_npm)
+                .or_else(|| dev_shape.and_then(api_for_shape))
                 .unwrap_or_else(|| self.default_api()),
         )
     }
@@ -499,6 +527,12 @@ impl CatalogProvider {
             Api::AnthropicMessages => {
                 dev.map(|dev| StreamingProtocolCompat::AnthropicMessages(dev.anthropic_compat()))
             }
+            Api::BedrockConverseStream => dev.filter(|dev| dev.effort_control).map(|_| {
+                StreamingProtocolCompat::Bedrock(evo_ai::model::BedrockCompat {
+                    adaptive_thinking: Some(true),
+                    ..Default::default()
+                })
+            }),
             _ => None,
         }
     }
@@ -526,19 +560,30 @@ impl CatalogProvider {
             id,
             reported.and_then(|r| r.api.as_deref()),
             dev.and_then(|d| d.npm.as_deref()),
+            dev.and_then(|d| d.shape.as_deref()),
         )?;
         // Endpoint: a route template, then the user's override, then the
         // endpoint models.dev states for this model, then the catalog's.
-        let root = override_base.map(str::to_string).unwrap_or_else(|| {
-            // When the provider itself reported the protocol (Copilot's
-            // `supported_endpoints`), its own endpoint serves it; the URL
-            // models.dev states belongs to the protocol models.dev assumed.
-            dev.filter(|_| reported.and_then(|r| r.api.as_deref()).is_none())
-                .and_then(|d| d.api.as_deref())
-                .filter(|api| !api.contains("${"))
-                .map(str::to_string)
-                .unwrap_or_else(|| self.base_url.clone())
-        });
+        // A region-scoped endpoint of its own (Bedrock Mantle) is another
+        // host than the provider's, so the user's endpoint only lends it the
+        // region.
+        let regional = dev
+            .filter(|_| reported.and_then(|r| r.api.as_deref()).is_none())
+            .and_then(|d| d.api.as_deref())
+            .filter(|api| api.contains("${AWS_REGION}"))
+            .and_then(|api| expand_region_template(api, override_base.unwrap_or(&self.base_url)));
+        let root = regional
+            .or_else(|| override_base.map(str::to_string))
+            .unwrap_or_else(|| {
+                // When the provider itself reported the protocol (Copilot's
+                // `supported_endpoints`), its own endpoint serves it; the URL
+                // models.dev states belongs to the protocol models.dev assumed.
+                dev.filter(|_| reported.and_then(|r| r.api.as_deref()).is_none())
+                    .and_then(|d| d.api.as_deref())
+                    .filter(|api| !api.contains("${"))
+                    .map(str::to_string)
+                    .unwrap_or_else(|| self.base_url.clone())
+            });
         let root = match self.route(id).and_then(|route| route.base.as_deref()) {
             Some(template) => template.replace("{origin}", &origin(&root)),
             None => root,
@@ -756,7 +801,7 @@ mod tests {
             "no 'none': cannot stop thinking"
         );
         let map = thinking_map_from_efforts(&["none".into(), "medium".into()]).unwrap();
-        assert!(!map.contains_key(&ThinkingLevel::Off));
+        assert_eq!(map[&ThinkingLevel::Off].as_deref(), Some("none"));
         assert!(thinking_map_from_efforts(&["none".into()]).is_none());
 
         let copilot = find("copilot").unwrap();
@@ -829,6 +874,44 @@ mod tests {
         assert_eq!(
             glm.headers.as_ref().unwrap()["x-opencode-session"],
             "evo-test"
+        );
+    }
+
+    #[test]
+    fn bedrock_mantle_models_post_to_their_regional_responses_endpoint() {
+        let db = ModelsDev::parse(
+            &serde_json::json!({"amazon-bedrock": {"id": "amazon-bedrock", "models": {
+                "openai.gpt-x": {"id": "openai.gpt-x", "tool_call": true, "provider": {
+                    "npm": "@ai-sdk/amazon-bedrock/mantle",
+                    "api": "https://bedrock-mantle.${AWS_REGION}.api.aws/openai/v1",
+                    "shape": "responses"}},
+                "anthropic.claude-x": {"id": "anthropic.claude-x", "tool_call": true}
+            }}})
+            .to_string(),
+        )
+        .unwrap();
+        let bedrock = find("bedrock").unwrap();
+        let state = ProviderState {
+            base_url: Some("https://bedrock-runtime.eu-west-1.amazonaws.com"),
+            models_dev: Some(&db),
+            session_id: "s",
+            ..Default::default()
+        };
+        let models = bedrock.models(&state, &NoEnv);
+        let mantle = models.iter().find(|m| m.id == "openai.gpt-x").unwrap();
+        assert_eq!(mantle.api, Api::OpenaiResponses);
+        assert_eq!(
+            mantle.base_url,
+            "https://bedrock-mantle.eu-west-1.api.aws/openai/v1/responses"
+        );
+        let claude = models
+            .iter()
+            .find(|m| m.id == "anthropic.claude-x")
+            .unwrap();
+        assert_eq!(claude.api, Api::BedrockConverseStream);
+        assert_eq!(
+            claude.base_url,
+            "https://bedrock-runtime.eu-west-1.amazonaws.com"
         );
     }
 

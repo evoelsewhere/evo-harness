@@ -89,10 +89,7 @@ impl PreparedJsonRequest {
             .client
             .execute(request)
             .await
-            .map_err(|error| crate::AiError::Http {
-                status: None,
-                message: format!("http transport error: {error}"),
-            })
+            .map_err(|error| crate::AiError::http(None, format!("http transport error: {error}")))
     }
 }
 

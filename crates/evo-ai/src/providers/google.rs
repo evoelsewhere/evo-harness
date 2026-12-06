@@ -129,6 +129,22 @@ fn requires_signatures(model: &Model) -> bool {
     !(id.starts_with("gemini-1") || id.starts_with("gemini-2") || id.contains("gemma"))
 }
 
+/// Answer calls the history left without a response (an interrupted turn):
+/// Gemini rejects a turn whose function responses do not match its calls.
+fn answer_unanswered(contents: &mut Vec<Value>, unanswered: &mut Vec<(Option<&str>, &str)>) {
+    let parts: Vec<Value> = unanswered
+        .drain(..)
+        .map(|(id, name)| {
+            let mut response = json!({"name": name, "response": {"error": "No result provided"}});
+            if let Some(id) = id {
+                response["id"] = json!(id);
+            }
+            json!({ "functionResponse": response })
+        })
+        .collect();
+    push_parts(contents, "user", parts);
+}
+
 /// Append `parts` to the last turn when it has `role`, else start a turn:
 /// Gemini wants roles to alternate.
 fn push_parts(contents: &mut Vec<Value>, role: &str, parts: Vec<Value>) {
@@ -222,7 +238,14 @@ pub(crate) fn build_request(model: &Model, ctx: &Context, opts: &SimpleStreamOpt
     let images = model.input.contains(&InputModality::Image);
     let signed = requires_signatures(model);
     let mut contents: Vec<Value> = Vec::new();
+    // Gemini's own call ids, echoed on the call and on its response.
+    let mut echoed_ids: std::collections::HashSet<&str> = std::collections::HashSet::new();
+    // Calls of the last model turn still waiting for their response.
+    let mut unanswered: Vec<(Option<&str>, &str)> = Vec::new();
     for message in &ctx.messages {
+        if !matches!(message, Message::ToolResult(_)) {
+            answer_unanswered(&mut contents, &mut unanswered);
+        }
         match message {
             Message::User(user) => {
                 let parts = match &user.content {
@@ -271,6 +294,13 @@ pub(crate) fn build_request(model: &Model, ctx: &Context, opts: &SimpleStreamOpt
                                 "name": call.name,
                                 "args": if call.arguments.is_object() { call.arguments.clone() } else { json!({}) },
                             }});
+                            // Gemini 3 pairs responses to calls by id.
+                            let id = same_model.then_some(call.id.as_str());
+                            if let Some(id) = id {
+                                part["functionCall"]["id"] = json!(id);
+                                echoed_ids.insert(id);
+                            }
+                            unanswered.push((id, call.name.as_str()));
                             let signature = call
                                 .thought_signature
                                 .as_deref()
@@ -297,10 +327,22 @@ pub(crate) fn build_request(model: &Model, ctx: &Context, opts: &SimpleStreamOpt
                     .collect::<Vec<_>>()
                     .join("\n");
                 let key = if result.is_error { "error" } else { "output" };
-                let mut parts = vec![json!({"functionResponse": {
+                let mut response = json!({
                     "name": result.tool_name,
                     "response": {key: if text.is_empty() { "(no output)".to_string() } else { text }},
-                }})];
+                });
+                let id = echoed_ids.get(result.tool_call_id.as_str()).copied();
+                if let Some(id) = id {
+                    response["id"] = json!(id);
+                }
+                // Answered: by id when echoed, else the first open call of that name.
+                if let Some(position) = unanswered.iter().position(|(open, name)| match id {
+                    Some(id) => *open == Some(id),
+                    None => open.is_none() && *name == result.tool_name,
+                }) {
+                    unanswered.remove(position);
+                }
+                let mut parts = vec![json!({ "functionResponse": response })];
                 if images {
                     parts.extend(result.content.iter().filter_map(|block| match block {
                         Content::Image(image) => Some(inline_image(&image.data, &image.mime_type)),
@@ -311,6 +353,7 @@ pub(crate) fn build_request(model: &Model, ctx: &Context, opts: &SimpleStreamOpt
             }
         }
     }
+    answer_unanswered(&mut contents, &mut unanswered);
     // The conversation must open with a user turn (compaction can leave a
     // model turn first).
     if contents
@@ -775,18 +818,16 @@ async fn run_stream(
                     request = request.header(name, value);
                 }
                 let response = tokio::select! {
-                    result = request.body(bytes).send() => result.map_err(|error| AiError::Http { status: None, message: error.to_string() })?,
+                    result = request.body(bytes).send() => result.map_err(|error| AiError::http(None, error.to_string()))?,
                     _ = signal.cancelled() => return Err(AiError::Abort { message: "Request aborted".into() }),
                 };
                 let status = response.status();
                 if status.is_success() {
                     Ok(response)
                 } else {
+                    let failed = AiError::http_response(&response);
                     let text = response.text().await.unwrap_or_default();
-                    Err(AiError::Http {
-                        status: Some(status.as_u16()),
-                        message: error_message(&text),
-                    })
+                    Err(crate::error::with_message(failed, error_message(&text)))
                 }
             }
         },
@@ -866,6 +907,35 @@ mod tests {
             is_error: false,
             timestamp: 0,
         }))
+    }
+
+    #[test]
+    fn call_ids_are_echoed_and_unanswered_calls_answered() {
+        let model = gemini("gemini-3-pro");
+        let mut assistant =
+            AssistantMessage::empty(Api::GoogleGenerativeAi, "googlegenai", "gemini-3-pro", 0);
+        assistant.content = vec![
+            Content::tool_call("g-1", "read", json!({})),
+            Content::tool_call("g-2", "list", json!({})),
+        ];
+        let ctx = Context::new(vec![
+            Message::User(UserMessage::new("hi", 0)),
+            Message::Assistant(Box::new(assistant)),
+            tool_result("g-1", "read", "ok"),
+            Message::User(UserMessage::new("go on", 0)),
+        ]);
+        let body = build_request(&model, &ctx, &SimpleStreamOptions::default());
+        let contents = body["contents"].as_array().unwrap();
+        assert_eq!(contents[1]["parts"][0]["functionCall"]["id"], "g-1");
+        assert_eq!(contents[1]["parts"][1]["functionCall"]["id"], "g-2");
+        let replies = contents[2]["parts"].as_array().unwrap();
+        assert_eq!(replies[0]["functionResponse"]["id"], "g-1");
+        assert_eq!(replies[1]["functionResponse"]["id"], "g-2");
+        assert_eq!(
+            replies[1]["functionResponse"]["response"]["error"],
+            "No result provided"
+        );
+        assert_eq!(replies[2]["text"], "go on");
     }
 
     fn gemini(id: &str) -> Model {

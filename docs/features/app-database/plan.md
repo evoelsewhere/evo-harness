@@ -95,7 +95,7 @@ Shell commands: `chat_delete`, `workspace_remove`. Engine RPC: `get_provider_usa
 | OpenCode Zen / Go | API key | Chat Completions, Responses or Anthropic Messages per model (models.dev routes) |
 | OpenAI Codex | ChatGPT sign-in (PKCE on `localhost:1455`), refresh tokens | Responses at `chatgpt.com/backend-api/codex/responses` |
 | GitHub Copilot | GitHub device flow; per-account API host (`api.business.githubcopilot.com` for Business seats) | Chat Completions or Responses per model (`supported_endpoints`); `x-initiator` and vision header per request |
-| Amazon Bedrock | Bedrock API key (Bearer), IAM keys, or an AWS profile (`~/.aws`: keys, `credential_process`, SSO) / env keys (SigV4) | Converse stream (AWS event-stream) |
+| Amazon Bedrock | Bedrock API key (Bearer), IAM keys, or an AWS profile (`~/.aws`: keys, `credential_process`, SSO) / env keys (SigV4) | Converse stream (AWS event-stream); adaptive thinking with an effort for Claude models models.dev gives named efforts. Models models.dev serves on the Mantle endpoint (`provider.shape: responses`) use Responses at `bedrock-mantle.<region>.api.aws`, Bearer or SigV4 (`bedrock-mantle`) |
 | Microsoft Foundry | Resource + API key, deployments listed by the user | OpenAI v1; Anthropic model deployments via `/anthropic` |
 
 **Thinking:** models.dev says *what* a model supports (levels, budgets,

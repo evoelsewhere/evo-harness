@@ -185,6 +185,9 @@ pub struct OpenaiResponsesCompat {
 #[serde(default, rename_all = "camelCase")]
 pub struct BedrockCompat {
     pub supports_strict_mode: Option<bool>,
+    /// Claude takes adaptive thinking with a named effort rather than a token
+    /// budget (models.dev lists named efforts for it).
+    pub adaptive_thinking: Option<bool>,
 }
 
 /// Per-API compat blob. Matches the TS `compat?` discriminator on `Model`.

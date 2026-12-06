@@ -41,6 +41,9 @@ pub struct DevModel {
     pub efforts: Vec<ThinkingLevel>,
     /// Reasoning can be switched off.
     pub can_disable: bool,
+    /// The effort ladder itself names `none`: the wire switches reasoning off
+    /// by sending that effort, not by leaving it out.
+    pub none_effort: bool,
     /// Named efforts (adaptive thinking) rather than only a token budget.
     pub effort_control: bool,
     /// Prior reasoning must be replayed in this field (`reasoning_content`).
@@ -49,6 +52,9 @@ pub struct DevModel {
     pub npm: Option<String>,
     /// Per-model endpoint override (`provider.api`).
     pub api: Option<String>,
+    /// The request shape that endpoint speaks (`provider.shape`:
+    /// `responses` or `completions`), for adapters evo does not know by name.
+    pub shape: Option<String>,
     pub deprecated: bool,
     /// It outputs images (`modalities.output` has `image`): an image model
     /// for code mode's `models` (docs/features/code-mode/spec.md, FR-32).
@@ -159,6 +165,10 @@ fn parse_model(id: &str, value: &Value) -> DevModel {
             .pointer("/provider/api")
             .and_then(Value::as_str)
             .map(str::to_string),
+        shape: value
+            .pointer("/provider/shape")
+            .and_then(Value::as_str)
+            .map(str::to_string),
         deprecated: text("status").as_deref() == Some("deprecated"),
         output_image: value
             .pointer("/modalities/output")
@@ -196,6 +206,7 @@ fn parse_model(id: &str, value: &Value) -> DevModel {
                     {
                         if name == "none" {
                             model.can_disable = true;
+                            model.none_effort = true;
                         } else if let Some(level) = level(name) {
                             model.efforts.push(level);
                         }
@@ -362,7 +373,11 @@ impl DevModel {
                     .flatten(),
             );
         }
-        if !self.can_disable {
+        if self.none_effort {
+            // Leaving the effort out runs the endpoint's default (usually
+            // medium), so "off" has to be sent as the `none` effort.
+            map.insert(ThinkingLevel::Off, Some("none".into()));
+        } else if !self.can_disable {
             map.insert(ThinkingLevel::Off, None);
         }
         Some(map)
@@ -451,5 +466,32 @@ mod tests {
         assert_eq!(map[&ThinkingLevel::Medium].as_deref(), Some("medium"));
         assert_eq!(map[&ThinkingLevel::Max], None);
         assert!(!map.contains_key(&ThinkingLevel::Off));
+    }
+
+    #[test]
+    fn a_none_effort_maps_off_to_none() {
+        let model = parse_model(
+            "m",
+            &serde_json::json!({
+                "reasoning": true,
+                "reasoning_options": [{"type": "effort", "values": ["none", "low", "high"]}]
+            }),
+        );
+        assert!(model.none_effort && model.can_disable);
+        let map = model.thinking_level_map().unwrap();
+        assert_eq!(map[&ThinkingLevel::Off].as_deref(), Some("none"));
+
+        let toggle = parse_model(
+            "m",
+            &serde_json::json!({
+                "reasoning": true,
+                "reasoning_options": [{"type": "toggle"}, {"type": "effort", "values": ["low", "high"]}]
+            }),
+        );
+        assert!(!toggle.none_effort);
+        assert!(!toggle
+            .thinking_level_map()
+            .unwrap()
+            .contains_key(&ThinkingLevel::Off));
     }
 }

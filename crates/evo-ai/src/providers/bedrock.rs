@@ -76,6 +76,7 @@ pub fn region_of(base_url: &str) -> Option<String> {
     let rest = host
         .strip_prefix("bedrock-runtime.")
         .or_else(|| host.strip_prefix("bedrock-runtime-fips."))
+        .or_else(|| host.strip_prefix("bedrock-mantle."))
         .or_else(|| host.strip_prefix("bedrock."))?;
     rest.split('.').next().map(str::to_string)
 }
@@ -147,6 +148,27 @@ fn is_claude(model: &Model) -> bool {
     model.id.contains("anthropic.claude") || model.id.contains("anthropic/claude")
 }
 
+/// models.dev lists named efforts for this Claude: adaptive thinking.
+fn adaptive_thinking(model: &Model) -> bool {
+    matches!(
+        &model.compat,
+        Some(crate::model::StreamingProtocolCompat::Bedrock(compat))
+            if compat.adaptive_thinking == Some(true)
+    )
+}
+
+/// Whether "off" may be sent: models.dev maps it to unsupported for a model
+/// that always thinks.
+fn can_stop_thinking(model: &Model) -> bool {
+    !matches!(
+        model
+            .thinking_level_map
+            .as_ref()
+            .and_then(|map| map.get(&ThinkingLevel::Off)),
+        Some(None)
+    )
+}
+
 fn supports_cache_points(model: &Model) -> bool {
     let id = model.id.to_ascii_lowercase();
     id.contains("anthropic.claude") || id.contains("amazon.nova")
@@ -183,8 +205,12 @@ fn push_block(messages: &mut Vec<Value>, role: &str, blocks: Vec<Value>) {
 pub(crate) fn build_request(model: &Model, ctx: &Context, opts: &SimpleStreamOptions) -> Value {
     let images = model.input.contains(&InputModality::Image);
     let thinking = model.reasoning && is_claude(model);
+    // Converse ids must match `[a-zA-Z0-9_.:-]{1,64}` and every toolUse needs
+    // its toolResult: other vendors' ids and interrupted turns are normalised
+    // the way the Anthropic adapter does.
+    let history = crate::providers::anthropic::build_params::request_messages(&ctx.messages, model);
     let mut messages: Vec<Value> = Vec::new();
-    for message in &ctx.messages {
+    for message in history.iter() {
         match message {
             Message::User(user) => {
                 let blocks = match &user.content {
@@ -284,14 +310,32 @@ pub(crate) fn build_request(model: &Model, ctx: &Context, opts: &SimpleStreamOpt
         body.insert("system".into(), Value::Array(system_blocks));
     }
 
-    let budget = thinking
-        .then(|| thinking_budget(opts.reasoning_level()))
-        .flatten();
     let mut max_tokens = opts.max_tokens.unwrap_or(model.max_tokens);
     if max_tokens == 0 {
         max_tokens = 8192;
     }
-    if let Some(budget) = budget {
+    let level = opts.reasoning_level();
+    if thinking && adaptive_thinking(model) {
+        // Claude Opus 4.7 and later reject `enabled` + `budget_tokens`; they
+        // think adaptively at a named effort.
+        if level != ThinkingLevel::Off {
+            let effort = crate::providers::anthropic::build_params::map_thinking_level_to_effort(
+                model, level,
+            );
+            body.insert(
+                "additionalModelRequestFields".into(),
+                json!({
+                    "thinking": {"type": "adaptive", "display": "summarized"},
+                    "output_config": {"effort": effort},
+                }),
+            );
+        } else if can_stop_thinking(model) {
+            body.insert(
+                "additionalModelRequestFields".into(),
+                json!({"thinking": {"type": "disabled"}}),
+            );
+        }
+    } else if let Some(budget) = thinking.then(|| thinking_budget(level)).flatten() {
         // The budget counts toward maxTokens; leave room for the answer.
         max_tokens = max_tokens.max(budget + 4096);
         body.insert(
@@ -1045,18 +1089,16 @@ async fn run_stream(
                     request = request.header(name, value);
                 }
                 let response = tokio::select! {
-                    result = request.body(bytes).send() => result.map_err(|error| AiError::Http { status: None, message: error.to_string() })?,
+                    result = request.body(bytes).send() => result.map_err(|error| AiError::http(None, error.to_string()))?,
                     _ = signal.cancelled() => return Err(AiError::Abort { message: "Request aborted".into() }),
                 };
                 let status = response.status();
                 if status.is_success() {
                     Ok(response)
                 } else {
+                    let failed = AiError::http_response(&response);
                     let text = response.text().await.unwrap_or_default();
-                    Err(AiError::Http {
-                        status: Some(status.as_u16()),
-                        message: error_message(&text),
-                    })
+                    Err(crate::error::with_message(failed, error_message(&text)))
                 }
             }
         },
@@ -1156,6 +1198,7 @@ async fn run_stream(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::{ToolResultMessage, UserMessage};
 
     fn frame(headers: &[(&str, &str)], payload: &[u8]) -> Vec<u8> {
         let mut raw = Vec::new();
@@ -1286,5 +1329,93 @@ mod tests {
             8192
         );
         assert!(body["inferenceConfig"]["maxTokens"].as_u64().unwrap() > 8192);
+    }
+
+    fn claude(adaptive: bool) -> Model {
+        let mut model = Model::new(
+            "global.anthropic.claude-opus-x",
+            "Claude",
+            Api::BedrockConverseStream,
+            "bedrock",
+            "https://bedrock-runtime.us-east-1.amazonaws.com",
+        );
+        model.reasoning = true;
+        if adaptive {
+            model.compat = Some(crate::model::StreamingProtocolCompat::Bedrock(
+                crate::model::BedrockCompat {
+                    adaptive_thinking: Some(true),
+                    ..Default::default()
+                },
+            ));
+            model.thinking_level_map = Some(crate::types::ThinkingLevelMap::from([
+                (ThinkingLevel::Xhigh, Some("xhigh".to_string())),
+                (ThinkingLevel::Off, None),
+            ]));
+        }
+        model
+    }
+
+    #[test]
+    fn effort_claude_thinks_adaptively() {
+        let ctx = Context::new(vec![Message::User(UserMessage::new("hi", 0))]);
+        let mut opts = SimpleStreamOptions::default();
+        opts.reasoning = Some(ThinkingLevel::Xhigh);
+        let body = build_request(&claude(true), &ctx, &opts);
+        assert_eq!(
+            body["additionalModelRequestFields"],
+            json!({
+                "thinking": {"type": "adaptive", "display": "summarized"},
+                "output_config": {"effort": "xhigh"},
+            })
+        );
+
+        // A model that always thinks gets no "disabled" for off.
+        opts.reasoning = Some(ThinkingLevel::Off);
+        let body = build_request(&claude(true), &ctx, &opts);
+        assert!(body.get("additionalModelRequestFields").is_none());
+
+        // Without named efforts the budget form stays.
+        opts.reasoning = Some(ThinkingLevel::Medium);
+        let body = build_request(&claude(false), &ctx, &opts);
+        assert_eq!(
+            body["additionalModelRequestFields"]["thinking"]["type"],
+            "enabled"
+        );
+    }
+
+    #[test]
+    fn foreign_tool_ids_are_normalised_and_orphans_answered() {
+        let mut assistant = AssistantMessage::empty(Api::OpenaiResponses, "openai", "gpt-x", 0);
+        assistant.content = vec![
+            Content::tool_call("call_1|fc_abc", "read", json!({"path": "a"})),
+            Content::tool_call("call_2|fc_def", "read", json!({"path": "b"})),
+        ];
+        let answered: ToolResultMessage = serde_json::from_value(json!({
+            "role": "toolResult", "toolCallId": "call_1|fc_abc", "toolName": "read",
+            "content": [{"type": "text", "text": "ok"}], "isError": false, "timestamp": 0
+        }))
+        .unwrap();
+        let ctx = Context::new(vec![
+            Message::User(UserMessage::new("hi", 0)),
+            Message::Assistant(Box::new(assistant)),
+            Message::ToolResult(Box::new(answered)),
+            Message::User(UserMessage::new("go on", 0)),
+        ]);
+        let body = build_request(&claude(false), &ctx, &SimpleStreamOptions::default());
+        let messages = body["messages"].as_array().unwrap();
+        let uses: Vec<&str> = messages[1]["content"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|block| block["toolUse"]["toolUseId"].as_str().unwrap())
+            .collect();
+        assert_eq!(uses, ["call_1_fc_abc", "call_2_fc_def"]);
+        let results: Vec<&str> = messages[2]["content"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|block| block["toolResult"]["toolUseId"].as_str())
+            .collect();
+        assert_eq!(results, ["call_1_fc_abc", "call_2_fc_def"]);
     }
 }

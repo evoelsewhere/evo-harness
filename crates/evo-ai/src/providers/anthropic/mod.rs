@@ -507,6 +507,7 @@ async fn run_anthropic_stream(
                 let status = resp.status();
                 if !status.is_success() {
                     let code = status.as_u16();
+                    let failed = AiError::http_response(&resp);
                     // Read the error body for a diagnostic message; the retry
                     // predicate only needs the status code.
                     let text = tokio::select! {
@@ -514,15 +515,12 @@ async fn run_anthropic_stream(
                         _ = signal.cancelled() => return Err(AiError::Abort {
                             message: "Request aborted".to_string(),
                         }),
-                        result = resp.text() => result.map_err(|error| AiError::Http {
-                            status: Some(code),
-                            message: format!("error reading HTTP error body: {error}"),
-                        })?,
+                        result = resp.text() => result.map_err(|error| AiError::http(
+                            Some(code),
+                            format!("error reading HTTP error body: {error}"),
+                        ))?,
                     };
-                    return Err(AiError::Http {
-                        status: Some(code),
-                        message: text,
-                    });
+                    return Err(crate::error::with_message(failed, text));
                 }
                 Ok(resp)
             }
@@ -556,10 +554,10 @@ async fn run_anthropic_stream(
             _ = opts.signal.cancelled() => Err(AiError::Abort {
                 message: "Request aborted".to_string(),
             }),
-            result = response.text() => result.map_err(|error| AiError::Http {
-                status: None,
-                message: format!("failed to read non-stream response: {error}"),
-            }),
+            result = response.text() => result.map_err(|error| AiError::http(
+                None,
+                format!("failed to read non-stream response: {error}"),
+            )),
         } {
             Ok(body) => body,
             Err(error) => {
