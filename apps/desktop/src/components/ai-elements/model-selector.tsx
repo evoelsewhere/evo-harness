@@ -17,13 +17,30 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { InputGroupButton } from "@/components/ui/input-group";
-import type { ModelDescriptor } from "@/engine/protocol";
+import { Progress } from "@/components/ui/progress";
+import { cn } from "@/lib/utils";
+import type { ModelDescriptor, ProviderUsage, UsageLimit } from "@/engine/protocol";
 
 export const modelKey = (model: { provider: string; id: string }) => `${model.provider}/${model.id}`;
 
 const SHORT_LIST = 4;
 
 const EFFORT_NAMES: Record<string, string> = { off: "Off", xhigh: "Extra high" };
+/** The plan's measured limits, the one closest to running out first (a reached one before all). */
+export function planLimits(usage: ProviderUsage): UsageLimit[] {
+  return usage.limits
+    .filter((limit) => !limit.unlimited && limit.usedPercent != null)
+    .sort((a, b) => Number(b.reached) - Number(a.reached) || (b.usedPercent ?? 0) - (a.usedPercent ?? 0));
+}
+
+/** "in 10 min", "in 3 h", "in 25 d". */
+export function resetsIn(resetsAt: number, now = Date.now()): string {
+  const minutes = Math.max(0, Math.round((resetsAt * 1000 - now) / 60_000));
+  if (minutes < 120) return `in ${minutes} min`;
+  const hours = Math.round(minutes / 60);
+  return hours < 48 ? `in ${hours} h` : `in ${Math.round(hours / 24)} d`;
+}
+
 /** The Speed menu's value for no mode (model-speed-modes FR-2). */
 const STANDARD = "__standard";
 /** "Standard", or the mode's models.dev name capitalised ("Fast", "Flex"). */
@@ -51,6 +68,7 @@ export function ModelSelector({
   onThinkingChange,
   mode,
   onModeChange,
+  loadPlanUsage,
   onPinnedChange,
   onDefaultChange,
 }: {
@@ -68,6 +86,8 @@ export function ModelSelector({
   loading?: boolean;
   onModelChange(model: ModelDescriptor): void;
   onThinkingChange(level: string): void;
+  /** The current provider's plan usage, read when the menu opens (app-database FR-16). */
+  loadPlanUsage?(provider: string): Promise<ProviderUsage | undefined>;
   /** The chat's speed mode (null = Standard) and how to change it (model-speed-modes FR-2). */
   mode?: string | null;
   onModeChange?(mode: string | null): void;
@@ -77,6 +97,16 @@ export function ModelSelector({
   onDefaultChange?(model: ModelDescriptor): void;
 }) {
   const [open, setOpen] = React.useState(false);
+  const [planUsage, setPlanUsage] = React.useState<ProviderUsage>();
+  React.useEffect(() => {
+    if (!open || !provider || !loadPlanUsage) return;
+    let live = true;
+    void loadPlanUsage(provider).then((usage) => live && setPlanUsage(usage));
+    return () => {
+      live = false;
+    };
+  }, [open, provider, loadPlanUsage]);
+  const limits = planUsage && planUsage.provider === provider ? planLimits(planUsage) : [];
   const current = models.find((m) => m.provider === provider && m.id === modelId);
   const currentKey = current ? modelKey(current) : undefined;
   // While the engine starts there is no model yet: say so, not "No model" (ux-polish FR-3).
@@ -245,6 +275,30 @@ export function ModelSelector({
               </DropdownMenuRadioGroup>
             </DropdownMenuSubContent>
           </DropdownMenuSub>
+        )}
+
+        {limits.length > 0 && (
+          <>
+            <DropdownMenuSeparator />
+            <div className="flex flex-col gap-2 px-2 py-1.5" title="Plan usage · Settings → Providers">
+              {limits.slice(0, 3).map((limit) => (
+                <div key={limit.id} className="flex flex-col gap-1">
+                  <div className="flex items-baseline justify-between gap-3 text-xs">
+                    <span className={cn("truncate text-muted-foreground", limit.reached && "text-destructive")}>
+                      {limit.name}
+                    </span>
+                    <span className="shrink-0 text-muted-foreground tabular-nums">
+                      {Math.round(limit.usedPercent ?? 0)}%{limit.resetsAt ? ` · resets ${resetsIn(limit.resetsAt)}` : ""}
+                    </span>
+                  </div>
+                  <Progress
+                    value={Math.min(100, Math.max(0, limit.usedPercent ?? 0))}
+                    className={cn("h-1", limit.reached && "[&_[data-slot=progress-indicator]]:bg-destructive")}
+                  />
+                </div>
+              ))}
+            </div>
+          </>
         )}
 
         {current && onDefaultChange && currentKey !== defaultModel && (

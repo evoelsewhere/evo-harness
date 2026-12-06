@@ -40,6 +40,7 @@ import { cn } from "@/lib/utils";
 import { useAnnotationsStore } from "@/stores/annotations-store";
 import { useConnectorsStore } from "@/stores/connectors-store";
 import { useCustomizeStore } from "@/stores/customize-store";
+import { useProviderStore } from "@/stores/provider-store";
 import { useApprovalGrants, useDeferred, useEngineStore, usePaneEngine, useRestoring } from "@/stores/engine-store";
 import { useSessionStore } from "@/stores/session-store";
 import { useUiStore, type ApprovalMode } from "@/stores/ui-store";
@@ -550,6 +551,7 @@ export function ChatComposer() {
             onDefaultChange={(model) => void setDefaultModel(model)}
             onThinkingChange={(level) => void setThinkingLevel(level)}
             mode={state.mode}
+            loadPlanUsage={(id) => useProviderStore.getState().cachedUsage(id)}
             onModeChange={(mode) => void useEngineStore.getState().setMode(mode)}
           />
           <DropdownMenu open={approvalMenuOpen} onOpenChange={setApprovalMenuOpen}>

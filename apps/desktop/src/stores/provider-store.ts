@@ -32,11 +32,20 @@ interface ProviderStore {
   login(id: string): Promise<LoginState>;
   /** Plan usage and quota of a subscription provider. */
   usage(id: string): Promise<ProviderUsage>;
+  /**
+   * The same, kept for a minute and `undefined` for a provider without plan
+   * usage: what the model picker shows each time it opens.
+   */
+  cachedUsage(id: string): Promise<ProviderUsage | undefined>;
   cancelLogin(id: string): Promise<void>;
   refreshCatalog(): Promise<void>;
 }
 
 const engine = () => useEngineStore.getState();
+
+/** Plan usage the model picker shows, per provider, for a minute. */
+const USAGE_TTL_MS = 60_000;
+const usageCache = new Map<string, { at: number; usage: ProviderUsage | undefined }>();
 
 export const useProviderStore = create<ProviderStore>((set, get) => {
   const replaceRow = (row: ProviderRow | null | undefined) => {
@@ -140,6 +149,16 @@ export const useProviderStore = create<ProviderStore>((set, get) => {
 
     usage(id) {
       return engine().request<ProviderUsage>("get_provider_usage", { provider: id });
+    },
+
+    async cachedUsage(id) {
+      const hit = usageCache.get(id);
+      if (hit && Date.now() - hit.at < USAGE_TTL_MS) return hit.usage;
+      const usage = await get()
+        .usage(id)
+        .catch(() => undefined);
+      usageCache.set(id, { at: Date.now(), usage });
+      return usage;
     },
 
     async cancelLogin(id) {

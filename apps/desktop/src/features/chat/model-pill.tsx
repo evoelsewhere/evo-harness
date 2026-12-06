@@ -4,6 +4,7 @@
 
 import { ModelSelector } from "@/components/ai-elements/model-selector";
 import { UNCONFIGURED_PROVIDER } from "@/engine/protocol";
+import { useProviderStore } from "@/stores/provider-store";
 import { useEngineStore, usePaneEngine, useRestoring } from "@/stores/engine-store";
 import { useUiStore } from "@/stores/ui-store";
 
@@ -37,7 +38,8 @@ export function ChatModelPill() {
       onDefaultChange={(model) => void setDefaultModel(model)}
       onThinkingChange={(level) => void setThinkingLevel(level)}
       mode={state.mode}
-      onModeChange={(mode) => void setMode(mode)}
+      loadPlanUsage={(id) => useProviderStore.getState().cachedUsage(id)}
+            onModeChange={(mode) => void setMode(mode)}
     />
   );
 }
