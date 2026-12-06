@@ -22,9 +22,9 @@ use crate::providers::anthropic::json_parse::parse_streaming_json;
 use crate::providers::anthropic::sse::{AnthropicEvent, SseEventStream};
 use crate::providers::{DELTA_FLUSH_BYTES, DELTA_FLUSH_INTERVAL};
 use crate::types::{
-    AssistantMessage, AssistantMessageEvent, Content, DoneReason, ErrorReason, StopReason,
-    TextContent, TextContentType, ThinkingContent, ThinkingContentType, ToolCall, ToolCallType,
-    Usage, UsageCost,
+    AssistantMessage, AssistantMessageEvent, Content, DoneReason, ErrorReason, ServerToolContent,
+    ServerToolContentType, ServerToolSource, StopReason, TextContent, TextContentType,
+    ThinkingContent, ThinkingContentType, ToolCall, ToolCallType, Usage, UsageCost,
 };
 use std::sync::Arc;
 use std::time::Instant;
@@ -51,8 +51,12 @@ struct BlockScratch {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum BlockKind {
     Text,
-    Thinking { redacted: bool },
+    Thinking {
+        redacted: bool,
+    },
     ToolCall,
+    /// A `server_tool_use`: the provider's own search or page read.
+    ServerTool,
 }
 
 /// The mutable state the mapper advances per SSE event. Mirrors the TS `output`
@@ -81,6 +85,11 @@ pub struct MapperState {
     pending_thinking_index: Option<usize>,
     /// When a batched delta was last emitted, for [`DELTA_FLUSH_INTERVAL`].
     last_flush: std::time::Instant,
+    /// Searches the provider ran (`usage.server_tool_use.web_search_requests`)
+    /// and their price per 1,000, added to the turn's cost
+    /// (web-search-and-fetch FR-11).
+    pub web_search_requests: i64,
+    pub search_cost_per1k: f64,
 }
 
 impl MapperState {
@@ -94,6 +103,8 @@ impl MapperState {
     ) -> Self {
         Self {
             output: AssistantMessage::empty(api, provider, model, timestamp),
+            web_search_requests: 0,
+            search_cost_per1k: 0.0,
             blocks: Vec::new(),
             started: false,
             saw_message_end: false,
@@ -406,6 +417,85 @@ impl MapperState {
                 })
                 .await;
             }
+            // The provider's own search or page read (web-search-and-fetch
+            // FR-11, FR-13): the call streams its input like a tool call…
+            "server_tool_use" => {
+                let id = block
+                    .get("id")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("")
+                    .to_string();
+                let name = block
+                    .get("name")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("")
+                    .to_string();
+                self.output
+                    .content
+                    .push(Content::ServerTool(ServerToolContent {
+                        kind: ServerToolContentType,
+                        id,
+                        name,
+                        input: block
+                            .get("input")
+                            .cloned()
+                            .unwrap_or_else(|| serde_json::json!({})),
+                        sources: Vec::new(),
+                        error: None,
+                        raw: vec![block.clone()],
+                    }));
+                let content_index = self.output.content.len() - 1;
+                self.blocks.push(BlockScratch {
+                    anthropic_index,
+                    content_index,
+                    kind: BlockKind::ServerTool,
+                    partial_json: String::new(),
+                });
+            }
+            // …and its result arrives whole. It joins its call; a result
+            // deferred to the next response (after a turn that also called
+            // Evo's tools) stands on its own and is replayed where it came.
+            "web_search_tool_result" | "web_fetch_tool_result" => {
+                let call_id = block
+                    .get("tool_use_id")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("")
+                    .to_string();
+                let (sources, error) = server_tool_result(block);
+                let existing = self
+                    .output
+                    .content
+                    .iter_mut()
+                    .find_map(|content| match content {
+                        Content::ServerTool(tool) if tool.id == call_id => Some(tool),
+                        _ => None,
+                    });
+                match existing {
+                    Some(tool) => {
+                        tool.raw.push(block.clone());
+                        tool.sources = sources;
+                        tool.error = error;
+                    }
+                    None => {
+                        let name = if kind == "web_fetch_tool_result" {
+                            "web_fetch"
+                        } else {
+                            "web_search"
+                        };
+                        self.output
+                            .content
+                            .push(Content::ServerTool(ServerToolContent {
+                                kind: ServerToolContentType,
+                                id: call_id,
+                                name: name.into(),
+                                input: serde_json::json!({}),
+                                sources,
+                                error,
+                                raw: vec![block.clone()],
+                            }));
+                    }
+                }
+            }
             // image / unknown content blocks are not emitted by the Anthropic
             // Messages streaming API on the assistant side — skip (mirrors TS).
             _ => {}
@@ -480,6 +570,13 @@ impl MapperState {
                     let current = slot.thinking_signature.take().unwrap_or_default();
                     slot.thinking_signature = Some(format!("{current}{sig}"));
                 }
+            }
+            (BlockKind::ServerTool, "input_json_delta") => {
+                let partial = delta
+                    .get("partial_json")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("");
+                self.blocks[scratch_index].partial_json.push_str(partial);
             }
             (BlockKind::ToolCall, "input_json_delta") => {
                 let partial = delta
@@ -559,6 +656,21 @@ impl MapperState {
                 })
                 .await;
             }
+            BlockKind::ServerTool => {
+                // The call's input is complete: on the content and in the
+                // raw block that is replayed.
+                if !scratch.partial_json.is_empty() {
+                    let input = parse_streaming_json(Some(&scratch.partial_json));
+                    if let Some(Content::ServerTool(tool)) =
+                        self.output.content.get_mut(content_index)
+                    {
+                        if let Some(raw) = tool.raw.first_mut() {
+                            raw["input"] = input.clone();
+                        }
+                        tool.input = input;
+                    }
+                }
+            }
             BlockKind::ToolCall => {
                 // Final authoritative parse. Mirrors the TS
                 // `block.arguments = parseStreamingJson(block.partialJson)`.
@@ -631,6 +743,12 @@ impl MapperState {
             }
             if let Some(v) = usage.get("output_tokens").and_then(|v| v.as_i64()) {
                 self.output.usage.output = v;
+            }
+            if let Some(v) = usage
+                .pointer("/server_tool_use/web_search_requests")
+                .and_then(|v| v.as_i64())
+            {
+                self.web_search_requests = v;
             }
             if let Some(v) = usage
                 .get("cache_read_input_tokens")
@@ -894,6 +1012,11 @@ pub async fn finalize_mapper<F>(
 
     // Success terminal. Apply the model-aware cost last.
     state.output.usage.cost = cost_fn(&state.output.usage);
+    // The provider's own searches bill per search, on top of tokens.
+    if state.web_search_requests > 0 {
+        let searches = state.web_search_requests as f64 * state.search_cost_per1k / 1000.0;
+        state.output.usage.cost.total += searches;
+    }
     let reason = match state.output.stop_reason {
         StopReason::Stop => DoneReason::Stop,
         StopReason::Length => DoneReason::Length,
@@ -1089,6 +1212,102 @@ mod tests {
             "the batched tail must be flushed before text_end: {:?}",
             run.tags
         );
+    }
+
+    #[tokio::test]
+    async fn the_providers_own_search_becomes_one_server_tool_block() {
+        let event = |name: &str, value: serde_json::Value| frame(name, &j(&value));
+        let frames = vec![
+            event(
+                "message_start",
+                json!({"type": "message_start", "message": {"id": "msg", "usage": {"input_tokens": 5, "output_tokens": 0}}}),
+            ),
+            event(
+                "content_block_start",
+                json!({"type": "content_block_start", "index": 0,
+                "content_block": {"type": "server_tool_use", "id": "srvtoolu_1", "name": "web_search", "input": {}}}),
+            ),
+            event(
+                "content_block_delta",
+                json!({"type": "content_block_delta", "index": 0,
+                "delta": {"type": "input_json_delta", "partial_json": "{\"query\": \"rust 2026\"}"}}),
+            ),
+            event(
+                "content_block_stop",
+                json!({"type": "content_block_stop", "index": 0}),
+            ),
+            event(
+                "content_block_start",
+                json!({"type": "content_block_start", "index": 1,
+                "content_block": {"type": "web_search_tool_result", "tool_use_id": "srvtoolu_1", "content": [
+                    {"type": "web_search_result", "url": "https://example.com/a", "title": "A", "encrypted_content": "enc"}]}}),
+            ),
+            event(
+                "content_block_stop",
+                json!({"type": "content_block_stop", "index": 1}),
+            ),
+            event(
+                "content_block_start",
+                json!({"type": "content_block_start", "index": 2,
+                "content_block": {"type": "text", "text": ""}}),
+            ),
+            event(
+                "content_block_delta",
+                json!({"type": "content_block_delta", "index": 2,
+                "delta": {"type": "text_delta", "text": "Found it."}}),
+            ),
+            event(
+                "content_block_stop",
+                json!({"type": "content_block_stop", "index": 2}),
+            ),
+            event(
+                "message_delta",
+                json!({"type": "message_delta", "delta": {"stop_reason": "end_turn"},
+                "usage": {"output_tokens": 9, "server_tool_use": {"web_search_requests": 1}}}),
+            ),
+            event("message_stop", json!({"type": "message_stop"})),
+        ];
+        let (mut prod, stream) = create_assistant_message_event_stream();
+        let mut state = MapperState::new(Api::AnthropicMessages, "anthropic", "claude-x", 0);
+        state.search_cost_per1k = 10.0;
+        for f in &frames {
+            let parsed = parse_anthropic_event(f).expect("event parses");
+            state.apply(&parsed, &mut prod).await.expect("apply");
+        }
+        finalize_mapper(&mut prod, &mut state, |_| UsageCost::default()).await;
+        drop(prod);
+        let mut stream = stream;
+        while stream.next().await.is_some() {}
+        let result = stream.result().await.expect("terminal result");
+        let Content::ServerTool(tool) = &result.content[0] else {
+            panic!("server tool first: {:?}", result.content)
+        };
+        assert_eq!(tool.name, "web_search");
+        assert_eq!(tool.input, json!({"query": "rust 2026"}));
+        assert_eq!(tool.sources[0].url, "https://example.com/a");
+        assert_eq!(tool.raw.len(), 2);
+        assert_eq!(tool.raw[0]["input"]["query"], "rust 2026");
+        assert_eq!(tool.raw[1]["content"][0]["encrypted_content"], "enc");
+        assert!(matches!(&result.content[1], Content::Text(t) if t.text == "Found it."));
+        assert!(
+            (result.usage.cost.total - 0.01).abs() < 1e-9,
+            "{}",
+            result.usage.cost.total
+        );
+    }
+
+    #[test]
+    fn server_tool_errors_and_fetch_results_read_their_sources() {
+        let (sources, error) = server_tool_result(&json!({"type": "web_search_tool_result",
+            "content": {"type": "web_search_tool_result_error", "error_code": "max_uses_exceeded"}}));
+        assert!(sources.is_empty());
+        assert_eq!(error.as_deref(), Some("max_uses_exceeded"));
+        let (sources, error) = server_tool_result(&json!({"type": "web_fetch_tool_result",
+            "content": {"type": "web_fetch_result", "url": "https://x.dev/p",
+                "content": {"type": "document", "title": "P"}}}));
+        assert_eq!(sources[0].url, "https://x.dev/p");
+        assert_eq!(sources[0].title.as_deref(), Some("P"));
+        assert!(error.is_none());
     }
 
     #[tokio::test]
@@ -1702,5 +1921,28 @@ mod tests {
             .as_deref()
             .unwrap()
             .contains("rate limited"));
+    }
+}
+
+/// The sources (or error code) of a `web_search_tool_result` /
+/// `web_fetch_tool_result` block.
+fn server_tool_result(block: &serde_json::Value) -> (Vec<ServerToolSource>, Option<String>) {
+    let content = block.get("content").unwrap_or(&serde_json::Value::Null);
+    let source = |item: &serde_json::Value| {
+        Some(ServerToolSource {
+            url: item.get("url")?.as_str()?.to_string(),
+            title: item
+                .get("title")
+                .or_else(|| item.pointer("/content/title"))
+                .and_then(|v| v.as_str())
+                .map(str::to_string),
+        })
+    };
+    match content {
+        serde_json::Value::Array(items) => (items.iter().filter_map(source).collect(), None),
+        object => match object.get("error_code").and_then(|v| v.as_str()) {
+            Some(code) => (Vec::new(), Some(code.to_string())),
+            None => (source(object).into_iter().collect(), None),
+        },
     }
 }

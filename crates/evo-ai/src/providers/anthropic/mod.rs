@@ -366,6 +366,10 @@ async fn run_anthropic_stream(
         model.id.clone(),
         now_ms(),
     );
+    state.search_cost_per1k = model
+        .native_web
+        .map(|native| native.search_cost_per1k)
+        .unwrap_or_default();
     let PreparedParams {
         mut built,
         api_key_for_header,

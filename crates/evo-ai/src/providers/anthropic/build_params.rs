@@ -147,12 +147,18 @@ pub enum AnthropicToolResultBlock {
 /// emits.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AnthropicTool {
+    /// A server tool's versioned type (`web_search_20250305`); absent for a
+    /// client tool (web-search-and-fetch FR-11, FR-13).
+    #[serde(rename = "type", default, skip_serializing_if = "Option::is_none")]
+    pub kind: Option<String>,
     pub name: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     pub description: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub eager_input_streaming: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub strict: Option<bool>,
+    #[serde(default, skip_serializing_if = "Value::is_null")]
     pub input_schema: Value,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub defer_loading: Option<bool>,
@@ -1205,6 +1211,7 @@ pub fn convert_tools(
             None
         };
         out.push(AnthropicTool {
+            kind: None,
             name: tool.name.clone(),
             description: tool.description.clone(),
             eager_input_streaming: if supports_eager_tool_input_streaming {
@@ -2078,7 +2085,15 @@ fn build_params_internal(
         None
     };
 
-    // Tools.
+    // Tools. The maker's own search / page reader replace Evo's
+    // `web_search` / `web_fetch` where offered (web-search-and-fetch FR-11,
+    // FR-13); the basic versions need no code-execution caller and also work
+    // behind Vertex and Foundry.
+    let native_web = crate::model::NativeWebPlan::for_request(model, &ctx.tools, opts);
+    let immediate: Vec<Tool> = immediate
+        .into_iter()
+        .filter(|tool| native_web.keeps(&tool.name))
+        .collect();
     let phase_started = diagnostics_enabled.then(Instant::now);
     let tools: Option<Vec<AnthropicTool>> = if !immediate.is_empty() || !deferred.is_empty() {
         let mut all = convert_tools(
@@ -2102,6 +2117,33 @@ fn build_params_internal(
         Some(all)
     } else {
         None
+    };
+    let tools = {
+        let server = [
+            (native_web.search, "web_search_20250305", "web_search"),
+            (native_web.fetch, "web_fetch_20250910", "web_fetch"),
+        ]
+        .into_iter()
+        .filter(|(on, _, _)| *on)
+        .map(|(_, kind, name)| AnthropicTool {
+            kind: Some(kind.into()),
+            name: name.into(),
+            description: String::new(),
+            eager_input_streaming: None,
+            strict: None,
+            input_schema: Value::Null,
+            defer_loading: None,
+            cache_control: None,
+        })
+        .collect::<Vec<_>>();
+        match (tools, server.is_empty()) {
+            (tools, true) => tools,
+            (Some(mut tools), false) => {
+                tools.extend(server);
+                Some(tools)
+            }
+            (None, false) => Some(server),
+        }
     };
     let convert_tools_ns = elapsed_ns(phase_started);
 
@@ -3008,6 +3050,85 @@ mod tests {
                     ..
                 } if text == "loaded")
         ));
+    }
+
+    #[test]
+    fn the_makers_tools_replace_evos_and_its_blocks_replay_unchanged() {
+        let mut model = model_with_compat(Default::default());
+        model.native_web = Some(crate::model::NativeWeb {
+            search: true,
+            fetch: true,
+            search_cost_per1k: 10.0,
+        });
+        let mut assistant =
+            AssistantMessage::empty(model.api.clone(), &model.provider, &model.id, 0);
+        let use_block = json!({"type": "server_tool_use", "id": "srvtoolu_1", "name": "web_search", "input": {"query": "q"}});
+        let result_block = json!({"type": "web_search_tool_result", "tool_use_id": "srvtoolu_1", "content": [{"type": "web_search_result", "url": "https://a", "title": "A", "encrypted_content": "enc"}]});
+        assistant.content = vec![
+            Content::ServerTool(crate::types::ServerToolContent {
+                kind: Default::default(),
+                id: "srvtoolu_1".into(),
+                name: "web_search".into(),
+                input: json!({"query": "q"}),
+                sources: Vec::new(),
+                error: None,
+                raw: vec![use_block.clone(), result_block.clone()],
+            }),
+            Content::text("answer"),
+        ];
+        assistant.stop_reason = crate::types::StopReason::Stop;
+        let mut ctx = crate::types::Context::new(vec![
+            Message::User(crate::UserMessage::new("hi", 0)),
+            Message::Assistant(Box::new(assistant.clone())),
+            Message::User(crate::UserMessage::new("more", 0)),
+        ]);
+        ctx.tools = vec![
+            sample_tool("web_search"),
+            sample_tool("web_fetch"),
+            sample_tool("read"),
+        ];
+        let mut opts = SimpleStreamOptions::default();
+        opts.native_web = true;
+        let body = serde_json::to_value(&build_params(&model, &ctx, false, &opts).request).unwrap();
+        let tools = body["tools"].as_array().unwrap();
+        let names: Vec<(&str, &str)> = tools
+            .iter()
+            .map(|t| {
+                (
+                    t["name"].as_str().unwrap(),
+                    t["type"].as_str().unwrap_or(""),
+                )
+            })
+            .collect();
+        assert_eq!(
+            names,
+            [
+                ("read", ""),
+                ("web_search", "web_search_20250305"),
+                ("web_fetch", "web_fetch_20250910")
+            ]
+        );
+        assert!(tools[1].get("input_schema").is_none() && tools[1].get("description").is_none());
+        let replayed = &body["messages"][1]["content"];
+        assert_eq!(replayed[0], use_block);
+        assert_eq!(replayed[1], result_block);
+
+        // Off, Evo's tools stay and no server tool is declared.
+        opts.native_web = false;
+        let body = serde_json::to_value(&build_params(&model, &ctx, false, &opts).request).unwrap();
+        assert_eq!(body["tools"].as_array().unwrap().len(), 3);
+        assert!(body["tools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|t| t.get("type").is_none()));
+
+        // Another model reads the search as text.
+        let mut other = model.clone();
+        other.id = "claude-other".into();
+        let body = serde_json::to_value(&build_params(&other, &ctx, false, &opts).request).unwrap();
+        let text = body["messages"][1]["content"][0]["text"].as_str().unwrap();
+        assert!(text.starts_with("[Searched the web for q]"), "{text}");
     }
 
     fn sample_tool(name: &str) -> Tool {
