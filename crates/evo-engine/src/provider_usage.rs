@@ -38,7 +38,18 @@ pub struct ProviderUsage {
 
 /// Providers with a usage endpoint.
 pub fn supported(provider: &str) -> bool {
-    matches!(provider, "codex" | "copilot" | "opencode-go")
+    matches!(
+        provider,
+        "codex"
+            | "copilot"
+            | "opencode-go"
+            | "kimi"
+            | "kimi-code-plan-cn"
+            | "zai-coding-plan"
+            | "zhipuai-coding-plan"
+            | "minimax-coding-plan"
+            | "minimax-cn-coding-plan"
+    )
 }
 
 fn client() -> reqwest::Client {
@@ -373,8 +384,281 @@ pub async fn get(provider: &str) -> Result<ProviderUsage, String> {
         "codex" => codex().await,
         "copilot" => copilot().await,
         "opencode-go" => opencode_go().await,
+        "kimi" | "kimi-code-plan-cn" => kimi(provider).await,
+        "zai-coding-plan" | "zhipuai-coding-plan" => glm(provider).await,
+        "minimax-coding-plan" | "minimax-cn-coding-plan" => minimax(provider).await,
         other => Err(format!("{other} does not report plan usage")),
     }
+}
+
+/// The scheme and host of a provider's endpoint (`https://api.z.ai`).
+fn origin(base: &str) -> String {
+    reqwest::Url::parse(base)
+        .map(|url| url.origin().ascii_serialization())
+        .unwrap_or_else(|_| base.trim_end_matches('/').to_string())
+}
+
+/// Unix milliseconds → seconds.
+fn millis(value: Option<&Value>) -> Option<i64> {
+    number(value)
+        .map(|ms| (ms / 1000.0) as i64)
+        .filter(|at| *at > 0)
+}
+
+// ── Kimi Code ───────────────────────────────────────────────────────────────
+
+/// Kimi Code's plan usage: `GET {base}/usages` with the chat key (as the
+/// vendor's own CLI reads it).
+async fn kimi(id: &str) -> Result<ProviderUsage, String> {
+    let provider = crate::provider_settings::find(id)?;
+    let key = crate::provider_settings::request_key(provider).ok_or("Add a Kimi Code key first")?;
+    let base = crate::provider_settings::base_url_of(provider);
+    let request = client()
+        .get(format!("{}/usages", base.trim_end_matches('/')))
+        .bearer_auth(key);
+    parse_kimi(id, &get_json(request, "Kimi Code").await?)
+}
+
+fn kimi_limit(
+    id: String,
+    name: String,
+    detail: &Value,
+    minutes: Option<i64>,
+) -> Option<UsageLimit> {
+    let total = number(detail.get("limit"))?;
+    let used = number(detail.get("used")).or_else(|| {
+        number(detail.get("remaining")).map(|remaining| (total - remaining).max(0.0))
+    })?;
+    let percent = if total > 0.0 {
+        (used / total * 100.0).clamp(0.0, 100.0)
+    } else {
+        0.0
+    };
+    Some(UsageLimit {
+        id,
+        name,
+        used_percent: Some(percent),
+        window_minutes: minutes,
+        resets_at: timestamp(detail.get("resetTime")),
+        used: Some(used),
+        total: Some(total),
+        reached: total > 0.0 && used >= total,
+        ..Default::default()
+    })
+}
+
+pub(crate) fn parse_kimi(provider: &str, payload: &Value) -> Result<ProviderUsage, String> {
+    let mut limits: Vec<UsageLimit> = payload
+        .get("limits")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .enumerate()
+        .filter_map(|(index, item)| {
+            let window = item.get("window");
+            let duration = window.and_then(|w| number(w.get("duration")));
+            let unit = window
+                .and_then(|w| w.get("timeUnit"))
+                .and_then(Value::as_str)
+                .unwrap_or_default();
+            let minutes = duration.map(|d| {
+                let factor = if unit.contains("DAY") {
+                    24.0 * 60.0
+                } else if unit.contains("HOUR") {
+                    60.0
+                } else {
+                    1.0
+                };
+                (d * factor) as i64
+            });
+            let label = first(item, &["title", "name"])
+                .and_then(Value::as_str)
+                .unwrap_or("Limit");
+            kimi_limit(
+                format!("limit-{index}"),
+                window_name(minutes, label),
+                item.get("detail").unwrap_or(item),
+                minutes,
+            )
+        })
+        .collect();
+    if let Some(weekly) = payload.get("usage") {
+        if let Some(limit) = kimi_limit("weekly".into(), "Weekly".into(), weekly, Some(7 * 24 * 60))
+        {
+            limits.push(limit);
+        }
+    }
+    if limits.is_empty() {
+        return Err("Kimi Code returned no usage".into());
+    }
+    Ok(ProviderUsage {
+        provider: provider.into(),
+        plan: None,
+        limits,
+    })
+}
+
+// ── Z.ai / Zhipu GLM Coding Plan ────────────────────────────────────────────
+
+/// The GLM Coding Plan's quota: `GET {origin}/api/monitor/usage/quota/limit`
+/// with the bare key as `Authorization` (Z.ai's own usage plugin).
+async fn glm(id: &str) -> Result<ProviderUsage, String> {
+    let provider = crate::provider_settings::find(id)?;
+    let key =
+        crate::provider_settings::request_key(provider).ok_or("Add a GLM Coding Plan key first")?;
+    let base = crate::provider_settings::base_url_of(provider);
+    let request = client()
+        .get(format!("{}/api/monitor/usage/quota/limit", origin(&base)))
+        .header("authorization", key)
+        .header("accept-language", "en-US,en");
+    parse_glm(id, &get_json(request, "GLM Coding Plan").await?)
+}
+
+pub(crate) fn parse_glm(provider: &str, payload: &Value) -> Result<ProviderUsage, String> {
+    let data = payload
+        .get("data")
+        .ok_or("GLM Coding Plan returned no usage")?;
+    let mut tokens = 0;
+    let limits: Vec<UsageLimit> = data
+        .get("limits")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .enumerate()
+        .filter_map(|(index, item)| {
+            let percent = number(item.get("percentage"))?.clamp(0.0, 100.0);
+            let (name, minutes) = match item.get("type").and_then(Value::as_str) {
+                Some("TIME_LIMIT") => ("Tool calls (monthly)".to_string(), None),
+                _ => {
+                    tokens += 1;
+                    // The first token window is the 5-hour one, a second the week.
+                    if tokens == 1 {
+                        ("5-hour".to_string(), Some(5 * 60))
+                    } else {
+                        ("Weekly".to_string(), Some(7 * 24 * 60))
+                    }
+                }
+            };
+            Some(UsageLimit {
+                id: format!("limit-{index}"),
+                name,
+                used_percent: Some(percent),
+                window_minutes: minutes,
+                resets_at: millis(item.get("nextResetTime")),
+                used: number(item.get("currentValue")),
+                total: number(item.get("usage")),
+                reached: percent >= 100.0,
+                ..Default::default()
+            })
+        })
+        .collect();
+    if limits.is_empty() {
+        return Err("GLM Coding Plan returned no usage".into());
+    }
+    Ok(ProviderUsage {
+        provider: provider.into(),
+        plan: data
+            .get("level")
+            .and_then(Value::as_str)
+            .map(str::to_string),
+        limits,
+    })
+}
+
+// ── MiniMax Coding Plan ─────────────────────────────────────────────────────
+
+/// MiniMax's plan quota: `GET {origin}/v1/token_plan/remains` with the chat
+/// key (MiniMax's FAQ and CLI).
+async fn minimax(id: &str) -> Result<ProviderUsage, String> {
+    let provider = crate::provider_settings::find(id)?;
+    let key = crate::provider_settings::request_key(provider).ok_or("Add a MiniMax key first")?;
+    let base = crate::provider_settings::base_url_of(provider);
+    let request = client()
+        .get(format!("{}/v1/token_plan/remains", origin(&base)))
+        .bearer_auth(key);
+    parse_minimax(id, &get_json(request, "MiniMax").await?)
+}
+
+/// One MiniMax window. Older answers put the *remaining* count in
+/// `*_usage_count`; a `*_remaining_percent` field tells which it is.
+fn minimax_window(
+    item: &Value,
+    prefix: &str,
+    window: &str,
+    label: &str,
+    model: &str,
+) -> Option<UsageLimit> {
+    let field = |name: &str| item.get(format!("{prefix}{name}"));
+    let total = number(field("total_count"))?;
+    let count = number(field("usage_count")).unwrap_or(0.0);
+    let remaining_percent = number(field("remaining_percent"));
+    let used_percent = match remaining_percent {
+        Some(remaining) => 100.0 - remaining,
+        None if total > 0.0 => count / total * 100.0,
+        None => 0.0,
+    }
+    .clamp(0.0, 100.0);
+    let (start, end) = match window {
+        "interval" => (item.get("start_time"), item.get("end_time")),
+        _ => (item.get("weekly_start_time"), item.get("weekly_end_time")),
+    };
+    let minutes = match (number(start), number(end)) {
+        (Some(s), Some(e)) if e > s => Some(((e - s) / 60_000.0) as i64),
+        _ => None,
+    };
+    let unlimited = window == "interval"
+        && number(item.get("current_interval_status")).map(|s| s as i64) == Some(3);
+    Some(UsageLimit {
+        id: format!("{model}-{window}"),
+        name: format!("{model} · {}", window_name(minutes, label)),
+        used_percent: (!unlimited).then_some(used_percent),
+        window_minutes: minutes,
+        resets_at: millis(end),
+        total: Some(total),
+        unlimited,
+        reached: !unlimited && used_percent >= 100.0,
+        ..Default::default()
+    })
+}
+
+pub(crate) fn parse_minimax(provider: &str, payload: &Value) -> Result<ProviderUsage, String> {
+    if let Some(code) = payload
+        .pointer("/base_resp/status_code")
+        .and_then(Value::as_i64)
+    {
+        if code != 0 {
+            let message = payload
+                .pointer("/base_resp/status_msg")
+                .and_then(Value::as_str)
+                .unwrap_or("error");
+            return Err(format!("MiniMax refused the usage request: {message}"));
+        }
+    }
+    let limits: Vec<UsageLimit> = payload
+        .get("model_remains")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .flat_map(|item| {
+            let model = item
+                .get("model_name")
+                .and_then(Value::as_str)
+                .unwrap_or("Plan");
+            [
+                minimax_window(item, "current_interval_", "interval", "Window", model),
+                minimax_window(item, "current_weekly_", "weekly", "Weekly", model),
+            ]
+        })
+        .flatten()
+        .collect();
+    if limits.is_empty() {
+        return Err("MiniMax returned no usage".into());
+    }
+    Ok(ProviderUsage {
+        provider: provider.into(),
+        plan: None,
+        limits,
+    })
 }
 
 #[cfg(test)]
@@ -427,5 +711,64 @@ mod tests {
         .unwrap();
         assert_eq!(usage.limits.len(), 2);
         assert!(usage.limits[1].reached);
+    }
+
+    #[test]
+    fn kimi_windows_and_weekly() {
+        let usage = parse_kimi("kimi", &json!({
+            "usage": {"limit": "2048", "used": "512", "remaining": "1536", "resetTime": "2026-12-10T00:00:00Z"},
+            "limits": [{"window": {"duration": 300, "timeUnit": "TIME_UNIT_MINUTE"},
+                        "detail": {"limit": "100", "used": "100", "resetTime": "2026-12-07T05:00:00Z"}}]
+        }))
+        .unwrap();
+        assert_eq!(usage.limits[0].name, "5-hour");
+        assert!(usage.limits[0].reached);
+        assert_eq!(usage.limits[1].name, "Weekly");
+        assert_eq!(usage.limits[1].used_percent, Some(25.0));
+        assert!(usage.limits[1].resets_at.is_some());
+    }
+
+    #[test]
+    fn glm_token_and_tool_limits() {
+        let usage = parse_glm("zai-coding-plan", &json!({"code": 200, "success": true, "data": {"level": "pro", "limits": [
+            {"type": "TOKENS_LIMIT", "percentage": 37, "nextResetTime": 1796600000000u64},
+            {"type": "TIME_LIMIT", "percentage": 10, "usage": 1000, "currentValue": 100, "nextResetTime": 1798000000000u64}
+        ]}}))
+        .unwrap();
+        assert_eq!(usage.plan.as_deref(), Some("pro"));
+        assert_eq!(usage.limits[0].name, "5-hour");
+        assert_eq!(usage.limits[0].used_percent, Some(37.0));
+        assert_eq!(usage.limits[0].resets_at, Some(1_796_600_000));
+        assert_eq!(usage.limits[1].name, "Tool calls (monthly)");
+        assert_eq!(usage.limits[1].used, Some(100.0));
+    }
+
+    #[test]
+    fn minimax_windows_read_remaining_percent_first() {
+        let usage = parse_minimax(
+            "minimax-coding-plan",
+            &json!({"base_resp": {"status_code": 0}, "model_remains": [{
+                "model_name": "MiniMax-M3",
+                "start_time": 1796580000000u64, "end_time": 1796598000000u64,
+                "current_interval_total_count": 1500, "current_interval_usage_count": 1200,
+                "current_interval_remaining_percent": 80,
+                "weekly_start_time": 1796000000000u64, "weekly_end_time": 1796604800000u64,
+                "current_weekly_total_count": 15000, "current_weekly_usage_count": 3000
+            }]}),
+        )
+        .unwrap();
+        assert_eq!(usage.limits[0].name, "MiniMax-M3 · 5-hour");
+        assert_eq!(
+            usage.limits[0].used_percent,
+            Some(20.0),
+            "remaining_percent wins over the count"
+        );
+        assert_eq!(usage.limits[1].name, "MiniMax-M3 · Weekly");
+        assert_eq!(usage.limits[1].used_percent, Some(20.0));
+        assert!(parse_minimax(
+            "minimax-coding-plan",
+            &json!({"base_resp": {"status_code": 1004, "status_msg": "invalid"}})
+        )
+        .is_err());
     }
 }

@@ -131,7 +131,7 @@ Acceptance scenarios:
 | FR-13 | No model is written in code or in the provider catalog: model facts come from models.dev, revalidated in the background every 6 h or on demand (**Settings → Providers → Refresh**), with provider runtimes swapped live when it changes; a bundled snapshot seeds a machine that has never been online. A provider's live model list decides which models it serves when available; models.dev still supplies their metadata. | Given a changed models.dev document, then providers reload without a restart. |
 | FR-14 | Workspaces (folders chats run in), chats (title, preview, model, pinned, unread, archived, totals), preferences shared across windows, mail between sessions, and one usage row per model response are stored in `evo.db`. | Given a chat's lifecycle (create, rename, pin, archive, delete), then the row follows it. |
 | FR-15 | The run log keeps entries from the shell, engines, providers, UI and database for 14 days or 50,000 rows, shown in **Settings → Data & logs** and exportable to the agent folder's `logs/`. **Settings → Data & logs** also shows the transcripts folder, the files' total size and count. | Given old entries, then pruning keeps 14 days / 50k rows. |
-| FR-16 | The providers in the support matrix (plan, section 3.3) can be configured with the listed sign-in methods; plan usage is shown for Codex, Copilot and OpenCode Go (**Settings → Providers**); discovery reads each provider's model list and drops models without text output or tool calls. FPT (FCI) is deliberately not offered. | Manual check per provider in **Settings → Providers**. |
+| FR-16 | The providers in the support matrix (plan, section 3.3) can be configured with the listed sign-in methods; plan usage is shown for Codex, Copilot, OpenCode Go, Kimi Code, the GLM Coding Plan (Z.ai, Zhipu) and the MiniMax Coding Plan (**Settings → Providers**), each read with the key used for chat; discovery reads each provider's model list and drops models without text output or tool calls. FPT (FCI) is deliberately not offered. | Manual check per provider in **Settings → Providers**. |
 
 ### 4.2 Non-functional
 
@@ -176,3 +176,6 @@ n/a — no open questions are recorded; planned tables are listed in the plan
 - 2026-11-06 — Schema v9 (chat parents, chat worktrees, mail, chat search,
   usage history) with one transcript file per chat.
 - 2026-11-07 — Moved to the spec / plan / tasks format.
+- 2026-12-07 — FR-16: plan usage for Kimi Code, the GLM Coding Plan and the
+  MiniMax Coding Plan (endpoints that take the chat key); Alibaba, Tencent
+  and Xiaomi token plans need a console sign-in and are not shown.
