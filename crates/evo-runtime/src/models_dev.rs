@@ -51,6 +51,9 @@ pub struct DevModel {
     pub no_controls: bool,
     /// The largest thinking budget it takes (`budget_tokens.max`).
     pub budget_max: Option<u64>,
+    /// Ways of serving it (`experimental.modes`): fast, flex, … (spec
+    /// docs/features/model-speed-modes, FR-1).
+    pub modes: Vec<evo_ai::model::ModelMode>,
     /// Prior reasoning must be replayed in this field (`reasoning_content`).
     pub interleaved_field: Option<String>,
     /// Per-model adapter override (`provider.npm`).
@@ -174,6 +177,34 @@ fn parse_model(id: &str, value: &Value) -> DevModel {
             .pointer("/provider/shape")
             .and_then(Value::as_str)
             .map(str::to_string),
+        modes: value
+            .pointer("/experimental/modes")
+            .and_then(Value::as_object)
+            .map(|modes| {
+                modes
+                    .iter()
+                    .map(|(name, mode)| evo_ai::model::ModelMode {
+                        name: name.clone(),
+                        body: mode
+                            .pointer("/provider/body")
+                            .and_then(Value::as_object)
+                            .cloned()
+                            .unwrap_or_default(),
+                        headers: mode
+                            .pointer("/provider/headers")
+                            .and_then(Value::as_object)
+                            .map(|headers| {
+                                headers
+                                    .iter()
+                                    .filter_map(|(k, v)| Some((k.clone(), v.as_str()?.to_string())))
+                                    .collect()
+                            })
+                            .unwrap_or_default(),
+                        cost: mode.get("cost").and_then(cost),
+                    })
+                    .collect()
+            })
+            .unwrap_or_default(),
         deprecated: text("status").as_deref() == Some("deprecated"),
         output_image: value
             .pointer("/modalities/output")
@@ -491,6 +522,25 @@ mod tests {
         assert_eq!(map[&ThinkingLevel::Medium].as_deref(), Some("medium"));
         assert_eq!(map[&ThinkingLevel::Max], None);
         assert!(!map.contains_key(&ThinkingLevel::Off));
+    }
+
+    #[test]
+    fn modes_carry_their_fields_headers_and_rates() {
+        let model = parse_model(
+            "m",
+            &serde_json::json!({"experimental": {"modes": {
+                "fast": {"cost": {"input": 10, "output": 50},
+                         "provider": {"body": {"speed": "fast"}, "headers": {"anthropic-beta": "fast-mode"}}},
+                "pro": {"provider": {"body": {"reasoning": {"mode": "pro"}}}}
+            }}}),
+        );
+        let fast = model.modes.iter().find(|m| m.name == "fast").unwrap();
+        assert_eq!(fast.body["speed"], "fast");
+        assert_eq!(fast.headers["anthropic-beta"], "fast-mode");
+        assert_eq!(fast.cost.as_ref().unwrap().rates.input, 10.0);
+        let pro = model.modes.iter().find(|m| m.name == "pro").unwrap();
+        assert!(pro.cost.is_none());
+        assert!(parse_model("m", &serde_json::json!({})).modes.is_empty());
     }
 
     #[test]

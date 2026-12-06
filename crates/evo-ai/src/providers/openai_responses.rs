@@ -2083,9 +2083,8 @@ fn build_request(model: &Model, ctx: &Context, opts: &SimpleStreamOptions) -> Va
     }
     if let Some(params) = &model.sampling_params {
         if let Value::Object(map) = &mut body {
-            for (k, v) in params {
-                map.insert(k.clone(), v.clone());
-            }
+            // Deep: a mode's `reasoning.mode` keeps `reasoning.effort`.
+            crate::model::merge_json(map, params);
         }
     }
     body
@@ -2736,6 +2735,22 @@ mod tests {
             body["reasoning"],
             json!({"effort": "high", "summary": "auto"})
         );
+    }
+
+    #[test]
+    fn a_mode_merges_into_the_request_without_dropping_fields() {
+        let mut model = model();
+        model.reasoning = true;
+        model.sampling_params = json!({"service_tier": "priority", "reasoning": {"mode": "pro"}})
+            .as_object()
+            .cloned();
+        let context = Context::new(vec![Message::User(crate::UserMessage::new("hi", 0))]);
+        let mut opts = SimpleStreamOptions::default();
+        opts.reasoning = Some(ThinkingLevel::High);
+        let body = build_request(&model, &context, &opts);
+        assert_eq!(body["service_tier"], "priority");
+        assert_eq!(body["reasoning"]["mode"], "pro");
+        assert_eq!(body["reasoning"]["effort"], "high");
     }
 
     #[test]

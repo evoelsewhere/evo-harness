@@ -14,11 +14,11 @@ Done when: a models.dev model's modes reach `Model.modes`, and
 `with_mode` produces a model whose requests carry the mode and whose cost
 uses its rates, in every adapter.
 
-- [ ] T1 [FR-1] Test: parsing `experimental.modes` gives name, body, headers and rates — `crates/evo-runtime/src/models_dev.rs` — check: `cargo test -p evo-runtime modes`
-- [ ] T2 [FR-1] Parse modes into `DevModel` and copy them in `build_model` — `models_dev.rs`, `provider_catalog.rs` — check: T1
-- [ ] T3 [FR-3, FR-4] Test: `Model::with_mode` deep-merges body, adds headers (never auth headers), replaces rates when given — `crates/evo-ai/src/model.rs` — check: `cargo test -p evo-ai with_mode`
-- [ ] T4 [FR-3, FR-4] `ModelMode`, `Model.modes`, `Model.mode`, `with_mode`, a shared deep merge — `crates/evo-ai/src/model.rs` — check: T3
-- [ ] T5 [FR-3] Test then change: every adapter deep-merges `sampling_params` (Anthropic applies them) — `crates/evo-ai/src/providers/*` — check: a test per adapter that a nested mode field keeps the existing object's other keys
+- [x] T1 [FR-1] Test: parsing `experimental.modes` gives name, body, headers and rates — `crates/evo-runtime/src/models_dev.rs` — check: `cargo test -p evo-runtime modes`
+- [x] T2 [FR-1] Parse modes into `DevModel` and copy them in `build_model` — `models_dev.rs`, `provider_catalog.rs` — check: T1
+- [x] T3 [FR-3, FR-4] Test: `Model::with_mode` deep-merges body, adds headers (never auth headers), replaces rates when given — `crates/evo-ai/src/model.rs` — check: `cargo test -p evo-ai with_mode`
+- [x] T4 [FR-3, FR-4] `ModelMode`, `Model.modes`, `Model.mode`, `with_mode`, a shared deep merge — `crates/evo-ai/src/model.rs` — check: T3
+- [x] T5 [FR-3] Test then change: every adapter deep-merges `sampling_params` (Anthropic applies them) — `crates/evo-ai/src/providers/*` — check: a test per adapter that a nested mode field keeps the existing object's other keys
 
 ### Phase 2 — Choosing a mode
 

@@ -256,9 +256,82 @@ pub struct Model {
     pub headers: Option<std::collections::BTreeMap<String, String>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub compat: Option<StreamingProtocolCompat>,
+    /// The modes models.dev lists for this model (fast, flex, …): spec
+    /// docs/features/model-speed-modes, FR-1.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub modes: Vec<ModelMode>,
+    /// The mode applied to this model, when one is (FR-3).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mode: Option<String>,
+}
+
+/// One way of serving a model (models.dev `experimental.modes`): request
+/// fields and headers to add, and its own rates when it has them.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ModelMode {
+    pub name: String,
+    #[serde(default)]
+    pub body: serde_json::Map<String, serde_json::Value>,
+    #[serde(default)]
+    pub headers: std::collections::BTreeMap<String, String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cost: Option<ModelCost>,
+}
+
+/// Merge `source` into `target`: objects merge key by key, anything else
+/// replaces. Request fields a model adds (its sampling params, a mode) never
+/// drop the keys an adapter already set in the same object.
+pub fn merge_json(
+    target: &mut serde_json::Map<String, serde_json::Value>,
+    source: &serde_json::Map<String, serde_json::Value>,
+) {
+    for (key, value) in source {
+        match (target.get_mut(key), value) {
+            (Some(serde_json::Value::Object(have)), serde_json::Value::Object(more)) => {
+                merge_json(have, more)
+            }
+            _ => {
+                target.insert(key.clone(), value.clone());
+            }
+        }
+    }
 }
 
 impl Model {
+    /// This model served in mode `name` (FR-3, FR-4): its request fields
+    /// merged into `sampling_params`, its headers added (never credentials),
+    /// its rates in place of the standard ones when it has them. `None` when
+    /// the model lists no such mode.
+    pub fn with_mode(&self, name: &str) -> Option<Model> {
+        let mode = self
+            .modes
+            .iter()
+            .find(|mode| mode.name.eq_ignore_ascii_case(name))?;
+        let mut model = self.clone();
+        let mut params = model.sampling_params.take().unwrap_or_default();
+        merge_json(&mut params, &mode.body);
+        model.sampling_params = (!params.is_empty()).then_some(params);
+        let headers = model.headers.get_or_insert_with(Default::default);
+        for (header, value) in &mode.headers {
+            let credential = ["authorization", "x-api-key", "x-goog-api-key"]
+                .iter()
+                .any(|name| header.eq_ignore_ascii_case(name));
+            if !credential {
+                headers.insert(header.clone(), value.clone());
+            }
+        }
+        if headers.is_empty() {
+            model.headers = None;
+        }
+        if let Some(cost) = &mode.cost {
+            model.cost = cost.clone();
+            model.cost_configured = true;
+        }
+        model.mode = Some(mode.name.clone());
+        Some(model)
+    }
+
     /// Construct a minimal model with empty cost + zeroed windows.
     pub fn new(
         id: impl Into<String>,
@@ -283,6 +356,8 @@ impl Model {
             sampling_params: None,
             headers: None,
             compat: None,
+            modes: Vec::new(),
+            mode: None,
         }
     }
 
@@ -338,5 +413,63 @@ impl Model {
             }
         }
         Off
+    }
+}
+
+#[cfg(test)]
+mod mode_tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn with_mode_merges_fields_headers_and_rates() {
+        let mut model = Model::new("m", "M", Api::OpenaiResponses, "p", "https://x/v1");
+        model.sampling_params = json!({"reasoning": {"summary": "auto"}})
+            .as_object()
+            .cloned();
+        let mut fast_cost = ModelCost::default();
+        fast_cost.rates.input = 10.0;
+        model.modes = vec![
+            ModelMode {
+                name: "fast".into(),
+                body: json!({"service_tier": "priority", "reasoning": {"mode": "pro"}})
+                    .as_object()
+                    .cloned()
+                    .unwrap(),
+                headers: [
+                    ("anthropic-beta".to_string(), "fast-mode".to_string()),
+                    ("Authorization".to_string(), "Bearer stolen".to_string()),
+                ]
+                .into(),
+                cost: Some(fast_cost),
+            },
+            ModelMode {
+                name: "pro".into(),
+                body: Default::default(),
+                headers: Default::default(),
+                cost: None,
+            },
+        ];
+        let fast = model.with_mode("fast").unwrap();
+        assert_eq!(
+            serde_json::Value::Object(fast.sampling_params.clone().unwrap()),
+            json!({"service_tier": "priority", "reasoning": {"summary": "auto", "mode": "pro"}})
+        );
+        let headers = fast.headers.clone().unwrap();
+        assert_eq!(
+            headers.get("anthropic-beta").map(String::as_str),
+            Some("fast-mode")
+        );
+        assert!(
+            !headers.contains_key("Authorization"),
+            "a mode never sets credentials"
+        );
+        assert_eq!(fast.cost.rates.input, 10.0);
+        assert_eq!(fast.mode.as_deref(), Some("fast"));
+
+        // A mode without rates keeps the standard ones.
+        let pro = model.with_mode("pro").unwrap();
+        assert_eq!(pro.cost, model.cost);
+        assert!(model.with_mode("slow").is_none());
     }
 }

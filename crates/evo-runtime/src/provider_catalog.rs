@@ -624,6 +624,7 @@ impl CatalogProvider {
             model.context_window = dev.context_window;
             model.max_tokens = dev.max_tokens;
             model.input = dev.input();
+            model.modes = dev.modes.clone();
             if let Some(cost) = &dev.cost {
                 model.cost = cost.clone();
                 model.cost_configured = true;

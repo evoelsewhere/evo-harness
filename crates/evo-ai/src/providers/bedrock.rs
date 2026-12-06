@@ -391,9 +391,8 @@ pub(crate) fn build_request(model: &Model, ctx: &Context, opts: &SimpleStreamOpt
         body.insert("toolConfig".into(), json!({"tools": tools}));
     }
     if let Some(params) = &model.sampling_params {
-        for (name, value) in params {
-            body.insert(name.clone(), value.clone());
-        }
+        // Deep: a mode's `reasoning.mode` keeps the adapter's `reasoning`.
+        crate::model::merge_json(&mut body, params);
     }
     Value::Object(body)
 }

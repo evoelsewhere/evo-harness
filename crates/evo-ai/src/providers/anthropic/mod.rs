@@ -404,7 +404,8 @@ async fn run_anthropic_stream(
             built.request.messages.len()
         };
     }
-    let preencoded_body = if non_stream {
+    // Model request fields (a speed mode's `speed`, …) need the JSON tree.
+    let preencoded_body = if non_stream || model.sampling_params.is_some() {
         None
     } else {
         built.preencoded_body.take()
@@ -443,6 +444,23 @@ async fn run_anthropic_stream(
                 body["stream"] = serde_json::Value::Bool(false);
                 strip_cache_control(&mut body);
                 simplify_non_stream_request(&mut body);
+                if let (Some(params), Some(map)) = (&model.sampling_params, body.as_object_mut()) {
+                    crate::model::merge_json(map, params);
+                }
+                super::request::PreparedJsonRequest::new_with_diagnostics(
+                    builder,
+                    &body,
+                    diagnostics.enabled.then_some(&mut request_parts),
+                )
+                .map_err(|error| error.to_string())
+            })
+    } else if let Some(params) = &model.sampling_params {
+        serde_json::to_value(&built.request)
+            .map_err(|error| error.to_string())
+            .and_then(|mut body| {
+                if let Some(map) = body.as_object_mut() {
+                    crate::model::merge_json(map, params);
+                }
                 super::request::PreparedJsonRequest::new_with_diagnostics(
                     builder,
                     &body,
@@ -879,6 +897,68 @@ mod tests {
     use std::collections::BTreeMap;
 
     /// Build a minimal model for header/auth tests (no network).
+    #[tokio::test]
+    async fn model_request_fields_reach_the_messages_body() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let (sent, received) = tokio::sync::oneshot::channel::<String>();
+        tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let mut raw = Vec::new();
+            let mut buffer = [0u8; 16384];
+            // Read until the JSON body is complete.
+            loop {
+                let n = socket.read(&mut buffer).await.unwrap();
+                raw.extend_from_slice(&buffer[..n]);
+                let text = String::from_utf8_lossy(&raw);
+                if let Some((head, body)) = text.split_once("\r\n\r\n") {
+                    let length = head
+                        .lines()
+                        .find_map(|line| {
+                            let (name, value) = line.split_once(':')?;
+                            name.eq_ignore_ascii_case("content-length")
+                                .then(|| value.trim().parse::<usize>().ok())?
+                        })
+                        .unwrap_or(0);
+                    if body.len() >= length {
+                        let _ = sent.send(body.to_string());
+                        break;
+                    }
+                }
+                if n == 0 {
+                    break;
+                }
+            }
+            let _ = socket
+                .write_all(b"HTTP/1.1 500 Internal Server Error\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+                .await;
+        });
+        let mut model = test_model();
+        model.base_url = format!("http://{address}");
+        model.sampling_params = serde_json::json!({"speed": "fast"}).as_object().cloned();
+        let provider = AnthropicProvider::with_models(
+            Some("k".into()),
+            reqwest::Client::new(),
+            vec![model.clone()],
+        );
+        let mut opts = SimpleStreamOptions::default();
+        opts.max_retries = Some(0);
+        let context = crate::types::Context::new(vec![crate::types::Message::User(
+            crate::UserMessage::new("hi", 0),
+        )]);
+        // The request goes out as the stream is read.
+        let mut stream = provider.stream_simple(&model, &context, &opts).await;
+        tokio::spawn(async move { while stream.next().await.is_some() {} });
+        let body = tokio::time::timeout(std::time::Duration::from_secs(10), received)
+            .await
+            .unwrap()
+            .unwrap();
+        let body: serde_json::Value = serde_json::from_str(&body).unwrap();
+        assert_eq!(body["speed"], "fast");
+        assert_eq!(body["model"], "claude-haiku-4-5");
+    }
+
     fn test_model() -> Model {
         let mut m = Model::new(
             "claude-haiku-4-5",
