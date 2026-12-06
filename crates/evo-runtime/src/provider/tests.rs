@@ -963,6 +963,27 @@ fn cli_api_key_overrides_only_the_selected_anthropic_provider() {
 }
 
 #[test]
+fn auth_token_routes_via_bearer_header() {
+    let _env = TestEnv::new();
+    std::env::set_var(ANTHROPIC_AUTH_TOKEN_ENV, "tok-123");
+    let r = resolve(None, None, None, None, None).unwrap();
+    // No provider key carries auth — it lives on the model header.
+    let headers = r
+        .execution
+        .request_model(&r.model)
+        .headers
+        .expect("bearer header on model");
+    assert_eq!(
+        headers.get("authorization").map(|s| s.as_str()),
+        Some("Bearer tok-123")
+    );
+    // ANTHROPIC_AUTH_TOKEN authenticates the catalog's Anthropic provider (a
+    // global credential, not a models.json gateway key).
+    assert_eq!(r.provider.id(), "anthropic");
+    assert_eq!(r.model.id, first_model("anthropic"));
+}
+
+#[test]
 fn api_key_flag_beats_env_and_stored() {
     let _env = TestEnv::new();
     std::env::set_var(ANTHROPIC_API_KEY_ENV, "env-key");

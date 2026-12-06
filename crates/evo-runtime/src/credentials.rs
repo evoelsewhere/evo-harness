@@ -203,8 +203,14 @@ pub(crate) fn resolve_refreshable(
     {
         return credential(key, CredentialSource::ModelsJson, bearer);
     }
-    // A package declaration is authoritative even for a built-in identity.
-    if manifest.is_none() && provider == "anthropic" {
+    // `ANTHROPIC_AUTH_TOKEN` is a Bearer credential for Anthropic itself: the
+    // provider catalog's declaration (keyed by `ANTHROPIC_API_KEY`) or none.
+    // A package that declares the id with its own key stays authoritative.
+    let anthropic_identity = provider == "anthropic"
+        && manifest.is_none_or(|manifest| {
+            manifest.api_key_env.as_deref() == Some(crate::provider::ANTHROPIC_API_KEY_ENV)
+        });
+    if anthropic_identity {
         if let Some(key) = nonempty(values.env("ANTHROPIC_AUTH_TOKEN")) {
             return credential(
                 key,
