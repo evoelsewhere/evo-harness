@@ -335,9 +335,10 @@ requires. `pause_turn` is resent with the paused content as is.
     token budget.
   - Earlier `ServerTool` blocks go back unchanged only while the request
     declares the maker's tools; with them off they read as text.
-  - Anthropic citations on text are not kept (the text goes back plain), and
-    `pause_turn` still ends the turn; the next message continues from the
-    replayed blocks.
+  - Anthropic citations on text are not kept (the text goes back plain).
+  - `pause_turn` maps to a tool-use stop; the agent loop sends a turn that
+    stopped for tools, called none of Evo's and holds a `ServerTool` block
+    back to the provider, at most ten times per run.
   - The search cost is added to the turn's `cost.total` only (no per-search
     count in `Usage`).
 - Checked with a real model (2026-11-06): it searched, read the official

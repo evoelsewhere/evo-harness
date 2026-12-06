@@ -3204,6 +3204,40 @@ mod tests {
         assert!(text.starts_with("[Searched the web for q]"), "{text}");
     }
 
+    #[test]
+    fn a_paused_turn_goes_back_as_the_last_assistant_message() {
+        let mut model = model_with_compat(Default::default());
+        model.native_web = Some(crate::model::NativeWeb {
+            search: true,
+            fetch: false,
+            search_cost_per1k: 10.0,
+        });
+        let use_block = json!({"type": "server_tool_use", "id": "srvtoolu_1", "name": "web_search", "input": {"query": "q"}});
+        let mut paused = AssistantMessage::empty(model.api.clone(), &model.provider, &model.id, 0);
+        paused.content = vec![Content::ServerTool(crate::types::ServerToolContent {
+            kind: Default::default(),
+            id: "srvtoolu_1".into(),
+            name: "web_search".into(),
+            input: json!({"query": "q"}),
+            sources: Vec::new(),
+            error: None,
+            raw: vec![use_block.clone()],
+        })];
+        paused.stop_reason = crate::types::StopReason::ToolUse;
+        let mut ctx = crate::types::Context::new(vec![
+            Message::User(crate::UserMessage::new("search", 0)),
+            Message::Assistant(Box::new(paused)),
+        ]);
+        ctx.tools = vec![sample_tool("web_search")];
+        let mut opts = SimpleStreamOptions::default();
+        opts.native_web = true;
+        let body = serde_json::to_value(&build_params(&model, &ctx, false, &opts).request).unwrap();
+        let messages = body["messages"].as_array().unwrap();
+        let last = messages.last().unwrap();
+        assert_eq!(last["role"], "assistant");
+        assert_eq!(last["content"][0], use_block);
+    }
+
     fn sample_tool(name: &str) -> Tool {
         Tool {
             name: name.into(),

@@ -42,6 +42,11 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, OnceLock};
 use std::time::Instant;
 
+/// How many times one run sends a paused turn back (a provider that paused
+/// its own server-side tools); a bound so a provider that keeps pausing cannot
+/// loop forever.
+const PAUSED_TURN_CONTINUATIONS: usize = 10;
+
 /// The messages a single `run_agent_loop` invocation added (prompt + assistant
 /// + tool results + injected steering/follow-ups). Returned to the caller.
 pub type NewMessages = Vec<AgentMessage>;
@@ -243,6 +248,9 @@ async fn run_loop(
     let mut first_turn = true;
     // Check for steering messages at start (user may have typed while waiting).
     let mut pending_messages = drain_steering(config).await;
+    // Continuations of a turn the provider paused mid-way through its own
+    // tools (see `PAUSED_TURN_CONTINUATIONS`).
+    let mut paused_continuations = 0usize;
 
     // Outer loop: continues when queued follow-up messages arrive after the
     // agent would otherwise stop.
@@ -335,6 +343,21 @@ async fn run_loop(
 
             let mut tool_results: Vec<ToolResultMessage> = Vec::new();
             has_more_tool_calls = false;
+            // A provider that paused its own tools (a long web search) asks
+            // for the same turn back: it stops for tools, calls none of Evo's,
+            // and ends on its own tool's record (web-search-and-fetch FR-11).
+            if matches!(message.stop_reason, StopReason::ToolUse)
+                && tool_calls.is_empty()
+                && message
+                    .content
+                    .iter()
+                    .any(|content| matches!(content, Content::ServerTool(_)))
+                && paused_continuations < PAUSED_TURN_CONTINUATIONS
+                && !config.signal.is_cancelled()
+            {
+                paused_continuations += 1;
+                has_more_tool_calls = true;
+            }
             if !tool_calls.is_empty() {
                 let batch = if matches!(message.stop_reason, StopReason::Length) {
                     // Truncate-fail invariant: Length → fail ALL without executing.

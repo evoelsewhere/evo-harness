@@ -826,8 +826,14 @@ pub fn map_stop_reason(
                 error_message: Some(explanation),
             })
         }
-        // pause_turn / stop_sequence both collapse to Stop (mirrors TS).
-        "pause_turn" | "stop_sequence" => Ok(MappedStop {
+        // The API paused a long server-tool turn (its own web search) and
+        // wants the paused content back: the agent loop sends the turn again
+        // (web-search-and-fetch FR-11).
+        "pause_turn" => Ok(MappedStop {
+            stop_reason: StopReason::ToolUse,
+            error_message: None,
+        }),
+        "stop_sequence" => Ok(MappedStop {
             stop_reason: StopReason::Stop,
             error_message: None,
         }),
@@ -1664,7 +1670,7 @@ mod tests {
             StopReason::Length
         );
         assert_eq!(stop("tool_use").stop_reason, StopReason::ToolUse);
-        assert_eq!(stop("pause_turn").stop_reason, StopReason::Stop);
+        assert_eq!(stop("pause_turn").stop_reason, StopReason::ToolUse);
         assert_eq!(stop("stop_sequence").stop_reason, StopReason::Stop);
 
         // refusal with explanation.
