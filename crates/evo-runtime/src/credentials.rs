@@ -228,11 +228,17 @@ pub(crate) fn resolve_refreshable(
             return credential(key, CredentialSource::Environment(name.into()), bearer);
         }
     }
-    // Bedrock also signs with the AWS default chain: access keys or a named
-    // profile in the environment (resolved per request by evo-ai).
+    // Bedrock also signs with the AWS default chain: access keys, a named
+    // profile, a web identity (EKS) or a container endpoint (ECS/EKS) in the
+    // environment (resolved per request by evo-ai).
     if provider == "bedrock" {
         let set = |name: &str| nonempty(values.env(name)).is_some();
-        if (set("AWS_ACCESS_KEY_ID") && set("AWS_SECRET_ACCESS_KEY")) || set("AWS_PROFILE") {
+        if (set("AWS_ACCESS_KEY_ID") && set("AWS_SECRET_ACCESS_KEY"))
+            || set("AWS_PROFILE")
+            || (set("AWS_WEB_IDENTITY_TOKEN_FILE") && set("AWS_ROLE_ARN"))
+            || set("AWS_CONTAINER_CREDENTIALS_RELATIVE_URI")
+            || set("AWS_CONTAINER_CREDENTIALS_FULL_URI")
+        {
             return credential(
                 "aws-profile:".to_string(),
                 CredentialSource::Environment("AWS_PROFILE".into()),

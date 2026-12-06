@@ -413,6 +413,20 @@ impl CatalogProvider {
                     .and_then(|name| values.env(name))
                     .map(|url| url.trim().to_string())
                     .filter(|url| !url.is_empty())
+            })
+            .or_else(|| {
+                // Bedrock with no saved region: the AWS environment's region
+                // (`AWS_REGION`, `AWS_DEFAULT_REGION`) before the catalog's.
+                (self.endpoint.as_deref() == Some("bedrock"))
+                    .then(|| {
+                        ["AWS_REGION", "AWS_DEFAULT_REGION"]
+                            .into_iter()
+                            .find_map(|name| values.env(name))
+                    })
+                    .flatten()
+                    .map(|region| region.trim().to_string())
+                    .filter(|region| !region.is_empty())
+                    .map(|region| bedrock_base_url(&region))
             })?;
         Some(match self.endpoint.as_deref() {
             Some("foundry") => foundry_base_url(&raw),
@@ -880,6 +894,33 @@ mod tests {
         assert_eq!(
             glm.headers.as_ref().unwrap()["x-opencode-session"],
             "evo-test"
+        );
+    }
+
+    #[test]
+    fn bedrock_takes_the_aws_environment_region_when_none_is_saved() {
+        struct Region;
+        impl ValueSource for Region {
+            fn env(&self, name: &str) -> Option<String> {
+                (name == "AWS_DEFAULT_REGION").then(|| "ap-southeast-1".into())
+            }
+        }
+        let bedrock = find("bedrock").unwrap();
+        assert_eq!(
+            bedrock.effective_base_url(&ProviderState::default(), &Region),
+            "https://bedrock-runtime.ap-southeast-1.amazonaws.com"
+        );
+        let saved = ProviderState {
+            base_url: Some("https://bedrock-runtime.eu-west-1.amazonaws.com"),
+            ..Default::default()
+        };
+        assert_eq!(
+            bedrock.effective_base_url(&saved, &Region),
+            "https://bedrock-runtime.eu-west-1.amazonaws.com"
+        );
+        assert_eq!(
+            bedrock.effective_base_url(&ProviderState::default(), &NoEnv),
+            "https://bedrock-runtime.us-east-1.amazonaws.com"
         );
     }
 
