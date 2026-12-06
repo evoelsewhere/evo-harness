@@ -1004,9 +1004,10 @@ mod tests {
         let codex = find("codex").unwrap();
         let models = codex.models(&state(), &NoEnv);
         assert!(!models.is_empty());
-        assert!(models
+        assert!(models.iter().all(|m| ["gpt-5", "gpt-6", "codex-"]
             .iter()
-            .all(|m| m.id.starts_with("gpt-5") || m.id.starts_with("codex-")));
+            .any(|prefix| m.id.starts_with(prefix))));
+        assert!(models.iter().any(|m| m.id.starts_with("gpt-6")));
         let model = &models[0];
         assert_eq!(
             model.base_url,
