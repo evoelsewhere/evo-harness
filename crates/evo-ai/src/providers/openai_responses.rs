@@ -1967,6 +1967,11 @@ fn build_request(model: &Model, ctx: &Context, opts: &SimpleStreamOptions) -> Va
             body["prompt_cache_key"] = Value::String(session_id.clone());
         }
     }
+    // Long retention keeps the cached prefix for a day instead of minutes.
+    if matches!(opts.cache_retention, CacheRetention::Long) && supports_long_cache_retention(model)
+    {
+        body["prompt_cache_retention"] = Value::String("24h".into());
+    }
     let max = opts.max_tokens.unwrap_or(model.max_tokens);
     if max > 0 && supports_max_output_tokens(model) {
         // OpenAI rejects Responses requests with max_output_tokens < 16.
@@ -2460,6 +2465,14 @@ fn supports_max_output_tokens(model: &Model) -> bool {
         _ => true,
     }
 }
+fn supports_long_cache_retention(model: &Model) -> bool {
+    match model.compat.as_ref() {
+        Some(StreamingProtocolCompat::OpenaiResponses(c)) => {
+            c.supports_long_cache_retention.unwrap_or(false)
+        }
+        _ => false,
+    }
+}
 fn supports_strict_mode(model: &Model) -> bool {
     match model.compat.as_ref() {
         Some(StreamingProtocolCompat::OpenaiResponses(c)) => {
@@ -2668,6 +2681,27 @@ mod tests {
             body["reasoning"],
             json!({"effort": "high", "summary": "auto"})
         );
+    }
+
+    #[test]
+    fn long_retention_asks_for_a_day_where_the_endpoint_offers_it() {
+        let context = Context::new(vec![Message::User(crate::UserMessage::new("hi", 0))]);
+        let mut opts = SimpleStreamOptions::default();
+        opts.cache_retention = CacheRetention::Long;
+        opts.session_id = Some("s".into());
+        assert!(build_request(&model(), &context, &opts)
+            .get("prompt_cache_retention")
+            .is_none());
+        let mut openai = model();
+        openai.compat = Some(StreamingProtocolCompat::OpenaiResponses(
+            OpenaiResponsesCompat {
+                supports_long_cache_retention: Some(true),
+                ..Default::default()
+            },
+        ));
+        let body = build_request(&openai, &context, &opts);
+        assert_eq!(body["prompt_cache_retention"], "24h");
+        assert_eq!(body["prompt_cache_key"], "s");
     }
 
     fn strict_model() -> Model {

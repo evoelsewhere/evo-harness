@@ -273,6 +273,9 @@ def curated(dev: dict) -> list[dict]:
         if provider_id == "opencode-go":
             # Zen and Go are separate subscriptions with separate keys.
             row["apiKeyEnvAliases"] = []
+        if provider_id == "openrouter":
+            # Anthropic-style cache breakpoints on message content.
+            row["compat"] = {**row.get("compat", {}), "supportsCacheControl": True}
         if provider_id in MAX_TOKENS_FIELD:
             row["compat"] = {**row.get("compat", {}), "maxTokensField": "max_tokens"}
         if provider_id == "qwencloud":

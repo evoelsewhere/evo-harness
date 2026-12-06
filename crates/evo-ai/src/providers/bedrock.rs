@@ -169,9 +169,30 @@ fn can_stop_thinking(model: &Model) -> bool {
     )
 }
 
+/// Whether the model takes Converse cache points: models.dev prices cache
+/// reads or writes for it. Without pricing, Claude and Nova (the AWS model
+/// namespaces that cache) still do.
 fn supports_cache_points(model: &Model) -> bool {
+    if model.has_pricing() {
+        return model.cost.rates.cache_read > 0.0 || model.cost.rates.cache_write > 0.0;
+    }
     let id = model.id.to_ascii_lowercase();
     id.contains("anthropic.claude") || id.contains("amazon.nova")
+}
+
+/// The cache point for the requested retention (`ttl: 1h` when long), or
+/// none when caching is off or the model cannot cache.
+fn cache_point(model: &Model, opts: &SimpleStreamOptions) -> Option<Value> {
+    if !supports_cache_points(model) {
+        return None;
+    }
+    match opts.cache_retention {
+        crate::provider::CacheRetention::None => None,
+        crate::provider::CacheRetention::Short => Some(json!({"cachePoint": {"type": "default"}})),
+        crate::provider::CacheRetention::Long => {
+            Some(json!({"cachePoint": {"type": "default", "ttl": "1h"}}))
+        }
+    }
 }
 
 fn thinking_budget(level: ThinkingLevel) -> Option<u64> {
@@ -300,13 +321,20 @@ pub(crate) fn build_request(model: &Model, ctx: &Context, opts: &SimpleStreamOpt
         );
     }
 
+    // Cache points: the system prompt, the tool list (Claude) and the end of
+    // the conversation, so each turn reads the previous one's prefix. Three
+    // of the four Converse allows.
+    let cache = cache_point(model, opts);
+    if let (Some(cache), Some(last)) = (&cache, messages.last_mut()) {
+        if let Some(content) = last["content"].as_array_mut() {
+            content.push(cache.clone());
+        }
+    }
     let mut body = Map::new();
     body.insert("messages".into(), Value::Array(messages));
     if let Some(system) = ctx.system_prompt.as_deref().filter(|s| !s.is_empty()) {
         let mut system_blocks = vec![json!({"text": system})];
-        if supports_cache_points(model) {
-            system_blocks.push(json!({"cachePoint": {"type": "default"}}));
-        }
+        system_blocks.extend(cache.clone());
         body.insert("system".into(), Value::Array(system_blocks));
     }
 
@@ -346,7 +374,7 @@ pub(crate) fn build_request(model: &Model, ctx: &Context, opts: &SimpleStreamOpt
     body.insert("inferenceConfig".into(), json!({"maxTokens": max_tokens}));
 
     if !ctx.tools.is_empty() {
-        let tools: Vec<Value> = ctx
+        let mut tools: Vec<Value> = ctx
             .tools
             .iter()
             .map(|tool| {
@@ -357,6 +385,9 @@ pub(crate) fn build_request(model: &Model, ctx: &Context, opts: &SimpleStreamOpt
                 }})
             })
             .collect();
+        if is_claude(model) {
+            tools.extend(cache);
+        }
         body.insert("toolConfig".into(), json!({"tools": tools}));
     }
     if let Some(params) = &model.sampling_params {
@@ -866,6 +897,16 @@ impl StreamState {
                     self.output.usage.output = get("outputTokens");
                     self.output.usage.cache_read = get("cacheReadInputTokens");
                     self.output.usage.cache_write = get("cacheWriteInputTokens");
+                    // Writes at the 1h TTL bill at another rate.
+                    let long: i64 = usage
+                        .get("cacheDetails")
+                        .and_then(Value::as_array)
+                        .into_iter()
+                        .flatten()
+                        .filter(|detail| detail.get("ttl").and_then(Value::as_str) == Some("1h"))
+                        .filter_map(|detail| detail.get("inputTokens").and_then(Value::as_i64))
+                        .sum();
+                    self.output.usage.cache_write_1h = (long > 0).then_some(long);
                     self.output.usage.total_tokens = self.output.usage.input
                         + self.output.usage.output
                         + self.output.usage.cache_read
@@ -1324,6 +1365,8 @@ mod tests {
         assert_eq!(messages[1]["content"][1]["toolUse"]["toolUseId"], "t1");
         assert_eq!(messages[2]["content"][0]["toolResult"]["toolUseId"], "t1");
         assert_eq!(body["system"][1]["cachePoint"]["type"], "default");
+        let last = messages[2]["content"].as_array().unwrap();
+        assert_eq!(last.last().unwrap()["cachePoint"]["type"], "default");
         assert_eq!(
             body["additionalModelRequestFields"]["thinking"]["budget_tokens"],
             8192
@@ -1353,6 +1396,56 @@ mod tests {
             ]));
         }
         model
+    }
+
+    #[test]
+    fn long_retention_caches_for_an_hour_and_none_not_at_all() {
+        let mut ctx = Context::new(vec![Message::User(UserMessage::new("hi", 0))]);
+        ctx.system_prompt = Some("sys".into());
+        ctx.tools = vec![crate::types::Tool {
+            name: "read".into(),
+            description: "Read".into(),
+            parameters: crate::types::Schema::new(json!({"type": "object"})),
+            constrained_sampling: None,
+        }];
+        let mut opts = SimpleStreamOptions::default();
+        opts.cache_retention = crate::provider::CacheRetention::Long;
+        let body = build_request(&claude(false), &ctx, &opts);
+        let hour = json!({"cachePoint": {"type": "default", "ttl": "1h"}});
+        assert_eq!(body["system"][1], hour);
+        assert_eq!(body["toolConfig"]["tools"][1], hour);
+        assert_eq!(body["messages"][0]["content"][1], hour);
+
+        opts.cache_retention = crate::provider::CacheRetention::None;
+        let body = build_request(&claude(false), &ctx, &opts);
+        assert!(!body.to_string().contains("cachePoint"));
+
+        // A model models.dev prices without caching gets no cache points.
+        let mut priced = claude(false);
+        priced.cost.rates.input = 1.0;
+        priced.cost_configured = true;
+        opts.cache_retention = crate::provider::CacheRetention::Short;
+        assert!(!build_request(&priced, &ctx, &opts)
+            .to_string()
+            .contains("cachePoint"));
+    }
+
+    #[tokio::test]
+    async fn one_hour_cache_writes_are_counted_apart() {
+        let model = claude(false);
+        let (mut producer, _stream) = crate::event_stream::create_assistant_message_event_stream();
+        let mut state = StreamState::new(&model);
+        state
+            .apply(
+                &mut producer,
+                "metadata",
+                &json!({"usage": {"inputTokens": 5, "outputTokens": 2,
+                    "cacheWriteInputTokens": 300,
+                    "cacheDetails": [{"ttl": "1h", "inputTokens": 200}, {"ttl": "5m", "inputTokens": 100}]}}),
+            )
+            .await;
+        assert_eq!(state.output.usage.cache_write, 300);
+        assert_eq!(state.output.usage.cache_write_1h, Some(200));
     }
 
     #[test]

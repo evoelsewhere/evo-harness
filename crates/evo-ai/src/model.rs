@@ -127,6 +127,9 @@ pub struct OpenaiCompletionsCompat {
     pub supports_strict_mode: Option<bool>,
     pub send_session_affinity_headers: Option<bool>,
     pub supports_long_cache_retention: Option<bool>,
+    /// The endpoint takes Anthropic-style `cache_control` breakpoints on
+    /// message content (OpenRouter), for models that bill cache writes.
+    pub supports_cache_control: Option<bool>,
     /// Send `preserve_thinking: true` once the history carries reasoning, so
     /// the endpoint keeps earlier reasoning in context (QwenCloud's newer
     /// families).

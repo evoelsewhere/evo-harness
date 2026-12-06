@@ -498,6 +498,7 @@ fn build_request(model: &Model, ctx: &Context, opts: &SimpleStreamOptions) -> Va
         &mut last_was_tool_result,
     );
     flush_tool_result_images(model, &mut messages, &mut pending_tool_images);
+    add_cache_breakpoints(model, opts, &mut messages);
 
     let mut body = Map::new();
     body.insert("model".into(), Value::String(model.id.clone()));
@@ -543,6 +544,47 @@ fn build_request(model: &Model, ctx: &Context, opts: &SimpleStreamOptions) -> Va
         }
     }
     Value::Object(body)
+}
+
+/// Mark the system prompt and the last user message as cache breakpoints, so
+/// each turn reads the previous one's prefix. Only where the endpoint takes
+/// `cache_control` and the model bills cache writes (models.dev prices them:
+/// explicit caching, as Claude and Gemini behind a gateway).
+fn add_cache_breakpoints(model: &Model, opts: &SimpleStreamOptions, messages: &mut [Value]) {
+    let supported = compat(model).and_then(|compat| compat.supports_cache_control) == Some(true);
+    if !supported
+        || model.cost.rates.cache_write <= 0.0
+        || matches!(opts.cache_retention, crate::provider::CacheRetention::None)
+    {
+        return;
+    }
+    let mark = |message: &mut Value| {
+        let mut parts = match message["content"].take() {
+            Value::String(text) => vec![json!({"type": "text", "text": text})],
+            Value::Array(parts) => parts,
+            other => {
+                message["content"] = other;
+                return;
+            }
+        };
+        if let Some(last) = parts.iter_mut().rev().find(|part| part["type"] == "text") {
+            last["cache_control"] = json!({"type": "ephemeral"});
+        }
+        message["content"] = Value::Array(parts);
+    };
+    if let Some(system) = messages
+        .first_mut()
+        .filter(|message| matches!(message["role"].as_str(), Some("system" | "developer")))
+    {
+        mark(system);
+    }
+    if let Some(user) = messages
+        .iter_mut()
+        .rev()
+        .find(|message| message["role"] == "user")
+    {
+        mark(user);
+    }
 }
 
 /// Tool-call ids written by another model, mapped to ids every
@@ -2359,6 +2401,39 @@ mod tests {
         assert_eq!(messages[3]["tool_call_id"], calls[1]);
         assert_eq!(messages[3]["content"], "No result provided");
         assert_eq!(messages[4]["role"], "user");
+    }
+
+    #[test]
+    fn gateway_cache_breakpoints_mark_system_and_last_user_message() {
+        let mut model = model();
+        model.cost.rates.cache_write = 3.75;
+        model.compat = Some(StreamingProtocolCompat::OpenaiCompletions(
+            OpenaiCompletionsCompat {
+                supports_cache_control: Some(true),
+                ..Default::default()
+            },
+        ));
+        let mut context = Context::new(vec![
+            Message::User(UserMessage::new("first", 0)),
+            Message::User(UserMessage::new("second", 0)),
+        ]);
+        context.system_prompt = Some("sys".into());
+        let body = build_request(&model, &context, &SimpleStreamOptions::default());
+        let messages = body["messages"].as_array().unwrap();
+        let ephemeral = json!({"type": "ephemeral"});
+        assert_eq!(messages[0]["content"][0]["cache_control"], ephemeral);
+        assert_eq!(messages[0]["content"][0]["text"], "sys");
+        assert!(messages[1]["content"].is_string());
+        let last = messages.last().unwrap();
+        assert_eq!(
+            last["content"].as_array().unwrap().last().unwrap()["cache_control"],
+            ephemeral
+        );
+
+        // A model that bills no cache writes caches on its own.
+        model.cost.rates.cache_write = 0.0;
+        let body = build_request(&model, &context, &SimpleStreamOptions::default());
+        assert!(!body.to_string().contains("cache_control"));
     }
 
     #[test]
