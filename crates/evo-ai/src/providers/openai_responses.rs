@@ -30,28 +30,6 @@ pub struct OpenAiResponsesProvider {
     http: reqwest::Client,
     models: Vec<Model>,
 }
-pub fn openai_responses_models() -> Vec<Model> {
-    let mut model = Model::new(
-        "gpt-6-astra",
-        "GPT-6 Astra",
-        Api::OpenaiResponses,
-        "openai",
-        "https://api.openai.com/v1",
-    );
-    model.reasoning = true;
-    model.context_window = 1_000_000;
-    model.max_tokens = 128_000;
-    model.compat = Some(StreamingProtocolCompat::OpenaiResponses(
-        crate::model::OpenaiResponsesCompat {
-            supports_developer_role: Some(true),
-            supports_long_cache_retention: Some(true),
-            supports_strict_mode: Some(true),
-            supports_openai_grammar_tools: Some(true),
-            supports_max_output_tokens: None,
-        },
-    ));
-    vec![model]
-}
 impl OpenAiResponsesProvider {
     pub fn with_models(
         id: impl Into<String>,

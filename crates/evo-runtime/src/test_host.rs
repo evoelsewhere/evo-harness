@@ -88,9 +88,43 @@ pub fn resolve(
             base_url,
             ..Default::default()
         },
-        &ProviderRegistry::default(),
+        &catalog_registry(),
         &TestValues,
     )
+}
+
+/// The provider catalog's `anthropic` and `openai` entries over the bundled
+/// models.dev snapshot, declared the way the desktop engine declares them.
+/// evo ships no model list of its own, so resolver tests need these.
+pub fn catalog_registry() -> ProviderRegistry {
+    let mut registry = ProviderRegistry::default();
+    for id in ["anthropic", "openai"] {
+        let declaration = crate::provider_catalog::find(id)
+            .and_then(|provider| {
+                provider.declaration(
+                    &crate::provider_catalog::ProviderState {
+                        session_id: "test",
+                        ..Default::default()
+                    },
+                    &TestValues,
+                )
+            })
+            .expect("the catalog declares anthropic and openai");
+        registry.declare(declaration);
+    }
+    registry
+}
+
+/// The model a resolve with no saved default picks for `provider`: its first
+/// catalog model.
+pub fn first_model(provider: &str) -> String {
+    catalog_registry()
+        .manifests
+        .iter()
+        .find(|manifest| manifest.id == provider)
+        .and_then(|manifest| manifest.models.first())
+        .map(|model| model.id.clone())
+        .expect("the provider lists models")
 }
 pub fn catalog_all() -> Result<Vec<Model>, crate::config::ConfigError> {
     catalog_with_diagnostics(&[]).map(|(models, _)| models)

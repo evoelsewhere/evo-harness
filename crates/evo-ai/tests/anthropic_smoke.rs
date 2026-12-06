@@ -11,8 +11,9 @@
 //!   - the tool-call args parse as a JSON object with the expected `city`
 //!     field, and the call targets the declared tool name.
 //!
-//! Run with: `cargo test -p evo-ai --features smoke --test anthropic_smoke
-//! -- --nocapture --ignored` (or set `ANTHROPIC_API_KEY` and drop `--ignored`).
+//! Run with: `ANTHROPIC_SMOKE_MODEL=<model id> cargo test -p evo-ai --features smoke
+//! --test anthropic_smoke -- --nocapture --ignored` (or set `ANTHROPIC_API_KEY`
+//! and drop `--ignored`).
 //! The `#[ignore]` keeps it out of the default `cargo test` run so CI without
 //! a key doesn't even attempt the network call.
 
@@ -20,7 +21,7 @@
 
 use evo_ai::model::Model;
 use evo_ai::provider::{Provider, SimpleStreamOptions};
-use evo_ai::providers::anthropic::{models::get_model, AnthropicProvider};
+use evo_ai::providers::anthropic::AnthropicProvider;
 use evo_ai::types::{
     AssistantMessageEvent, Content, Context, Message, Schema, StopReason, Tool, UserContent,
     UserMessage,
@@ -70,10 +71,22 @@ async fn anthropic_smoke_tool_use_roundtrip() {
         }
     };
 
-    let model: Model = get_model("claude-haiku-4-5")
-        .or_else(|| get_model("claude-sonnet-4-5"))
-        .expect("anthropic catalog has at least one model")
-        .clone();
+    // Models come from models.dev, not a built-in list: name the one to try.
+    let Some(model_id) = std::env::var("ANTHROPIC_SMOKE_MODEL")
+        .ok()
+        .filter(|id| !id.is_empty())
+    else {
+        eprintln!("ANTHROPIC_SMOKE_MODEL not set — skipping anthropic smoke test.");
+        return;
+    };
+    let mut model = Model::new(
+        model_id.clone(),
+        model_id,
+        evo_ai::types::Api::AnthropicMessages,
+        "anthropic",
+        "https://api.anthropic.com",
+    );
+    model.max_tokens = 1024;
 
     let ctx = Context {
         system_prompt: Some("You are a terse assistant. Use the provided tools when asked about the weather; do not answer from memory.".to_string()),

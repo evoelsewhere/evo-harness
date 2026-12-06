@@ -16,7 +16,6 @@ pub mod cache_control;
 pub mod cost;
 pub mod json_parse;
 pub mod mapper;
-pub mod models;
 pub mod retry;
 pub mod sse;
 
@@ -37,7 +36,6 @@ use crate::providers::anthropic::cost::calculate_cost;
 use crate::providers::anthropic::mapper::{
     emit_terminal_error, run_mapper, run_mapper_with_diagnostics, MapperDiagnostics, MapperState,
 };
-use crate::providers::anthropic::models::anthropic_models;
 use crate::providers::anthropic::retry::retry_provider_request;
 use crate::providers::anthropic::sse::SseEventStream;
 
@@ -191,14 +189,14 @@ pub struct AnthropicProvider {
 
 impl AnthropicProvider {
     /// Build a provider with an explicit default API key + custom
-    /// `reqwest::Client` (useful for proxies / custom TLS). Serves the
-    /// hand-curated catalog from [`models::anthropic_models`].
+    /// `reqwest::Client` (useful for proxies / custom TLS). It lists no
+    /// models: the catalog comes from models.dev (see [`Self::with_models`]).
     pub fn new(api_key: Option<String>, http: reqwest::Client) -> Self {
         Self {
             api_key,
             allow_env_api_key: true,
             http,
-            models: anthropic_models(),
+            models: Vec::new(),
         }
     }
 
@@ -877,7 +875,6 @@ fn now_ms() -> i64 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::providers::anthropic::models::claude_haiku_4_5;
     use crate::types::{Api, InputModality, ModelCost};
     use std::collections::BTreeMap;
 
@@ -965,10 +962,9 @@ mod tests {
 
     #[test]
     fn assemble_headers_session_affinity_gated_on_compat_and_retention() {
-        // Haiku 4.5 uses the catalog model which has send_session_affinity off
-        // (default false) → no x-session-affinity even with a session id.
-        let mut model = claude_haiku_4_5();
-        let _ = &mut model; // catalog model, compat default has no affinity flag
+        // A model without the compat flag (default false) sends no
+        // x-session-affinity, even with a session id.
+        let model = test_model();
         let mut opts = SimpleStreamOptions::default();
         opts.session_id = Some("sess-1".into());
         opts.cache_retention = CacheRetention::Short;
@@ -1098,12 +1094,13 @@ mod tests {
     }
 
     #[test]
-    fn provider_exposes_catalog_models() {
+    fn provider_lists_only_the_models_it_is_given() {
         let p = AnthropicProvider::from_env();
         assert_eq!(p.id(), "anthropic");
-        assert!(!p.models().is_empty());
-        assert!(p.models().iter().any(|m| m.id == "claude-haiku-4-5"));
+        assert!(p.models().is_empty(), "models come from models.dev");
         assert!(p.api_key().is_none(), "from_env does not pre-read the key");
+        let p = AnthropicProvider::with_models(None, reqwest::Client::new(), vec![test_model()]);
+        assert_eq!(p.models().len(), 1);
     }
 
     /// Regression for the Bearer-on-`model.headers` path (the

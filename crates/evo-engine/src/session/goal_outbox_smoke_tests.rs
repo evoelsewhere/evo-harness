@@ -38,7 +38,7 @@ async fn native_goal_outbox_smoke() {
     };
     let resolved = crate::provider::resolve(
         Some("anthropic"),
-        Some(crate::provider::DEFAULT_MODEL_ID),
+        Some(crate::provider::TEST_MODEL_ID),
         None,
         Some("test-key"),
         None,

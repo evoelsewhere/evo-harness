@@ -48,7 +48,7 @@ async fn selected_root_survives_build_runtime_actions_and_both_reload_host_paths
         );
         let resolved = crate::provider::resolve(
             Some("anthropic"),
-            Some(crate::provider::DEFAULT_MODEL_ID),
+            Some(crate::provider::TEST_MODEL_ID),
             None,
             Some("test-key"),
             None,

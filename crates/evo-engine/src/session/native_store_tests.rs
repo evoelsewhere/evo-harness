@@ -41,7 +41,7 @@ fn args() -> Args {
 fn resolved() -> ResolvedModel {
     crate::provider::resolve(
         Some("anthropic"),
-        Some(crate::provider::DEFAULT_MODEL_ID),
+        Some(crate::provider::TEST_MODEL_ID),
         None,
         Some("fixture-key"),
         None,

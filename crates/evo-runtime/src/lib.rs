@@ -65,11 +65,8 @@ impl RuntimeConfig {
         providers: &ProviderRegistry,
         values: &dyn ValueSource,
     ) -> std::collections::BTreeMap<String, credentials::AuthState> {
-        let mut ids: std::collections::BTreeSet<String> = provider::builtin_catalog()
-            .into_iter()
-            .map(|model| model.provider)
-            .collect();
-        ids.extend(self.models.providers.keys().cloned());
+        let mut ids: std::collections::BTreeSet<String> =
+            self.models.providers.keys().cloned().collect();
         ids.extend(self.credentials.keys().cloned());
         ids.extend(
             providers

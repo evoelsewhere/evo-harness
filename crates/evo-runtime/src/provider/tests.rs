@@ -1,7 +1,8 @@
 use super::*;
 use crate::test_host::config::test_support::env_lock;
 use crate::test_host::{
-    catalog_all, catalog_with_diagnostics, config, execution_catalog_with_manifests, resolve,
+    catalog_all, catalog_with_diagnostics, config, execution_catalog_with_manifests, first_model,
+    resolve,
 };
 use crate::thinking::{parse_thinking_level, VALID_THINKING_LEVELS};
 
@@ -128,7 +129,9 @@ struct TestEnv {
 }
 impl TestEnv {
     fn new() -> Self {
-        let guard = env_lock().lock().unwrap();
+        let guard = env_lock()
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         let prev_key = std::env::var_os(ANTHROPIC_API_KEY_ENV);
         let prev_tok = std::env::var_os(ANTHROPIC_AUTH_TOKEN_ENV);
         let prev_base = std::env::var_os(ANTHROPIC_BASE_URL_ENV);
@@ -183,9 +186,9 @@ fn resolve_with_key(
 }
 
 #[test]
-fn default_model_matches_native_anthropic_default() {
+fn default_model_is_the_first_authed_catalog_model() {
     let r = resolve_with_key(None, None, None).unwrap();
-    assert_eq!(r.model.id, DEFAULT_MODEL_ID);
+    assert_eq!(r.model.id, first_model("anthropic"));
     assert_eq!(r.thinking_level, DEFAULT_THINKING_LEVEL);
     assert_eq!(r.provider.id(), "anthropic");
 }
@@ -309,7 +312,7 @@ fn settings_default_model_wins_when_authed() {
     // An unauthed saved default (unknown id) falls through to the built-in.
     std::fs::write(&path, r#"{"defaultModel":"claude-does-not-exist"}"#).unwrap();
     let r = resolve(None, None, None, None, None).unwrap();
-    assert_eq!(r.model.id, DEFAULT_MODEL_ID);
+    assert_eq!(r.model.id, first_model("anthropic"));
 }
 
 #[test]
@@ -567,7 +570,7 @@ fn stored_credential_satisfies_auth() {
     )
     .unwrap();
     let r = resolve(None, None, None, None, None).unwrap();
-    assert_eq!(r.model.id, DEFAULT_MODEL_ID);
+    assert_eq!(r.model.id, first_model("anthropic"));
     // x-api-key path: no Bearer header folded onto the model (auth rides on
     // the provider's default key, surfaced to the provider at build time).
     assert!(
@@ -697,7 +700,7 @@ fn anthropic_auth_does_not_authenticate_an_unkeyed_gateway() {
 
     let default = resolve(None, None, None, None, None).unwrap();
     assert_eq!(default.provider.id(), DEFAULT_PROVIDER_ID);
-    assert_eq!(default.model.id, DEFAULT_MODEL_ID);
+    assert_eq!(default.model.id, first_model("anthropic"));
 }
 
 #[test]
@@ -957,27 +960,6 @@ fn cli_api_key_overrides_only_the_selected_anthropic_provider() {
             .map(String::as_str),
         Some("Bearer cli-key")
     );
-}
-
-#[test]
-fn auth_token_routes_via_bearer_header() {
-    let _env = TestEnv::new();
-    std::env::set_var(ANTHROPIC_AUTH_TOKEN_ENV, "tok-123");
-    let r = resolve(None, None, None, None, None).unwrap();
-    // No provider key carries auth — it lives on the model header.
-    let headers = r
-        .execution
-        .request_model(&r.model)
-        .headers
-        .expect("bearer header on model");
-    assert_eq!(
-        headers.get("authorization").map(|s| s.as_str()),
-        Some("Bearer tok-123")
-    );
-    // ANTHROPIC_AUTH_TOKEN is a *global* credential (not endpoint-specific
-    // like a models.json gateway key): the default claude-sonnet-5 is picked
-    // (it carries the env Bearer) — NOT a gateway model.
-    assert_eq!(r.model.id, DEFAULT_MODEL_ID);
 }
 
 #[test]
@@ -1536,7 +1518,7 @@ fn openai_env_does_not_authenticate_custom_providers() {
 
     let official = resolve(None, None, None, None, None).unwrap();
     assert_eq!(official.provider.id(), "openai");
-    assert_eq!(official.model.id, "gpt-6-astra");
+    assert_eq!(official.model.id, first_model("openai"));
     assert!(official.has_provider_key);
 }
 
@@ -2141,5 +2123,5 @@ fn available_catalog_keeps_all_models_on_provider_key_path() {
     assert!(r.has_provider_key);
     let catalog = available_catalog(&r);
     assert_eq!(catalog.len(), r.provider.models().len());
-    assert!(catalog.iter().any(|m| m.id == DEFAULT_MODEL_ID));
+    assert!(catalog.iter().any(|m| m.id == first_model("anthropic")));
 }

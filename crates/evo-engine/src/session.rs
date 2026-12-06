@@ -4378,7 +4378,7 @@ mod tests {
                 }
                 let resolved = crate::provider::resolve(
                     Some("anthropic"),
-                    Some(crate::provider::DEFAULT_MODEL_ID),
+                    Some(crate::provider::TEST_MODEL_ID),
                     None,
                     Some("test-key"),
                     None,
@@ -5093,7 +5093,7 @@ mod tests {
 
         let resolved = crate::provider::resolve(
             Some("anthropic"),
-            Some(crate::provider::DEFAULT_MODEL_ID),
+            Some(crate::provider::TEST_MODEL_ID),
             None,
             Some("test-key"),
             None,
@@ -5184,7 +5184,7 @@ mod tests {
         crate::config::set_project_trust(&cwd, Some(true)).unwrap();
         let resolved = crate::provider::resolve(
             Some("anthropic"),
-            Some(crate::provider::DEFAULT_MODEL_ID),
+            Some(crate::provider::TEST_MODEL_ID),
             None,
             Some("test-key"),
             None,
@@ -5300,7 +5300,7 @@ mod tests {
 
         let resolved = crate::provider::resolve(
             Some("anthropic"),
-            Some(crate::provider::DEFAULT_MODEL_ID),
+            Some(crate::provider::TEST_MODEL_ID),
             None,
             Some("test-key"),
             None,
@@ -5462,7 +5462,7 @@ mod tests {
 
         let resolved = crate::provider::resolve(
             Some("anthropic"),
-            Some(crate::provider::DEFAULT_MODEL_ID),
+            Some(crate::provider::TEST_MODEL_ID),
             None,
             Some("test-key"),
             None,
@@ -5510,7 +5510,7 @@ mod tests {
 
         let resolved = crate::provider::resolve(
             Some("anthropic"),
-            Some(crate::provider::DEFAULT_MODEL_ID),
+            Some(crate::provider::TEST_MODEL_ID),
             None,
             Some("test-key"),
             None,

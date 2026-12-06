@@ -7,10 +7,8 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use evo_ai::providers::anthropic::models::anthropic_models;
 use evo_ai::providers::anthropic::AnthropicProvider;
 use evo_ai::providers::openai_completions::OpenAiCompletionsProvider;
-use evo_ai::providers::openai_responses::openai_responses_models;
 use evo_ai::providers::openai_responses::OpenAiResponsesProvider;
 use evo_ai::{
     AssistantMessageEventStream, Context, Model, Provider, SimpleStreamOptions, ThinkingLevel,
@@ -28,15 +26,6 @@ use crate::config::Credential;
 use crate::config::{self, DEFAULT_PROVIDER_ID};
 use crate::thinking::parse_thinking_level;
 use crate::{RuntimeSettings, ValueSource};
-
-/// The default Anthropic model when `--model` is absent. Kept in sync with the
-/// current upstream `defaultModelPerProvider.anthropic` entry.
-pub const DEFAULT_MODEL_ID: &str = "claude-opus-4-8";
-
-/// Core provider defaults, checked before the first authenticated catalog entry.
-/// Other providers own their default catalog ordering through their package.
-const DEFAULT_MODELS_PER_PROVIDER: &[(&str, &str)] =
-    &[("anthropic", DEFAULT_MODEL_ID), ("openai", "gpt-5.5")];
 
 /// The default thinking level when neither `--thinking` nor a `:level` suffix
 /// is present. Mirrors the TS `DEFAULT_THINKING_LEVEL` (`"medium"`, clamped to
@@ -329,8 +318,8 @@ pub(crate) fn resolve_with_factories(
     // exactly against the catalog (TS fuzzy/partial match is a deliberate v1
     // omission — see module docs §5). Without `--model`: evo `findInitialModel`
     // precedence — (3) the saved default from settings (when present + authed),
-    // then (4) `pick_default_model` (built-in default if authed, else first
-    // authed). The saved default mirrors `findInitialModel` step 3 and lets a
+    // then (4) `pick_default_model` (the first authed model; models come
+    // from models.dev, so evo names no default model of its own). The saved default mirrors `findInitialModel` step 3 and lets a
     // copied evo `settings.json`'s `defaultModel` come alive on launch.
     let (mut model, thinking_level) = match cli_model {
         Some(raw) => {
@@ -502,15 +491,14 @@ pub(crate) fn resolve_with_factories(
                     .unwrap_or(DEFAULT_THINKING_LEVEL);
                 (model, thinking_level)
             } else {
-                // (4) Fallback: built-in default if authed, else first authed.
+                // (4) Fallback: the first authed model.
                 let thinking_level = cli_thinking.unwrap_or(DEFAULT_THINKING_LEVEL);
                 let model = pick_default_model(
                     &catalog,
-                    &models_cfg,
                     &anthropic_credentials,
                     &openai_credentials,
                     cli_api_key.is_some(),
-                );
+                )?;
                 (model, thinking_level)
             }
         }
@@ -858,20 +846,6 @@ fn apply_manifest_defaults(
     }
 }
 
-/// The built-in models served under `provider` (`anthropic`, `openai`).
-pub fn builtin_catalog_for(provider: &str) -> Vec<Model> {
-    builtin_catalog()
-        .into_iter()
-        .filter(|model| model.provider == provider)
-        .collect()
-}
-
-pub(crate) fn builtin_catalog() -> Vec<Model> {
-    let mut catalog = anthropic_models();
-    catalog.extend(openai_responses_models());
-    catalog
-}
-
 pub(crate) fn provider_has_auth_headers(
     provider: &str,
     cfg: &config::ModelsConfig,
@@ -898,14 +872,9 @@ fn build_catalog(
     manifests: &[crate::ProviderDeclaration],
     values: &dyn ValueSource,
 ) -> Vec<Model> {
-    // A declaration replaces the built-in models of its provider: the
-    // catalog's declarations read models.dev, which supersedes them.
-    let mut catalog = builtin_catalog();
-    catalog.retain(|model| {
-        !manifests
-            .iter()
-            .any(|manifest| manifest.id == model.provider)
-    });
+    // Every model comes from a declaration (the provider catalog reads
+    // models.dev) or the user's models.json; evo ships none of its own.
+    let mut catalog = Vec::new();
     for manifest in manifests {
         let config = cfg.providers.get(&manifest.id);
         for mut model in manifest.models.clone() {
@@ -1391,18 +1360,6 @@ fn provider_matches(model: &Model, requested: &str, cfg: &config::ModelsConfig) 
     false
 }
 
-/// Provider identity matching for upstream's default-model table. Unlike the
-/// CLI matcher, this intentionally does not treat `openai` as a protocol alias:
-/// a default belonging to OpenAI must not select the same model id from an
-/// unrelated OpenAI-compatible gateway.
-fn model_belongs_to_default_provider(
-    model: &Model,
-    requested: &str,
-    _cfg: &config::ModelsConfig,
-) -> bool {
-    model.provider == requested
-}
-
 /// Whether a catalog model is "configured-auth" — i.e. the request built for it
 /// would pass `assertRequestAuth` and not return "No API key". Mirrors the TS
 /// `hasConfiguredAuth(providerId)` filter that `getAvailableSnapshot()` applies
@@ -1437,56 +1394,38 @@ fn model_has_header_auth(m: &Model) -> bool {
     crate::credentials::has_header_auth(m.headers.as_ref())
 }
 
-/// Choose the default model when `--model` is absent. Mirrors upstream
-/// Upstream `findInitialModel` behavior:
-/// known-provider defaults are checked in native declaration order, followed by
-/// the first authenticated model in the catalog (`availableModels[0]`). This
-/// also keeps a models.json-only gateway from accidentally selecting an
-/// unauthenticated built-in model.
+/// Choose the default model when `--model` is absent: the first authenticated
+/// model in catalog order (provider declaration order, then models.dev's order
+/// within a provider), as upstream's `availableModels[0]`. evo names no default
+/// model: the person picks one, and a saved default is honoured before this.
 ///
 /// Credential maps are keyed by provider id, so only a credential belonging to
 /// the candidate model can make it participate in default selection.
 fn pick_default_model(
     catalog: &[Model],
-    models_cfg: &config::ModelsConfig,
     anthropic_credentials: &AnthropicCredentials,
     openai_credentials: &OpenAiCredentials,
     has_cli_key: bool,
-) -> Model {
-    // 1. Core provider defaults, in their declared priority order.
-    for (provider, model_id) in DEFAULT_MODELS_PER_PROVIDER {
-        if let Some(model) = catalog.iter().find(|model| {
-            model.id.eq_ignore_ascii_case(model_id)
-                && model_belongs_to_default_provider(model, provider, models_cfg)
-                && model_is_authed_for_resolution(
-                    model,
-                    anthropic_credentials,
-                    openai_credentials,
-                    has_cli_key,
-                )
-        }) {
-            return model.clone();
-        }
-    }
-
-    // 2. First authed model (TS `availableModels[0]`). Provider and model array
-    //    declaration order is preserved while loading models.json.
-    //    this is the gateway model (Bearer folded onto it, base_url = gateway).
-    if let Some(m) = catalog.iter().find(|m| {
-        model_is_authed_for_resolution(m, anthropic_credentials, openai_credentials, has_cli_key)
-    }) {
-        return m.clone();
-    }
-    // 3. Last resort: the built-in Anthropic default, authed or not. The auth gate above
-    //    already errored when no source resolved, so reaching here means *some*
-    //    auth exists but none folded/attached to a model we can see — keep the
-    //    historical default to avoid a NoMatch surprise.
+) -> Result<Model, ResolveError> {
+    // The auth gate has already errored when no source resolved, so some auth
+    // exists; when it reaches no model here, the first model is the closest
+    // match (its request reports the missing key).
     catalog
         .iter()
-        .find(|m| m.id.eq_ignore_ascii_case(DEFAULT_MODEL_ID))
+        .find(|m| {
+            model_is_authed_for_resolution(
+                m,
+                anthropic_credentials,
+                openai_credentials,
+                has_cli_key,
+            )
+        })
         .or_else(|| catalog.first())
-        .expect("catalog is never empty (built-in anthropic_models)")
-        .clone()
+        .cloned()
+        .ok_or_else(|| ResolveError::NoMatch {
+            pattern: "(default)".into(),
+            available: "no models".into(),
+        })
 }
 
 #[cfg(test)]

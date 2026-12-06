@@ -4,10 +4,15 @@ use evo_ai::{Model, ThinkingLevel};
 use evo_runtime::provider::RuntimeFactories;
 pub use evo_runtime::provider::{
     authenticated_catalog, available_catalog, ResolveError, ResolvedModel, ANTHROPIC_API_KEY_ENV,
-    ANTHROPIC_AUTH_TOKEN_ENV, ANTHROPIC_BASE_URL_ENV, DEFAULT_MODEL_ID, DEFAULT_THINKING_LEVEL,
-    NO_API_KEY_HINT, OPENAI_API_KEY_ENV,
+    ANTHROPIC_AUTH_TOKEN_ENV, ANTHROPIC_BASE_URL_ENV, DEFAULT_THINKING_LEVEL, NO_API_KEY_HINT,
+    OPENAI_API_KEY_ENV,
 };
 use std::sync::Arc;
+
+/// A model the bundled models.dev snapshot lists, for tests that need a real
+/// catalog model id (evo itself names no default model).
+#[cfg(test)]
+pub(crate) const TEST_MODEL_ID: &str = "claude-opus-4-8";
 
 pub(crate) struct CliValues;
 impl evo_runtime::ValueSource for CliValues {

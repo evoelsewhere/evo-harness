@@ -69,7 +69,7 @@ async fn no_memory_flag_drops_the_prompt_section_and_the_tool() {
     std::fs::create_dir_all(&cwd).unwrap();
     let resolved = crate::provider::resolve(
         Some("anthropic"),
-        Some(crate::provider::DEFAULT_MODEL_ID),
+        Some(crate::provider::TEST_MODEL_ID),
         None,
         Some("test-key"),
         None,
@@ -139,7 +139,7 @@ async fn external_tools_survive_reload() {
     std::fs::create_dir_all(&cwd).unwrap();
     let resolved = crate::provider::resolve(
         Some("anthropic"),
-        Some(crate::provider::DEFAULT_MODEL_ID),
+        Some(crate::provider::TEST_MODEL_ID),
         None,
         Some("test-key"),
         None,
