@@ -147,7 +147,7 @@ NATIVE = {
         "samplingParams": {"include": ["reasoning.encrypted_content"]},
         "login": "codex",
         "modelsDevId": "openai",
-        "modelPrefixes": ["gpt-5", "codex-"],
+        "modelPrefixes": ["gpt-5", "gpt-6", "codex-"],
     },
     # GitHub Copilot (copilot/copilot.py): the GitHub OAuth token is the
     # bearer; each model goes to /chat/completions or /responses as its live

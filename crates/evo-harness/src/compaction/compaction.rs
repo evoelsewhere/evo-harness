@@ -517,6 +517,8 @@ pub fn is_retryable_assistant_error(message: &AssistantMessage) -> bool {
     let lower = msg.to_lowercase();
     const NON_RETRYABLE: &[&str] = &[
         "gousagelimiterror",
+        "usage limit reached",
+        "usage_limit_reached",
         "freeusagelimiterror",
         "monthly usage limit reached",
         "available balance",

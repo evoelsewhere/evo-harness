@@ -1194,6 +1194,63 @@ fn apply_api_key(
     }
 }
 
+/// The error for a failed response. A spent usage limit (the ChatGPT Codex
+/// backend's `x-codex-rate-limit-reached-type`, or a quota error code) is not
+/// retried: it says which limit ran out and when it resets.
+async fn failed_response(response: reqwest::Response) -> AiError {
+    let failed = AiError::http_response(&response);
+    let header = |name: &str| {
+        response
+            .headers()
+            .get(name)
+            .and_then(|value| value.to_str().ok())
+            .map(str::to_string)
+    };
+    let reached = header("x-codex-rate-limit-reached-type");
+    let resets_at = ["x-codex-primary-reset-at", "x-codex-secondary-reset-at"]
+        .into_iter()
+        .filter_map(|name| header(name)?.trim().parse::<i64>().ok())
+        .max();
+    let body = response.text().await.unwrap_or_default();
+    let code = serde_json::from_str::<Value>(&body).ok().and_then(|value| {
+        let error = value.get("error")?;
+        error
+            .get("code")
+            .or_else(|| error.get("type"))
+            .and_then(Value::as_str)
+            .map(str::to_string)
+    });
+    let spent = reached.is_some()
+        || code.as_deref().is_some_and(|code| {
+            matches!(
+                code,
+                "usage_limit_reached" | "usage_not_included" | "insufficient_quota"
+            )
+        });
+    if !spent {
+        return crate::error::with_message(failed, body);
+    }
+    let what = reached.or(code).unwrap_or_else(|| "usage limit".into());
+    let when = resets_at
+        .map(|at| {
+            let now = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_secs() as i64)
+                .unwrap_or(at);
+            let minutes = ((at - now).max(0) + 59) / 60;
+            if minutes >= 120 {
+                format!("; resets in about {} h", (minutes + 59) / 60)
+            } else {
+                format!("; resets in about {minutes} min")
+            }
+        })
+        .unwrap_or_default();
+    AiError::Provider {
+        code: "usage_limit_reached".into(),
+        message: format!("Usage limit reached ({what}){when}. {body}"),
+    }
+}
+
 /// How a request to one of Bedrock's OpenAI-compatible endpoints (Mantle,
 /// `bedrock-runtime`) is signed when its credential is AWS keys or a profile.
 #[derive(Clone)]
@@ -1335,9 +1392,7 @@ async fn run_stream(
                     if response.status().is_success() {
                         Ok(response)
                     } else {
-                        let failed = AiError::http_response(&response);
-                        let message = response.text().await.unwrap_or_default();
-                        Err(crate::error::with_message(failed, message))
+                        Err(failed_response(response).await)
                     }
                 }
             },
@@ -1367,7 +1422,7 @@ async fn run_stream(
         drop(body);
         retry_provider_request(move || { let request=request.clone(); let signal=signal.clone(); async move {
             let response = tokio::select! { r=request.send()=>r?, _=signal.cancelled()=>return Err(AiError::Abort{message:"Request aborted".into()})};
-            if response.status().is_success() { Ok(response) } else { let failed=AiError::http_response(&response); let msg=response.text().await.unwrap_or_default(); Err(crate::error::with_message(failed, msg)) }
+            if response.status().is_success() { Ok(response) } else { Err(failed_response(response).await) }
         }}, opts.max_retries, opts.max_retry_delay, &opts.signal).await
     };
     let response = match response {
@@ -2702,6 +2757,60 @@ mod tests {
         let body = build_request(&openai, &context, &opts);
         assert_eq!(body["prompt_cache_retention"], "24h");
         assert_eq!(body["prompt_cache_key"], "s");
+    }
+
+    #[tokio::test]
+    async fn a_spent_usage_limit_is_not_retried_and_says_when_it_resets() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let requests = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let seen = requests.clone();
+        let reset = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_secs()
+            + 30 * 60;
+        tokio::spawn(async move {
+            while let Ok((mut socket, _)) = listener.accept().await {
+                seen.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                let mut request = [0u8; 8192];
+                let _ = socket.read(&mut request).await;
+                let body = r#"{"error":{"type":"usage_limit_reached","message":"limit"}}"#;
+                let response = format!(
+                    "HTTP/1.1 429 Too Many Requests\r\nContent-Type: application/json\r\n\
+                     x-codex-rate-limit-reached-type: primary\r\n\
+                     x-codex-primary-reset-at: {reset}\r\n\
+                     Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                let _ = socket.write_all(response.as_bytes()).await;
+            }
+        });
+        let mut test_model = model();
+        test_model.base_url = format!("http://{address}/v1");
+        let provider = OpenAiResponsesProvider::with_models(
+            "test",
+            Some("test-key".into()),
+            reqwest::Client::new(),
+            vec![test_model.clone()],
+        );
+        let mut opts = SimpleStreamOptions::default();
+        opts.max_retries = Some(3);
+        let mut stream = provider
+            .stream_simple(&test_model, &Context::new(Vec::new()), &opts)
+            .await;
+        let message = tokio::time::timeout(std::time::Duration::from_secs(10), async {
+            while stream.next().await.is_some() {}
+            stream.result().await.unwrap()
+        })
+        .await
+        .unwrap();
+        assert_eq!(message.stop_reason, crate::types::StopReason::Error);
+        let error = message.error_message.unwrap();
+        assert!(error.contains("Usage limit reached (primary)"), "{error}");
+        assert!(error.contains("resets in about 30 min"), "{error}");
+        assert_eq!(requests.load(std::sync::atomic::Ordering::SeqCst), 1);
     }
 
     fn strict_model() -> Model {
