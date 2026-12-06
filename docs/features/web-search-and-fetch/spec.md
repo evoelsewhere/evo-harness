@@ -2,7 +2,7 @@
 
 | | |
 | --- | --- |
-| Status | Accepted spec, plan pending (FR-11, FR-13 added 2026-12-06; FR-1–FR-8 implemented) |
+| Status | In progress (FR-11, FR-13 accepted 2026-12-06; FR-1–FR-8 implemented) |
 | Area | crate `evo-web` · engine · desktop UI |
 | Created | 2026-11-06 |
 | Updated | 2026-12-06 |
@@ -199,7 +199,7 @@ None.
 - 2026-12-06 — Q: How many searches may one request make? → A: No limit
   set by Evo; the model decides, and the cost shows in the turn's usage
   (FR-11).
-- 2026-12-06 — The owner accepted FR-11 and FR-13 (Gate A).
+- 2026-12-06 — The owner accepted FR-11 and FR-13 (Gate A) and the plan (Gate B).
 
 ### 6.3 Assumptions
 

@@ -4,7 +4,7 @@
 | --- | --- |
 | Spec | [spec.md](spec.md) |
 | Tasks | [tasks.md](tasks.md) |
-| Updated | 2026-11-07 |
+| Updated | 2026-12-06 |
 | ADD sections | [4. Process view](../../architecture/README.md#4-process-view) |
 | ADRs | none |
 
@@ -33,8 +33,9 @@
 | Provider | Tools | Notes |
 | --- | --- | --- |
 | Anthropic Messages API | `web_search` (`web_search_20250305`, `_20260209`, `_20260318`), `web_fetch` (`web_fetch_20250910`, `_20260209`, `_20260309`, `_20260318`) | Runs on the provider. Params: `max_uses`, `allowed_domains` **or** `blocked_domains`, `user_location` (search), `citations`, `max_content_tokens`, `use_cache`, `url_sources` (fetch). Blocks: `server_tool_use`, `web_search_tool_result` (results carry `encrypted_content`), `web_fetch_tool_result` (a `document`; PDFs as base64). Errors come as result blocks with `error_code` (HTTP 200). Every block must be returned unchanged on the next turn. Search is $10 per 1,000 plus tokens; fetch costs tokens only. Fetch only opens URLs already in the conversation (user input, tool results, earlier search results). The 2026-02 versions add "dynamic filtering": the model filters results with code execution before they enter its context (more accurate, fewer tokens); `allowed_callers: ["direct"]` opts out. Streams as `server_tool_use` + `input_json_delta`, then a result block; long turns can stop with `pause_turn`. |
-| OpenAI Responses API | `web_search` (`web_search_preview` is legacy) | `filters.allowed_domains` (up to 20), `search_context_size`, `user_location`, `return_token_budget`; answers carry URL citations. |
-| Gemini API | `google_search` (grounding), `url_context` | Grounding returns citations and the queries run; `url_context` reads given URLs; both can be combined. Daily quotas apply. |
+| OpenAI Responses API | `web_search` (`web_search_preview` is legacy) | `filters.allowed_domains`, `search_context_size`, `user_location` (defaults to the US; `{"type":"approximate"}` with no fields avoids that). Output item `web_search_call` (`action`: `search` with `query`/`sources`, `open_page`, `find_in_page`), stream events `response.web_search_call.{in_progress,searching,completed}`, `url_citation` annotations (`response.output_text.annotation.added`). Stateless replay: keep every output item. No separate fetch tool. $10 per 1,000 calls plus search content tokens. |
+| Gemini API | `google_search` (grounding), `url_context` | With function declarations in the same request only on Gemini 3 and later (Preview), and only with `toolConfig.includeServerSideToolInvocations: true` (function calling mode then `VALIDATED`). Built-in calls then come as `toolCall` / `toolResponse` parts (`toolType` `GOOGLE_SEARCH_WEB` / `URL_CONTEXT`, `id`, `thoughtSignature`) that must be replayed unchanged; `groundingMetadata` (`webSearchQueries`, `groundingChunks[].web {uri,title}`, `groundingSupports`) per candidate. Gemini 3+: $14 per 1,000 search queries after a monthly free tier; URL context costs tokens only. |
+| Vertex AI | `googleSearch` | Google's Vertex page says search cannot be combined with function calling in one request, so an agent with tools cannot use it there yet. |
 
 Pros: best result quality, no key to manage, citations. Cons: per provider,
 different shapes, costs per search, blocks to round-trip, and only for
@@ -119,8 +120,17 @@ backends proposed; (3) the provider's own search when the model has it
 | engine | `crates/evo-engine/src/web_tools.rs` | The `web_search` and `web_fetch` tools: schemas, windows, the page wrapper, `details` | FR-1, FR-3, FR-4, FR-7 |
 | engine | `crates/evo-engine/src/session.rs`, `crates/evo-engine/src/settings.rs` | Registers both tools unless `webTools` is `false` | FR-7 |
 | desktop UI | `apps/desktop/src/components/ai-elements/tool.tsx` | "Searched the web · query" with result links; "Read · host/path" with the page text | FR-8 |
-| crate | `crates/evo-ai` *(proposed)* | Opaque provider block, citations, `pause_turn` | FR-11 |
-| desktop UI | **Settings → Web** *(proposed)* | Backend, key, **Test**, fetch domain list, **Use the model's own search** | FR-9, FR-10, FR-11 |
+| crate | `crates/evo-ai/src/types.rs` | `Content::ServerTool`: a search or read the provider ran — name, query or URL, sources (url, title), and the provider's raw blocks for replay | FR-11, FR-13 |
+| crate | `crates/evo-ai/src/provider.rs`, `model.rs` | `SimpleStreamOptions.native_web` (search, fetch) asks an adapter to declare the maker's tools; `Model` says whether its endpoint offers them (from the catalog) | FR-11, FR-13 |
+| crate | `crates/evo-ai/src/providers/anthropic/` | Declare `web_search_20250305` / `web_fetch_20250910` (the basic versions: no code-execution caller, and they work behind Vertex and Foundry too); map `server_tool_use` + `web_search_tool_result` / `web_fetch_tool_result` to `ServerTool`, keep `citations` on text; replay raw blocks unchanged to the same model; a deferred result after a mixed tool turn; `pause_turn` resent; `usage.server_tool_use` counted | FR-11, FR-13 |
+| crate | `crates/evo-ai/src/providers/openai_responses.rs` | Declare `{"type":"web_search"}` with `user_location: {"type":"approximate"}`; map `web_search_call` items to `ServerTool` (sources from `include: web_search_call.action.sources`); replay them as input items; count calls | FR-11 |
+| crate | `crates/evo-ai/src/providers/google.rs` | For Gemini 3+ (models.dev thinking levels, the adapter's existing signal): declare `google_search` and `url_context` with `includeServerSideToolInvocations`; map `toolCall`/`toolResponse` parts and `groundingMetadata` to `ServerTool`; replay the parts with their `id` and `thoughtSignature`; count `webSearchQueries` | FR-11, FR-13 |
+| crate | `crates/evo-ai/src/providers/anthropic/cost.rs` | Search cost: count × the endpoint's price per 1,000 searches | FR-11 |
+| crate | `crates/evo-runtime/data/provider_catalog.json`, `provider_catalog.rs` | `nativeWeb: {search, fetch, searchCostPer1k}` on the `anthropic`, `openai` and `googlegenai` rows (connection facts, spec A-2); copied onto their models | FR-11, FR-13 |
+| engine | `crates/evo-engine/src/session.rs`, `web_tools.rs`, `settings.rs` | With `webTools` and `webNativeSearch` on and a model whose endpoint offers it: leave `web_search` (and `web_fetch` where the maker reads pages) out of the tool list and set `native_web` | FR-11, FR-13 |
+| desktop UI | `apps/desktop/src/components/ai-elements/tool.tsx`, transcript | Render `serverTool` blocks as "Searched the web · query" / "Read · host/path" with source links, like FR-8 | FR-11, FR-13 |
+| desktop UI | **Settings → Web** | **Use the model's own search** switch | FR-11 |
+| desktop UI | **Settings → Web** *(proposed)* | Backend, key, **Test**, fetch domain list | FR-9, FR-10 |
 
 ### 3.3 Interfaces
 
@@ -215,11 +225,32 @@ cut at 3,000 characters on a character boundary.
 queued behind it skip it without sending a request. Exa: HTTP 429 or a "rate
 limit" answer pauses it for 60 s.
 
-**Layer 3 (proposed).** When the chosen model supports provider search
-(models.dev data where available, else a per-provider list) and **Settings →
-Web → Use the model's own search** is on, send the provider's tool instead
-of (or beside) layer 2, carry its blocks through unchanged, and show its
-citations as numbered chips.
+**Layer 3 (FR-11, FR-13).** Per request, the engine decides:
+
+1. `webTools` on, `webNativeSearch` on, and the model's endpoint has
+   `nativeWeb` in the catalog (Anthropic API, OpenAI API, Gemini API) →
+   the model gets the maker's search instead of `web_search`, and the
+   maker's page reader instead of `web_fetch` where `nativeWeb.fetch`
+   (Anthropic, Gemini).
+2. The Gemini adapter declares the maker's tools only for models with
+   named thinking levels (Gemini 3 and later, the generation that may mix
+   them with function tools); for others it reports "not offered" and the
+   engine keeps Evo's tools for that model.
+3. Otherwise Evo's tools, as before.
+
+Streaming: a search or read the provider runs becomes a `ServerTool` block
+in the assistant message, in order with the text around it, holding the
+query or URL, its sources and the raw provider blocks. The next request to
+the same model sends the raw blocks back unchanged; another model gets the
+block as plain text (the query and the source links). Searches are counted
+in the turn's usage and priced from `nativeWeb.searchCostPer1k`. No
+per-request limit is set (spec 6.2).
+
+Anthropic specifics: when Claude calls a search and an Evo tool in one
+turn, the response stops with `tool_use` and the search result arrives in
+the next response; the adapter keeps the unanswered `server_tool_use` in the
+assistant message and sends only `tool_result` blocks back, as the API
+requires. `pause_turn` is resent with the paused content as is.
 
 ### 3.6 Errors and edge cases
 
@@ -234,6 +265,13 @@ citations as numbered chips.
   browser instead.
 - `offset` past the end → a validation error.
 - Cancellation → the call ends with "cancelled".
+- A maker's search fails (an error result block) → shown as a failed search
+  with the provider's error code; the model sees the error and may retry.
+- Anthropic's page reader refuses a URL not seen in the conversation
+  (`url_not_in_prior_context`) → shown as a failed read; the model can
+  search first.
+- A chat moves from a native model to another one → the earlier
+  `ServerTool` blocks reach the new model as text only.
 
 ### 3.7 Security and trust
 
@@ -246,6 +284,9 @@ citations as numbered chips.
 - Queries go to DuckDuckGo, Exa and Wikipedia as typed (third parties).
   Secrets in a query are not redacted (v3 did this; not carried over).
 - `webTools: false` removes both tools.
+- The maker's search and reader run on the maker's servers: they cannot
+  reach the person's network; their pages are untrusted data, as Evo's.
+  No approval prompt (spec A-1).
 
 ### 3.8 Configuration
 
@@ -254,7 +295,7 @@ citations as numbered chips.
 | `webTools` | bool, `true` | settings | when tools are built |
 | *(Proposed)* **Settings → Web**: backend, key, **Test** | choice, secret | settings, credentials | live (hot-reloaded) |
 | *(Proposed)* fetch domain list (Allow / Ask / Block) | per domain | settings | live |
-| *(Proposed)* **Use the model's own search** | bool | settings | next turn |
+| `webNativeSearch` — **Settings → Web → Use the model's own search** | bool, `true` | settings | next turn |
 
 ## 4. Alternatives considered
 

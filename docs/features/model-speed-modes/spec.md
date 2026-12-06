@@ -2,7 +2,7 @@
 
 | | |
 | --- | --- |
-| Status | Accepted spec, plan pending |
+| Status | In progress |
 | Area | crate `evo-runtime` · `evo-ai` · engine · protocol · desktop UI |
 | Created | 2026-12-06 |
 | Updated | 2026-12-06 |
@@ -116,7 +116,7 @@ None.
 - 2026-12-06 — Q: Does the chosen mode carry over to new chats? → A: No,
   every new chat starts at *Standard*, so a paid tier is never on by
   surprise (FR-2).
-- 2026-12-06 — The owner accepted the spec (Gate A).
+- 2026-12-06 — The owner accepted the spec (Gate A) and the plan (Gate B).
 
 ### 6.3 Assumptions
 

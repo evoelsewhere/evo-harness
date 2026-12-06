@@ -45,15 +45,22 @@ and `web_fetch` asks per domain.
 - [ ] T14 [FR-10] Per-domain Allow / Ask / Block for `web_fetch`, **Always allow this domain** saved in settings — `crates/evo-engine/src/web_tools.rs`, `crates/evo-engine/src/settings.rs` — check: an engine test that a new domain asks first
 - [ ] T15 [FR-9] [FR-10] **Settings → Web**: backend, key, **Test**, fetch domain list — `apps/desktop/src/features/settings/` — check: manual check in the running app
 
-### Phase 4 — The provider's own search (layer 3, proposed)
+### Phase 4 — The maker's own search and page reader (layer 3)
 
-Done when: a model with provider search uses it, its blocks survive the next
-turn, and its citations and cost show.
+Done when: Claude, GPT and Gemini 3+ on their makers' APIs search (and read,
+where the maker can) with the maker's tools, the blocks survive the next
+turn, the transcript shows them, and usage counts the searches; every other
+model keeps Evo's tools.
 
-- [ ] T16 [FR-11] Opaque `ProviderBlock { provider, raw }` kept in order and sent back unchanged; `pause_turn` handled — `crates/evo-ai/src/types.rs`, provider mappers — check: `evo-ai` tests with recorded provider streams
-- [ ] T17 [FR-11] Citations parsed into a common shape; search cost from `server_tool_use.web_search_requests` in the turn's usage — `crates/evo-ai/src/` — check: `evo-ai` tests
-- [ ] T18 [FR-11] **Use the model's own search** setting; send the provider's tool when the model supports it (models.dev data, else a per-provider list) — `crates/evo-engine/src/`, `apps/desktop/src/features/settings/` — check: manual check with a supporting model
-- [ ] T19 [FR-12] Result list with favicon, domain and title; citations as numbered chips — `apps/desktop/src/components/ai-elements/tool.tsx` — check: manual check in the running app
+- [ ] T16 [FR-11, FR-13] `Content::ServerTool` (name, input, sources, raw) with serde round-trip; every exhaustive match updated; other models get it as text — `crates/evo-ai/src/types.rs` and matches across crates — check: `cargo test -p evo-ai server_tool`
+- [ ] T17 [FR-11, FR-13] `nativeWeb` catalog facts → `Model`; `SimpleStreamOptions.native_web` — `crates/evo-runtime/`, `crates/evo-ai/src/provider.rs` — check: catalog test
+- [ ] T18 [FR-11, FR-13] Anthropic: declare, map, replay, deferred result, `pause_turn`, search count — `crates/evo-ai/src/providers/anthropic/` — check: tests on recorded SSE streams
+- [ ] T19 [FR-11] OpenAI Responses: declare, map `web_search_call`, replay, count — `crates/evo-ai/src/providers/openai_responses.rs` — check: tests on recorded streams
+- [ ] T20 [FR-11, FR-13] Gemini 3+: declare with `includeServerSideToolInvocations`, map parts and grounding, replay, count; other models report "not offered" — `crates/evo-ai/src/providers/google.rs` — check: tests on recorded streams
+- [ ] T21 [FR-11] Search cost in the turn's usage — `crates/evo-ai/src/providers/anthropic/cost.rs` — check: cost test
+- [ ] T22 [FR-11, FR-13] Engine: `webNativeSearch` setting; leave Evo's tools out and set `native_web` when offered — `crates/evo-engine/src/session.rs`, `settings.rs` — check: engine test of the tool list per model
+- [ ] T23 [FR-11, FR-13] Transcript rendering of `serverTool`; **Settings → Web** switch; UI map — `apps/desktop/src/components/ai-elements/tool.tsx`, settings, `apps/desktop/README.md` — check: manual check in the running app with a Claude, a GPT and a Gemini model
+- [ ] T24 [FR-12] *(Proposed.)* Result list with favicon, domain and title; citations as numbered chips — `apps/desktop/src/components/ai-elements/tool.tsx` — check: manual check in the running app
 
 ## 2. Verification
 
@@ -69,8 +76,9 @@ turn, and its citations and cost show.
 | FR-8 | Manual check in the running app | not run |
 | FR-9 | T12–T13 (not built) | not run |
 | FR-10 | T14 (not built) | not run |
-| FR-11 | T16–T18 (not built) | not run |
-| FR-12 | T19 (not built) | not run |
+| FR-11 | T16–T23 | not run |
+| FR-12 | T24 (not built) | not run |
+| FR-13 | T16–T18, T20, T22, T23 | not run |
 | NFR-1 | Code review of the limits in `fetch.rs` | not run |
 | NFR-2 | Manual check with a real model: it searched, read the official page, and answered with the source URL | passed (2026-11-06) |
 | NFR-3 | `cargo test -p evo-web -- blocks_are_recognised pauses_end` | not run |
