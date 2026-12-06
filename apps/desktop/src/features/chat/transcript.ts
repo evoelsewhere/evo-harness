@@ -577,9 +577,34 @@ function finishMessage(turn: Turn, messageId: string, message: AgentMessage & Re
         () => newTool(toolKey, block.id, block.name ?? "tool", now),
         (part) => ({ ...(part as ToolPart), name: block.name ?? (part as ToolPart).name, args: block.arguments ?? (part as ToolPart).args }),
       );
+    } else if (block?.type === "serverTool" && block.id) {
+      // The model maker's own search or page read (web-search-and-fetch
+      // FR-11, FR-13): shown as Evo's own web_search / web_fetch row.
+      next = upsert(next, key, () => serverToolPart(key, block, now), () => serverToolPart(key, block, now));
     }
   });
   return settleBlocks(next, now);
+}
+
+/** A provider-run search or read as a finished tool row with its sources. */
+function serverToolPart(key: string, block: any, now: number): ToolPart {
+  const sources: { url: string; title?: string }[] = Array.isArray(block.sources) ? block.sources : [];
+  const search = block.name !== "web_fetch";
+  return {
+    kind: "tool",
+    key,
+    callId: String(block.id),
+    name: search ? "web_search" : "web_fetch",
+    args: block.input ?? {},
+    argsText: "",
+    phase: block.error ? "error" : "done",
+    output: block.error ? `The provider's ${search ? "search" : "page read"} failed: ${block.error}` : search ? "" : sources.map((s) => s.url).join("\n"),
+    details: search
+      ? { results: sources.map((s) => ({ title: s.title ?? "", url: s.url, snippet: "" })), provider: true }
+      : { title: sources[0]?.title, finalUrl: sources[0]?.url ?? block.input?.url, provider: true },
+    startedAt: now,
+    endedAt: now,
+  };
 }
 
 export type TranscriptAction =

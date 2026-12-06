@@ -436,6 +436,13 @@ pub enum Command {
         #[serde(default, rename = "inlineBudget")]
         inline_budget: Option<u64>,
     },
+    /// The web settings (docs/features/web-search-and-fetch, FR-11).
+    GetWebSettings,
+    /// Use the model maker's own search and page reader where it has them.
+    SetWebSettings {
+        #[serde(default, rename = "nativeSearch")]
+        native_search: Option<bool>,
+    },
     /// The approval mode and this chat's "allow for this chat" grants.
     GetApprovalState,
     /// Forget this chat's grants, so the prompts come back.
@@ -590,6 +597,8 @@ pub const SUPPORTED_COMMANDS: &[&str] = &[
     "set_hooks_disabled",
     "set_approval_mode",
     "set_code_mode",
+    "get_web_settings",
+    "set_web_settings",
     "set_limits",
     "get_approval_state",
     "clear_approval_grants",

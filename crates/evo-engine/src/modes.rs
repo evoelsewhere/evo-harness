@@ -1920,6 +1920,21 @@ where
             },
             // Auto-compact (docs/features/auto-compact-threshold/spec.md, FR-3):
             // a run in progress keeps its settings; the next run uses these.
+            // Web settings (web-search-and-fetch FR-11): saved in
+            // settings.json and applied to this chat from its next request.
+            "get_web_settings" => Ok(rpc_web_settings()),
+            "set_web_settings" => {
+                match msg.get("nativeSearch").and_then(serde_json::Value::as_bool) {
+                    Some(on) => crate::settings::update_settings_value(|settings| {
+                        settings.insert("webNativeSearch".into(), serde_json::Value::Bool(on));
+                    })
+                    .map(|()| {
+                        harness.set_native_web(on);
+                        rpc_web_settings()
+                    }),
+                    None => Err("set_web_settings requires `nativeSearch`".to_string()),
+                }
+            }
             "set_compaction" => {
                 crate::settings::apply_compaction_change(harness.compaction_settings(), &msg).map(
                     |applied| {
@@ -4175,6 +4190,15 @@ async fn rpc_set_model(
     let mode = model.mode.clone();
     lane.set_model(model).await.map_err(|e| e.to_string())?;
     Ok(serde_json::json!({"modelId": id, "provider": provider, "mode": mode}))
+}
+
+/// The web settings as saved: Evo's web tools on, and the model's own search.
+fn rpc_web_settings() -> serde_json::Value {
+    let settings = crate::settings::load_settings().unwrap_or_default();
+    serde_json::json!({
+        "webTools": settings.web_tools.unwrap_or(true),
+        "nativeSearch": settings.web_native_search.unwrap_or(true),
+    })
 }
 
 /// The catalog model in the speed mode `set_model` asks for: absent or null

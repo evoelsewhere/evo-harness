@@ -7,9 +7,11 @@ import { Switch } from "@/components/ui/switch";
 import { notify } from "@/features/notifications/notify";
 import { AppIcon } from "@/features/shell/open-in-menu";
 import { useOpenApps, type OpenApp } from "@/lib/open-apps";
+import { log } from "@/lib/db";
 import { inTauri, isMac } from "@/lib/platform";
 import { autoOpenGeneratedEnabled, setAutoOpenGenerated } from "@/stores/office-store";
 import { setShellIntegration, shellIntegrationEnabled } from "@/features/terminal";
+import { useEngineStore } from "@/stores/engine-store";
 import { useUiStore } from "@/stores/ui-store";
 import { SettingsGroup, SettingsHeader, SettingsRow } from "../settings-controls";
 
@@ -251,6 +253,7 @@ export function GeneralSettings() {
           }
         />
       </SettingsGroup>
+      <WebSettingsGroup />
       <SettingsGroup title="Agent view">
         <SettingsRow
           labelId="setting-agentCards"
@@ -426,5 +429,52 @@ function OpenInDefaultRow() {
         </Select>
       }
     />
+  );
+}
+
+/**
+ * Web: the model maker's own search and page reader (Claude, GPT, Gemini 3 on
+ * their makers' APIs) instead of Evo's web_search and web_fetch
+ * (docs/features/web-search-and-fetch/spec.md, FR-11). Saved by the active
+ * chat's engine in its settings; applies from the next message.
+ */
+function WebSettingsGroup() {
+  const ready = useEngineStore((s) => s.status === "ready");
+  const [native, setNative] = React.useState<boolean | null>(null);
+  React.useEffect(() => {
+    if (!ready) return;
+    void useEngineStore
+      .getState()
+      .request<{ nativeSearch: boolean }>("get_web_settings")
+      .then((next) => setNative(next.nativeSearch))
+      .catch(() => setNative(null));
+  }, [ready]);
+  const save = (on: boolean) => {
+    setNative(on);
+    void useEngineStore
+      .getState()
+      .request<{ nativeSearch: boolean }>("set_web_settings", { nativeSearch: on })
+      .then((next) => setNative(next.nativeSearch))
+      .catch((error) => {
+        setNative(!on);
+        log("error", "ui", `could not save the web search setting: ${String(error)}`);
+      });
+  };
+  return (
+    <SettingsGroup title="Web">
+      <SettingsRow
+        labelId="web-native-search"
+        label="Use the model's own search"
+        description="Claude, GPT and Gemini 3 on their makers' APIs search the web (and read pages, where they can) with their own tools, billed per search by the provider. Other models use Evo's search. Applies from the next message."
+        control={
+          <Switch
+            aria-labelledby="web-native-search"
+            disabled={!ready || native === null}
+            checked={native ?? true}
+            onCheckedChange={save}
+          />
+        }
+      />
+    </SettingsGroup>
   );
 }

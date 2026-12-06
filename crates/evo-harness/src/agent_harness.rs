@@ -2884,6 +2884,12 @@ impl AgentHarness {
         self.inner.lock().unwrap().compaction = compaction;
     }
 
+    /// Use the model maker's own web tools from the next request
+    /// (web-search-and-fetch FR-11).
+    pub fn set_native_web(&self, on: bool) {
+        self.inner.lock().unwrap().stream_options.native_web = Some(on);
+    }
+
     /// `setResources(resources)`. Replace the skills + prompt-templates the
     /// harness advertises (TUI `/context` listing, `<available_skills>` gate).
     pub async fn set_resources(&self, resources: AgentHarnessResources) -> HarnessResult<()> {
