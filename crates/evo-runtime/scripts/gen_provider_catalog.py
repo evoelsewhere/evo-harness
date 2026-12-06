@@ -123,8 +123,13 @@ NATIVE = {
     "xiaomi": {"keyLogin": "xiaomi"},
     # Kimi Code (kimi/kimi.py): models.dev renamed its plan rows.
     "kimi": {"baseUrl": "https://api.kimi.com/coding/v1", "modelsDevId": "kimi-code-plan-global"},
+    # The makers' own web search / page reader and the search price per
+    # 1,000 (docs/features/web-search-and-fetch FR-11, FR-13, A-2).
+    "anthropic": {"nativeWeb": {"search": True, "fetch": True, "searchCostPer1k": 10.0}},
+    "googlegenai": {"nativeWeb": {"search": True, "fetch": True, "searchCostPer1k": 14.0}},
     # OpenAI's Responses endpoint features (evo-ai's former built-in model).
     "openai": {
+        "nativeWeb": {"search": True, "fetch": False, "searchCostPer1k": 10.0},
         "responsesCompat": {
             "supportsDeveloperRole": True,
             "supportsLongCacheRetention": True,

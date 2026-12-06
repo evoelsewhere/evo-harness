@@ -1395,6 +1395,7 @@ pub async fn build_prepared(
                     .map(std::time::Duration::from_secs)
             }),
             thinking_budgets: saved_settings.thinking_budgets,
+            native_web: Some(saved_settings.web_native_search.unwrap_or(true)),
             ..Default::default()
         },
         // Settings-backed harness options: upstream lets users tune retry,

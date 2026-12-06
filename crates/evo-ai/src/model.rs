@@ -263,6 +263,54 @@ pub struct Model {
     /// The mode applied to this model, when one is (FR-3).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mode: Option<String>,
+    /// The maker's own web tools its endpoint offers (provider catalog
+    /// `nativeWeb`; docs/features/web-search-and-fetch, FR-11, FR-13).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub native_web: Option<NativeWeb>,
+}
+
+/// Which of Evo's web tools a request swaps for the maker's own
+/// (web-search-and-fetch FR-11, FR-13): only tools the request offers, only
+/// where the endpoint has the maker's tool, and only with `native_web` on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct NativeWebPlan {
+    pub search: bool,
+    pub fetch: bool,
+}
+
+impl NativeWebPlan {
+    pub fn for_request(
+        model: &Model,
+        tools: &[crate::types::Tool],
+        opts: &crate::provider::SimpleStreamOptions,
+    ) -> Self {
+        let offered = |name: &str| tools.iter().any(|tool| tool.name == name);
+        match (&model.native_web, opts.native_web) {
+            (Some(native), true) => Self {
+                search: native.search && offered("web_search"),
+                fetch: native.fetch && offered("web_fetch"),
+            },
+            _ => Self::default(),
+        }
+    }
+
+    /// Whether Evo's own tool `name` stays in the request.
+    pub fn keeps(&self, name: &str) -> bool {
+        !(self.search && name == "web_search" || self.fetch && name == "web_fetch")
+    }
+}
+
+/// The maker's own web tools on a model's endpoint, and the search price.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct NativeWeb {
+    #[serde(default)]
+    pub search: bool,
+    #[serde(default)]
+    pub fetch: bool,
+    /// USD per 1,000 searches, billed on top of tokens.
+    #[serde(default)]
+    pub search_cost_per1k: f64,
 }
 
 /// One way of serving a model (models.dev `experimental.modes`): request
@@ -358,6 +406,7 @@ impl Model {
             compat: None,
             modes: Vec::new(),
             mode: None,
+            native_web: None,
         }
     }
 
@@ -471,5 +520,46 @@ mod mode_tests {
         let pro = model.with_mode("pro").unwrap();
         assert_eq!(pro.cost, model.cost);
         assert!(model.with_mode("slow").is_none());
+    }
+}
+
+#[cfg(test)]
+mod native_web_tests {
+    use super::*;
+    use crate::provider::SimpleStreamOptions;
+    use crate::types::{Schema, Tool};
+
+    fn tool(name: &str) -> Tool {
+        Tool {
+            name: name.into(),
+            description: String::new(),
+            parameters: Schema::new(serde_json::json!({"type": "object"})),
+            constrained_sampling: None,
+        }
+    }
+
+    #[test]
+    fn only_offered_tools_on_a_native_endpoint_with_the_switch_on_are_swapped() {
+        let mut model = Model::new("m", "M", Api::AnthropicMessages, "anthropic", "https://x");
+        model.native_web = Some(NativeWeb {
+            search: true,
+            fetch: false,
+            search_cost_per1k: 10.0,
+        });
+        let tools = [tool("web_search"), tool("web_fetch"), tool("read")];
+        let mut opts = SimpleStreamOptions::default();
+        assert_eq!(
+            NativeWebPlan::for_request(&model, &tools, &opts),
+            NativeWebPlan::default()
+        );
+        opts.native_web = true;
+        let plan = NativeWebPlan::for_request(&model, &tools, &opts);
+        assert!(plan.search && !plan.fetch);
+        assert!(!plan.keeps("web_search") && plan.keeps("web_fetch") && plan.keeps("read"));
+        // Web tools off: nothing to swap.
+        assert_eq!(
+            NativeWebPlan::for_request(&model, &[tool("read")], &opts),
+            NativeWebPlan::default()
+        );
     }
 }

@@ -184,6 +184,9 @@ pub struct AgentHarnessStreamOptions {
     pub cache_retention: Option<CacheRetention>,
     /// Budgets for budget-based thinking (settings `thinkingBudgets`).
     pub thinking_budgets: Option<evo_ai::ThinkingBudgets>,
+    /// The model maker's own web tools in place of Evo's (settings
+    /// `webNativeSearch`, web-search-and-fetch FR-11).
+    pub native_web: Option<bool>,
 }
 
 /// The harness's pinned subset folded into a real [`SimpleStreamOptions`] per
@@ -225,6 +228,9 @@ impl AgentHarnessStreamOptions {
         }
         if self.thinking_budgets.is_some() {
             base.thinking_budgets = self.thinking_budgets;
+        }
+        if let Some(native_web) = self.native_web {
+            base.native_web = native_web;
         }
         base
     }

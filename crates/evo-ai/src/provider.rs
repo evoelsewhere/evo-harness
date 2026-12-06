@@ -80,6 +80,10 @@ pub struct SimpleStreamOptions {
     /// Per-level reasoning token budgets for budget-based thinking models.
     /// Faux ignores this; anthropic uses it in `adjust_max_tokens_for_thinking`.
     pub thinking_budgets: Option<ThinkingBudgets>,
+    /// Use the model maker's own web search / page reader in place of the
+    /// `web_search` / `web_fetch` tools the request offers, where the model's
+    /// endpoint has them (docs/features/web-search-and-fetch, FR-11, FR-13).
+    pub native_web: bool,
 }
 
 impl Default for SimpleStreamOptions {
@@ -99,6 +103,7 @@ impl Default for SimpleStreamOptions {
             max_tokens: None,
             temperature: None,
             thinking_budgets: None,
+            native_web: false,
         }
     }
 }
@@ -124,6 +129,7 @@ impl fmt::Debug for SimpleStreamOptions {
             max_tokens,
             temperature,
             thinking_budgets,
+            native_web,
         } = self;
         f.debug_struct("SimpleStreamOptions")
             .field("api_key", &api_key.as_ref().map(|_| "<redacted>"))
@@ -140,6 +146,7 @@ impl fmt::Debug for SimpleStreamOptions {
             .field("max_tokens", max_tokens)
             .field("temperature", temperature)
             .field("thinking_budgets", thinking_budgets)
+            .field("native_web", native_web)
             .finish()
     }
 }

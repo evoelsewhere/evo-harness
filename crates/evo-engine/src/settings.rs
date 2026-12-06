@@ -238,6 +238,11 @@ pub struct Settings {
     /// The built-in `web_search` and `web_fetch` tools; on unless `false`.
     #[serde(default)]
     pub web_tools: Option<bool>,
+    /// Use the model maker's own web search and page reader where it has
+    /// them (Settings → Web → Use the model's own search); on unless `false`
+    /// (web-search-and-fetch FR-11).
+    #[serde(default)]
+    pub web_native_search: Option<bool>,
     /// Language servers switched off in Customize → Code intelligence.
     #[serde(default)]
     pub disabled_language_servers: Option<Vec<String>>,

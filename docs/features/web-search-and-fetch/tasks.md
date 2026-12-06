@@ -53,7 +53,7 @@ turn, the transcript shows them, and usage counts the searches; every other
 model keeps Evo's tools.
 
 - [x] T16 [FR-11, FR-13] `Content::ServerTool` (name, input, sources, raw) with serde round-trip; every exhaustive match updated; other models get it as text — `crates/evo-ai/src/types.rs` and matches across crates — check: `cargo test -p evo-ai server_tool`
-- [ ] T17 [FR-11, FR-13] `nativeWeb` catalog facts → `Model`; `SimpleStreamOptions.native_web` — `crates/evo-runtime/`, `crates/evo-ai/src/provider.rs` — check: catalog test
+- [x] T17 [FR-11, FR-13] `nativeWeb` catalog facts → `Model`; `SimpleStreamOptions.native_web` — `crates/evo-runtime/`, `crates/evo-ai/src/provider.rs` — check: catalog test
 - [ ] T18 [FR-11, FR-13] Anthropic: declare, map, replay, deferred result, `pause_turn`, search count — `crates/evo-ai/src/providers/anthropic/` — check: tests on recorded SSE streams
 - [ ] T19 [FR-11] OpenAI Responses: declare, map `web_search_call`, replay, count — `crates/evo-ai/src/providers/openai_responses.rs` — check: tests on recorded streams
 - [ ] T20 [FR-11, FR-13] Gemini 3+: declare with `includeServerSideToolInvocations`, map parts and grounding, replay, count; other models report "not offered" — `crates/evo-ai/src/providers/google.rs` — check: tests on recorded streams

@@ -153,6 +153,9 @@ pub struct CatalogProvider {
     pub supported: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub unsupported_reason: Option<String>,
+    /// The maker's own web tools its API offers (`nativeWeb`).
+    #[serde(default)]
+    pub native_web: Option<evo_ai::model::NativeWeb>,
     /// `curated` (hand-maintained) or `catalog` (models.dev long tail).
     pub source: String,
     /// The models.dev provider this provider's models are read from.
@@ -625,6 +628,10 @@ impl CatalogProvider {
             model.max_tokens = dev.max_tokens;
             model.input = dev.input();
             model.modes = dev.modes.clone();
+            // Only the provider's own protocol carries its own web tools.
+            if api == self.default_api() {
+                model.native_web = self.native_web;
+            }
             if let Some(cost) = &dev.cost {
                 model.cost = cost.clone();
                 model.cost_configured = true;
@@ -923,6 +930,27 @@ mod tests {
             bedrock.effective_base_url(&ProviderState::default(), &NoEnv),
             "https://bedrock-runtime.us-east-1.amazonaws.com"
         );
+    }
+
+    #[test]
+    fn the_makers_apis_carry_their_own_web_tools() {
+        let state = state();
+        let anthropic = find("anthropic").unwrap().models(&state, &NoEnv);
+        let native = anthropic[0]
+            .native_web
+            .expect("anthropic has its own search");
+        assert!(native.search && native.fetch && native.search_cost_per1k > 0.0);
+        let openai = find("openai").unwrap().models(&state, &NoEnv);
+        let native = openai[0].native_web.unwrap();
+        assert!(native.search && !native.fetch);
+        // A gateway serving Claude does not.
+        let openrouter = find("openrouter").unwrap().models(&state, &NoEnv);
+        assert!(openrouter.iter().all(|m| m.native_web.is_none()));
+        assert!(find("vertexai")
+            .unwrap()
+            .models(&state, &NoEnv)
+            .iter()
+            .all(|m| m.native_web.is_none()));
     }
 
     #[test]
