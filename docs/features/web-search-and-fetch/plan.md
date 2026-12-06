@@ -322,6 +322,23 @@ requires. `pause_turn` is resent with the paused content as is.
 - **Layer 2** is a keyless chain (DuckDuckGo, then Exa, then Wikipedia), as
   Evo v3 did, instead of keyed backends; keyed backends and **Settings → Web**
   are not built.
-- **Layer 3** is not built.
+- **Layer 3** (2026-12-07):
+  - The swap happens in the adapters, not in the engine's tool list: a
+    request drops Evo's `web_search` / `web_fetch` and declares the maker's
+    tool only when it offers Evo's (`NativeWebPlan`), so `webTools: false`
+    also means no maker's search. The engine only pins `native_web` per
+    session from `webNativeSearch`; `set_web_settings` saves the switch and
+    applies it to the chat from its next request.
+  - The switch is in **Settings → General → Web** (there is no Web page yet).
+  - Vertex AI keeps Evo's tools (Google says search cannot be mixed with
+    function calling there); so do Gemini 2.5 and other models that think by
+    token budget.
+  - Earlier `ServerTool` blocks go back unchanged only while the request
+    declares the maker's tools; with them off they read as text.
+  - Anthropic citations on text are not kept (the text goes back plain), and
+    `pause_turn` still ends the turn; the next message continues from the
+    replayed blocks.
+  - The search cost is added to the turn's `cost.total` only (no per-search
+    count in `Usage`).
 - Checked with a real model (2026-11-06): it searched, read the official
   page, and answered with the source URL.

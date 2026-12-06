@@ -36,7 +36,8 @@ describe("provider-run web tools", () => {
     expect(tool.phase).toBe("done");
     expect(tool.args).toEqual({ query: "rust 2026" });
     expect(tool.details?.results).toEqual([{ title: "A", url: "https://example.com/a", snippet: "" }]);
-    expect(parts.some((p) => p.kind === "text" && p.text === "Found it.")).toBe(true);
+    // In the order the model produced them: the search, then the answer.
+    expect(parts.map((p) => p.kind)).toEqual(["tool", "text"]);
   });
 
   test("a failed provider read is an error row", () => {

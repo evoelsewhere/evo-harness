@@ -2,7 +2,7 @@
 
 | | |
 | --- | --- |
-| Status | In progress (FR-11, FR-13 accepted 2026-12-06; FR-1–FR-8 implemented) |
+| Status | Implemented (FR-1–FR-8, FR-11, FR-13; FR-9, FR-10, FR-12 proposed) |
 | Area | crate `evo-web` · engine · desktop UI |
 | Created | 2026-11-06 |
 | Updated | 2026-12-06 |

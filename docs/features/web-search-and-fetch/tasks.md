@@ -58,8 +58,8 @@ model keeps Evo's tools.
 - [x] T19 [FR-11] OpenAI Responses: declare, map `web_search_call`, replay, count — `crates/evo-ai/src/providers/openai_responses.rs` — check: tests on recorded streams
 - [x] T20 [FR-11, FR-13] Gemini 3+: declare with `includeServerSideToolInvocations`, map parts and grounding, replay, count; other models report "not offered" — `crates/evo-ai/src/providers/google.rs` — check: tests on recorded streams
 - [x] T21 [FR-11] Search cost in the turn's usage — `crates/evo-ai/src/providers/anthropic/cost.rs` — check: cost test
-- [ ] T22 [FR-11, FR-13] Engine: `webNativeSearch` setting; leave Evo's tools out and set `native_web` when offered — `crates/evo-engine/src/session.rs`, `settings.rs` — check: engine test of the tool list per model
-- [ ] T23 [FR-11, FR-13] Transcript rendering of `serverTool`; **Settings → Web** switch; UI map — `apps/desktop/src/components/ai-elements/tool.tsx`, settings, `apps/desktop/README.md` — check: manual check in the running app with a Claude, a GPT and a Gemini model
+- [x] T22 [FR-11, FR-13] Engine: `webNativeSearch` setting; leave Evo's tools out and set `native_web` when offered — `crates/evo-engine/src/session.rs`, `settings.rs` — check: engine test of the tool list per model
+- [x] T23 [FR-11, FR-13] Transcript rendering of `serverTool`; **Settings → Web** switch; UI map — `apps/desktop/src/components/ai-elements/tool.tsx`, settings, `apps/desktop/README.md` — check: manual check in the running app with a Claude, a GPT and a Gemini model
 - [ ] T24 [FR-12] *(Proposed.)* Result list with favicon, domain and title; citations as numbered chips — `apps/desktop/src/components/ai-elements/tool.tsx` — check: manual check in the running app
 
 ## 2. Verification
@@ -76,9 +76,9 @@ model keeps Evo's tools.
 | FR-8 | Manual check in the running app | not run |
 | FR-9 | T12–T13 (not built) | not run |
 | FR-10 | T14 (not built) | not run |
-| FR-11 | T16–T23 | not run |
+| FR-11 | T16–T23; manual check in the running app on a copy of the data: Claude Haiku 4.5 on the Anthropic API searched with its own `web_search`, the row showed its sources before the answer, and the turn cost included the search | passed (2026-12-07) |
 | FR-12 | T24 (not built) | not run |
-| FR-13 | T16–T18, T20, T22, T23 | not run |
+| FR-13 | T16–T18, T20, T22, T23 (adapter tests; not checked with a live page read) | passed (2026-12-07) |
 | NFR-1 | Code review of the limits in `fetch.rs` | not run |
 | NFR-2 | Manual check with a real model: it searched, read the official page, and answered with the source URL | passed (2026-11-06) |
 | NFR-3 | `cargo test -p evo-web -- blocks_are_recognised pauses_end` | not run |

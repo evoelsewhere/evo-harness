@@ -580,7 +580,23 @@ function finishMessage(turn: Turn, messageId: string, message: AgentMessage & Re
     } else if (block?.type === "serverTool" && block.id) {
       // The model maker's own search or page read (web-search-and-fetch
       // FR-11, FR-13): shown as Evo's own web_search / web_fetch row.
-      next = upsert(next, key, () => serverToolPart(key, block, now), () => serverToolPart(key, block, now));
+      // It streams no events, so it arrives after the text that followed
+      // it: put it back in its place among this message's blocks.
+      const part = serverToolPart(key, block, now);
+      const at = next.parts.findIndex((p) => p.key === key);
+      if (at !== -1) {
+        const parts = next.parts.slice();
+        parts[at] = part;
+        next = { ...next, parts };
+      } else {
+        const later = next.parts.findIndex((p) => {
+          const [owner, position] = p.key.split(":");
+          return owner === messageId && Number(position) > index;
+        });
+        const parts = next.parts.slice();
+        parts.splice(later === -1 ? parts.length : later, 0, part);
+        next = { ...next, parts };
+      }
     }
   });
   return settleBlocks(next, now);
