@@ -118,8 +118,8 @@ export interface ChatRuntime {
    * `state` holds the model it will start on.
    */
   deferred?: boolean;
-  /** Model and effort picked in a deferred chat: they go to its engine once it is set up. */
-  pick?: { model?: ModelDescriptor; thinkingLevel?: string };
+  /** Model, effort and speed mode picked in a deferred chat: they go to its engine once it is set up. */
+  pick?: { model?: ModelDescriptor; thinkingLevel?: string; mode?: string | null };
   /** The first message waits for the engine to start ("Starting the chat engine…"). */
   waking?: boolean;
   /** The saved messages loaded are the newest only: older ones wait for `loadEarlier`. */
@@ -309,6 +309,8 @@ interface EngineStore extends Mirrored {
    */
   editMessage(turnId: string, text: string): Promise<void>;
   setModel(model: ModelDescriptor): Promise<void>;
+  /** The chat's speed mode; null = Standard (docs/features/model-speed-modes, FR-2). */
+  setMode(mode: string | null): Promise<void>;
   setThinkingLevel(level: string): Promise<void>;
   /** Make `model` (with the current effort) the one new chats start with; `null` goes back to automatic. */
   setDefaultModel(model: ModelDescriptor | null): Promise<void>;
@@ -1025,7 +1027,7 @@ export const useEngineStore = create<EngineStore>((set, get) => {
       // After the shell's set-up, which sets the chat's own model: the person's pick wins.
       if (pick.model) {
         await client
-          .request(chat, "set_model", { provider: pick.model.provider, modelId: pick.model.id })
+          .request(chat, "set_model", { provider: pick.model.provider, modelId: pick.model.id, mode: pick.mode ?? null })
           .catch((error) => log("warn", "engine", `could not switch to the picked model: ${String(error)}`, { chatId: chat }));
       }
       if (pick.thinkingLevel) {
@@ -2113,9 +2115,10 @@ export const useEngineStore = create<EngineStore>((set, get) => {
       if (!client || !chat) return;
       if (runtime(chat)?.deferred) {
         // Kept until the engine starts (FR-14).
+        // A new model starts at Standard (FR-5).
         update(chat, (rt) => ({
-          pick: { ...rt.pick, model },
-          state: { ...rt.state, provider: model.provider, modelId: model.id, model: undefined },
+          pick: { ...rt.pick, model, mode: null },
+          state: { ...rt.state, provider: model.provider, modelId: model.id, model: undefined, mode: null },
         }));
         return;
       }
@@ -2128,6 +2131,23 @@ export const useEngineStore = create<EngineStore>((set, get) => {
       if (!useSessionStore.getState().sessions.find((s) => s.id === chat)?.draft) {
         void db.updateChat(chat, { provider: model.provider, model: model.id }).catch(() => undefined);
       }
+      await get().refreshState(chat);
+    },
+
+    async setMode(mode) {
+      const chat = get().activeId;
+      if (!client || !chat) return;
+      const rt = runtime(chat);
+      const current = rt?.pick?.model ?? get().models.find(
+        (m) => m.provider === rt?.state.provider && m.id === (rt?.state.modelId ?? rt?.state.model),
+      );
+      if (!current) return;
+      if (rt?.deferred) {
+        // Kept until the engine starts (FR-14).
+        update(chat, (r) => ({ pick: { ...r.pick, model: current, mode }, state: { ...r.state, mode } }));
+        return;
+      }
+      await client.request(chat, "set_model", { provider: current.provider, modelId: current.id, mode });
       await get().refreshState(chat);
     },
 

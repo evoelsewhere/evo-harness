@@ -69,6 +69,16 @@ export interface ModelDescriptor {
   cost?: ModelCost;
   /** Whether models.dev (or the user) gave a price, including a free one. */
   costConfigured?: boolean;
+  /** Speed modes models.dev lists for the model (absent from older engines). */
+  modes?: ModelMode[];
+  /** The mode applied; absent or null = Standard. */
+  mode?: string | null;
+}
+
+/** A speed mode (docs/features/model-speed-modes): its name and whether models.dev prices it. */
+export interface ModelMode {
+  name: string;
+  priced: boolean;
 }
 
 export interface ModelCostRates {
@@ -87,6 +97,8 @@ export interface EngineState {
   modelId?: string;
   model?: string;
   provider?: string;
+  /** The chat's speed mode; absent or null = Standard (model-speed-modes FR-2). */
+  mode?: string | null;
   thinkingLevel?: string;
   activeTools?: string[];
   context?: { tokens: number; window: number; percent: number };

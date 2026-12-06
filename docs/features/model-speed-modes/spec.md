@@ -2,7 +2,7 @@
 
 | | |
 | --- | --- |
-| Status | In progress |
+| Status | Implemented |
 | Area | crate `evo-runtime` · `evo-ai` · engine · protocol · desktop UI |
 | Created | 2026-12-06 |
 | Updated | 2026-12-06 |

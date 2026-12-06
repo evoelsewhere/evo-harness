@@ -148,6 +148,10 @@ pub enum Command {
         provider: Option<String>,
         #[serde(rename = "modelId")]
         model_id: String,
+        /// A speed mode models.dev lists for the model; absent = Standard
+        /// (docs/features/model-speed-modes, FR-2).
+        #[serde(default)]
+        mode: Option<String>,
     },
     /// What fills the context window, by category.
     GetContextBreakdown,
@@ -689,6 +693,14 @@ pub fn model_descriptor(model: &evo_ai::Model) -> Value {
         // Usage page shows them beside what each model cost.
         "cost": model.cost,
         "costConfigured": model.cost_configured,
+        // Speed modes models.dev lists, and the one applied (model-speed-modes
+        // FR-2): the picker shows a speed choice only when there are modes.
+        "modes": model
+            .modes
+            .iter()
+            .map(|mode| json!({"name": mode.name, "priced": mode.cost.is_some()}))
+            .collect::<Vec<_>>(),
+        "mode": model.mode,
     })
 }
 

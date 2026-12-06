@@ -145,4 +145,12 @@ None: the choice is per chat and starts at Standard.
 
 ## 5. As-built notes
 
-Empty until the status is `In progress`.
+- The chat's mode is not written to the session (`model_change` was not
+  touched): the engine writes no `model_change` entries, and a chat's model
+  and thinking level live in the engine's lane while it runs and in the
+  desktop's pick before its engine starts. The mode lives in the same
+  places (`ChatRuntime.pick.mode`, the lane model's `mode`), so it lasts
+  exactly as long as the thinking level does; a reopened chat starts at
+  Standard. `get_state` reports it as `mode`.
+- `set_model`'s answer carries the applied `mode`; a mode the model does
+  not list is refused with `unknown mode "<name>" for model <id>`.

@@ -24,6 +24,12 @@ export const modelKey = (model: { provider: string; id: string }) => `${model.pr
 const SHORT_LIST = 4;
 
 const EFFORT_NAMES: Record<string, string> = { off: "Off", xhigh: "Extra high" };
+/** The Speed menu's value for no mode (model-speed-modes FR-2). */
+const STANDARD = "__standard";
+/** "Standard", or the mode's models.dev name capitalised ("Fast", "Flex"). */
+export const modeName = (mode?: string | null) =>
+  mode ? mode.charAt(0).toUpperCase() + mode.slice(1) : "Standard";
+
 export const effortName = (level: string) => EFFORT_NAMES[level] ?? level.charAt(0).toUpperCase() + level.slice(1);
 
 /**
@@ -43,6 +49,8 @@ export function ModelSelector({
   loading,
   onModelChange,
   onThinkingChange,
+  mode,
+  onModeChange,
   onPinnedChange,
   onDefaultChange,
 }: {
@@ -60,6 +68,9 @@ export function ModelSelector({
   loading?: boolean;
   onModelChange(model: ModelDescriptor): void;
   onThinkingChange(level: string): void;
+  /** The chat's speed mode (null = Standard) and how to change it (model-speed-modes FR-2). */
+  mode?: string | null;
+  onModeChange?(mode: string | null): void;
   /** The short list to keep: its order stays put, a model picked from "More models" joins at the top. */
   onPinnedChange?(keys: string[]): void;
   /** Make a model the one new chats start with. */
@@ -71,6 +82,7 @@ export function ModelSelector({
   // While the engine starts there is no model yet: say so, not "No model" (ux-polish FR-3).
   const label = current?.name || modelId || (loading ? "Loading models…" : "No model");
   const showEffort = thinkingLevels.length > 1 && (current?.reasoning ?? true);
+  const speedModes = current?.modes ?? [];
   const effort = showEffort && thinkingLevel && thinkingLevel !== "off" ? effortName(thinkingLevel) : undefined;
 
   // The short list: the current model, pinned ones, then the current provider's
@@ -158,6 +170,29 @@ export function ModelSelector({
         </DropdownMenuGroup>
 
         {(showEffort || models.length > shortList.length) && <DropdownMenuSeparator />}
+
+        {speedModes.length > 0 && onModeChange && (
+          <DropdownMenuSub>
+            <DropdownMenuSubTrigger>
+              Speed
+              <span className="ml-auto text-xs text-muted-foreground">{modeName(mode)}</span>
+            </DropdownMenuSubTrigger>
+            <DropdownMenuSubContent className="w-48">
+              <DropdownMenuRadioGroup
+                value={mode ?? STANDARD}
+                onValueChange={(value) => onModeChange(value === STANDARD ? null : String(value))}
+              >
+                <DropdownMenuRadioItem value={STANDARD}>{modeName(null)}</DropdownMenuRadioItem>
+                {speedModes.map((item) => (
+                  <DropdownMenuRadioItem key={item.name} value={item.name}>
+                    {modeName(item.name)}
+                    {!item.priced && <span className="ml-auto text-xs text-muted-foreground">price not known</span>}
+                  </DropdownMenuRadioItem>
+                ))}
+              </DropdownMenuRadioGroup>
+            </DropdownMenuSubContent>
+          </DropdownMenuSub>
+        )}
 
         {showEffort && (
           <DropdownMenuSub>

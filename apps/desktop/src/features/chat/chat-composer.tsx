@@ -549,6 +549,8 @@ export function ChatComposer() {
             onPinnedChange={(keys) => useUiStore.getState().setPinnedModels(keys)}
             onDefaultChange={(model) => void setDefaultModel(model)}
             onThinkingChange={(level) => void setThinkingLevel(level)}
+            mode={state.mode}
+            onModeChange={(mode) => void useEngineStore.getState().setMode(mode)}
           />
           <DropdownMenu open={approvalMenuOpen} onOpenChange={setApprovalMenuOpen}>
             <DropdownMenuTrigger

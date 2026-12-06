@@ -2739,6 +2739,8 @@ async fn rpc_get_state(lane: &Arc<dyn AgentLane>, harness: &AgentHarness) -> ser
         "modelId": model.as_ref().map(|model| model.id.clone()),
         "model": model.as_ref().map(|model| model.id.clone()),
         "provider": model.as_ref().map(|model| model.provider.clone()),
+        // The chat's speed mode (model-speed-modes FR-2); null = Standard.
+        "mode": model.as_ref().and_then(|model| model.mode.clone()),
         "thinkingLevel": thinking,
         "activeTools": active_tools,
         "leafId": leaf_id,
@@ -4169,8 +4171,29 @@ async fn rpc_set_model(
         })
         .cloned()
         .ok_or_else(|| format!("unknown model: {id}"))?;
+    let model = with_requested_mode(model, msg)?;
+    let mode = model.mode.clone();
     lane.set_model(model).await.map_err(|e| e.to_string())?;
-    Ok(serde_json::json!({"modelId": id, "provider": provider}))
+    Ok(serde_json::json!({"modelId": id, "provider": provider, "mode": mode}))
+}
+
+/// The catalog model in the speed mode `set_model` asks for: absent or null
+/// is Standard (so switching model resets the choice, FR-5); a mode the model
+/// does not list is refused (docs/features/model-speed-modes, FR-2, FR-3).
+fn with_requested_mode(
+    model: evo_ai::Model,
+    msg: &serde_json::Value,
+) -> Result<evo_ai::Model, String> {
+    match msg
+        .get("mode")
+        .and_then(|v| v.as_str())
+        .filter(|m| !m.is_empty())
+    {
+        None => Ok(model),
+        Some(mode) => model
+            .with_mode(mode)
+            .ok_or_else(|| format!("unknown mode \"{mode}\" for model {}", model.id)),
+    }
 }
 
 /// The model new sessions start with, as saved in `~/.evo/agent/settings.json`
@@ -6560,6 +6583,54 @@ mod session_storage_notice_tests {
         assert!(
             notice.contains("print mode exits"),
             "the notice must say the turn is not coming back: {notice}"
+        );
+    }
+}
+
+#[cfg(test)]
+mod set_model_mode_tests {
+    use super::with_requested_mode;
+    use serde_json::json;
+
+    fn model() -> evo_ai::Model {
+        let mut model = evo_ai::Model::new(
+            "m",
+            "M",
+            evo_ai::Api::OpenaiResponses,
+            "openai",
+            "https://api.openai.com/v1",
+        );
+        model.modes = vec![evo_ai::model::ModelMode {
+            name: "fast".into(),
+            body: json!({"service_tier": "priority"})
+                .as_object()
+                .cloned()
+                .unwrap(),
+            headers: Default::default(),
+            cost: None,
+        }];
+        model
+    }
+
+    #[test]
+    fn set_model_mode_applies_refuses_and_resets() {
+        let fast = with_requested_mode(model(), &json!({"modelId": "m", "mode": "fast"})).unwrap();
+        assert_eq!(fast.mode.as_deref(), Some("fast"));
+        assert_eq!(
+            fast.sampling_params.as_ref().unwrap()["service_tier"],
+            "priority"
+        );
+        let error =
+            with_requested_mode(model(), &json!({"modelId": "m", "mode": "slow"})).unwrap_err();
+        assert!(error.contains("unknown mode"), "{error}");
+        // No mode (a model switch from the picker) is Standard.
+        let standard = with_requested_mode(model(), &json!({"modelId": "m"})).unwrap();
+        assert!(standard.mode.is_none() && standard.sampling_params.is_none());
+        let descriptor = crate::rpc::protocol::model_descriptor(&fast);
+        assert_eq!(descriptor["mode"], "fast");
+        assert_eq!(
+            descriptor["modes"],
+            json!([{"name": "fast", "priced": false}])
         );
     }
 }

@@ -20,7 +20,7 @@ export function ChatModelPill() {
   const loading =
     status === "starting" ||
     (!unconfigured && !state.provider && !(state.modelId ?? state.model) && (restoring || status === "ready"));
-  const { setModel, setThinkingLevel, setDefaultModel } = useEngineStore.getState();
+  const { setModel, setMode, setThinkingLevel, setDefaultModel } = useEngineStore.getState();
   return (
     <ModelSelector
       loading={loading}
@@ -36,6 +36,8 @@ export function ChatModelPill() {
       onPinnedChange={(keys) => useUiStore.getState().setPinnedModels(keys)}
       onDefaultChange={(model) => void setDefaultModel(model)}
       onThinkingChange={(level) => void setThinkingLevel(level)}
+      mode={state.mode}
+      onModeChange={(mode) => void setMode(mode)}
     />
   );
 }

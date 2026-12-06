@@ -25,25 +25,25 @@ uses its rates, in every adapter.
 Done when: `set_model` with a mode changes the next request and survives a
 restart of the chat; switching model resets it.
 
-- [ ] T6 [FR-2, FR-5] Test then change: `set_model {mode}` applies `with_mode`, refuses an unknown mode, drops a mode the new model lacks — `crates/evo-engine/src/modes.rs` — check: `cargo test -p evo-engine set_model_mode`
-- [ ] T7 [FR-2] `ModelChangeEntry.mode` written and re-applied on restore — `crates/evo-harness/src/session/types.rs`, restore path — check: a restore test
-- [ ] T8 [FR-2] Descriptors carry `modes` and `mode` — `crates/evo-engine/src/rpc/protocol.rs` — check: descriptor test
+- [x] T6 [FR-2, FR-5] Test then change: `set_model {mode}` applies `with_mode`, refuses an unknown mode, drops a mode the new model lacks — `crates/evo-engine/src/modes.rs` — check: `cargo test -p evo-engine set_model_mode`
+- [x] T7 [FR-2] ~~`ModelChangeEntry.mode` written and re-applied on restore~~ The chat's mode lives where its thinking level does: the engine's lane model while it runs, and the desktop's deferred pick before it starts (see plan, as-built) — `apps/desktop/src/stores/engine-store.ts` — check: manual check in the running app
+- [x] T8 [FR-2] Descriptors carry `modes` and `mode` — `crates/evo-engine/src/rpc/protocol.rs` — check: descriptor test
 
 ### Phase 3 — The picker
 
 Done when: the speed choice shows only for models with modes and new chats
 start at Standard.
 
-- [ ] T9 [FR-2] `ModelDescriptor.modes`/`.mode`, store action `setMode` — `apps/desktop/src/engine/protocol.ts`, `stores/engine-store.ts` — check: `bun run typecheck`
-- [ ] T10 [FR-2, FR-5] Speed choice in the model picker and the Mates picker — `components/ai-elements/model-selector.tsx`, `features/mates/model-picker.tsx`; UI map in `apps/desktop/README.md` — check: manual check in the running app
+- [x] T9 [FR-2] `ModelDescriptor.modes`/`.mode`, store action `setMode` — `apps/desktop/src/engine/protocol.ts`, `stores/engine-store.ts` — check: `bun run typecheck`
+- [x] T10 [FR-2, FR-5] Speed choice in the model picker and the Mates picker — `components/ai-elements/model-selector.tsx`, `features/mates/model-picker.tsx`; UI map in `apps/desktop/README.md` — check: manual check in the running app
 
 ## 2. Verification
 
 | Requirement | Test or check | Result |
 | --- | --- | --- |
-| FR-1 | T1 | not run |
-| FR-2 | T6, T7, T8, manual check (T10) | not run |
-| FR-3 | T3, T5 | not run |
-| FR-4 | T3 | not run |
-| FR-5 | T6, manual check (T10) | not run |
-| NFR-1 | review: no mode or provider names in code | not run |
+| FR-1 | T1 | passed (2026-12-06) |
+| FR-2 | T6, T8; manual check in the running app (Speed submenu with Standard / Fast on Claude Opus 5.5) | passed (2026-12-06) |
+| FR-3 | T3, T5 (`with_mode`, `a_mode_merges_into_the_request_without_dropping_fields`, `model_request_fields_reach_the_messages_body`) | passed (2026-12-06) |
+| FR-4 | T3 | passed (2026-12-06) |
+| FR-5 | T6; manual check: switching to Claude Opus 4.8 reset the mode to Standard | passed (2026-12-06) |
+| NFR-1 | review: modes are read from models.dev only | passed (2026-12-06) |

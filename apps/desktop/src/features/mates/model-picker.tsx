@@ -9,7 +9,7 @@ import * as React from "react";
 import { CheckIcon, ChevronDownIcon, SearchIcon } from "lucide-react";
 import { ProviderIcon } from "@/components/provider-icon";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
-import { effortName, modelKey } from "@/components/ai-elements/model-selector";
+import { effortName, modeName, modelKey } from "@/components/ai-elements/model-selector";
 import { UNCONFIGURED_PROVIDER, type ModelDescriptor, type ProviderRow } from "@/engine/protocol";
 import type { MatePatch } from "@/lib/mates";
 import { cn } from "@/lib/utils";
@@ -128,6 +128,7 @@ export function MateModelPicker({ mateId, mateName }: { mateId: string; mateName
   const topShown = needle ? top.filter((m) => `${m.name} ${m.id}`.toLowerCase().includes(needle)) : top;
 
   const showEffort = thinkingLevels.length > 1 && (current?.reasoning ?? false);
+  const speedModes = current?.modes ?? [];
   const { setModel, setThinkingLevel } = useEngineStore.getState();
 
   const choose = (model: ModelDescriptor) => {
@@ -279,6 +280,28 @@ export function MateModelPicker({ mateId, mateName }: { mateId: string; mateName
               <p className="px-2.5 py-6 text-center text-xs text-muted-foreground">No model matches “{query}”.</p>
             )}
           </div>
+          {speedModes.length > 0 && (
+            <div className="flex items-center gap-2 border-t border-border px-3 py-2">
+              <span className="text-xs text-muted-foreground">Speed</span>
+              <div className="ml-auto flex rounded-full bg-muted p-0.5" role="radiogroup" aria-label="Speed">
+                {[null, ...speedModes.map((m) => m.name)].map((name) => (
+                  <button
+                    key={name ?? "standard"}
+                    type="button"
+                    role="radio"
+                    aria-checked={(state.mode ?? null) === name}
+                    onClick={() => void useEngineStore.getState().setMode(name)}
+                    className={cn(
+                      "rounded-full px-2 py-0.5 text-[11px] text-muted-foreground transition-colors hover:text-foreground",
+                      (state.mode ?? null) === name && "bg-background text-foreground shadow-[0_0_0_1px_var(--border)]",
+                    )}
+                  >
+                    {modeName(name)}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
           {showEffort && (
             <div className="flex items-center gap-2 border-t border-border px-3 py-2">
               <span className="text-xs text-muted-foreground">Effort</span>
