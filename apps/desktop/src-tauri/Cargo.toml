@@ -43,6 +43,8 @@ evo-plugins = { path = "../../../crates/evo-plugins" }
 evo-vault = { path = "../../../crates/evo-vault" }
 evo-customize = { path = "../../../crates/evo-customize" }
 evo-bridge-host = { path = "../../../crates/evo-bridge-host" }
+# Only the public-address guard, for link previews.
+evo-web = { path = "../../../crates/evo-web", default-features = false }
 # Plugin runtimes (Deno, uv): download, check, unpack (plugin-settings FR-18).
 reqwest = { version = "0.13", features = ["stream"] }
 sha2 = "0.10"

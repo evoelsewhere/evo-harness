@@ -8,7 +8,7 @@
 //! most [`MAX_IMAGE_BYTES`], and keeps the answer for a day.
 
 use std::collections::HashMap;
-use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
+use std::net::SocketAddr;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
@@ -38,58 +38,10 @@ pub struct LinkPreview {
 
 static CACHE: Mutex<Option<HashMap<String, (Instant, Option<LinkPreview>)>>> = Mutex::new(None);
 
-fn public_v4(v4: Ipv4Addr) -> bool {
-    let [a, b, c, _] = v4.octets();
-    !(v4.is_private()
-        || v4.is_loopback()
-        || v4.is_link_local()
-        || v4.is_broadcast()
-        || v4.is_documentation()
-        || v4.is_unspecified()
-        || v4.is_multicast()
-        || a == 0
-        // Carrier-grade NAT 100.64.0.0/10.
-        || (a == 100 && (b & 0xc0) == 64)
-        // Benchmarking 198.18.0.0/15.
-        || (a == 198 && (b & 0xfe) == 18)
-        // Reserved 240.0.0.0/4.
-        || a >= 240
-        // IETF protocol assignments 192.0.0.0/24.
-        || (a == 192 && b == 0 && c == 0))
-}
-
-fn public_v6(v6: Ipv6Addr) -> bool {
-    let s = v6.segments();
-    if let Some(v4) = v6.to_ipv4_mapped() {
-        return public_v4(v4);
-    }
-    !(v6.is_loopback()
-        || v6.is_unspecified()
-        || v6.is_multicast()
-        // Unique local fc00::/7, link-local fe80::/10, site-local fec0::/10.
-        || (s[0] & 0xfe00) == 0xfc00
-        || (s[0] & 0xffc0) == 0xfe80
-        || (s[0] & 0xffc0) == 0xfec0
-        // NAT64 64:ff9b::/96 and 6to4 2002::/16 reach IPv4 hosts by other names.
-        || (s[0] == 0x64 && s[1] == 0xff9b && s[2..6] == [0, 0, 0, 0])
-        || s[0] == 0x2002
-        // Documentation 2001:db8::/32.
-        || (s[0] == 0x2001 && s[1] == 0x0db8)
-        // IPv4-compatible ::a.b.c.d and the rest of ::/96.
-        || s[0..6] == [0, 0, 0, 0, 0, 0])
-}
-
-/// Whether `ip` is on the public internet: never this computer or its network.
-pub fn public_ip(ip: IpAddr) -> bool {
-    match ip {
-        IpAddr::V4(v4) => public_v4(v4),
-        IpAddr::V6(v6) => public_v6(v6),
-    }
-}
-
-/// A URL a preview may fetch: `http(s)`, a host, no user name or password.
+/// A URL a preview may fetch: `http(s)`, a host that is not this computer or
+/// its network, no user name or password (the web tools' guard).
 pub fn fetchable(url: &Url) -> bool {
-    matches!(url.scheme(), "http" | "https") && url.host_str().is_some() && url.username().is_empty() && url.password().is_none()
+    evo_web::guard::check_url(url).is_ok()
 }
 
 fn attr(tag: &str, name: &str) -> Option<String> {
@@ -168,7 +120,7 @@ async fn public_addresses(url: &Url) -> Option<(String, Vec<SocketAddr>)> {
     let host = url.host_str()?.trim_matches(|c| c == '[' || c == ']').to_string();
     let port = url.port_or_known_default()?;
     let addresses: Vec<SocketAddr> = tokio::net::lookup_host((host.as_str(), port)).await.ok()?.collect();
-    if addresses.is_empty() || addresses.iter().any(|a| !public_ip(a.ip())) {
+    if addresses.is_empty() || addresses.iter().any(|a| !evo_web::guard::is_public(a.ip())) {
         return None;
     }
     Some((host, addresses))
@@ -271,34 +223,10 @@ mod tests {
         assert!(fetchable(&Url::parse("https://example.com/a").unwrap()));
         assert!(!fetchable(&Url::parse("file:///C:/x").unwrap()));
         assert!(!fetchable(&Url::parse("https://user:pw@example.com").unwrap()));
-        for private in [
-            "127.0.0.1",
-            "192.168.1.4",
-            "10.0.0.1",
-            "169.254.1.1",
-            "100.64.0.1",
-            "198.18.0.1",
-            "198.19.255.1",
-            "240.0.0.1",
-            "255.255.255.255",
-            "192.0.0.8",
-            "0.0.0.0",
-            "::1",
-            "::",
-            "::ffff:127.0.0.1",
-            "::7f00:1",
-            "64:ff9b::7f00:1",
-            "2002:7f00:1::1",
-            "fc00::1",
-            "fe80::1",
-            "fec0::1",
-            "2001:db8::1",
-        ] {
-            assert!(!public_ip(private.parse().unwrap()), "{private} must not be fetched");
-        }
-        for public in ["93.184.216.34", "1.1.1.1", "2606:4700:4700::1111", "::ffff:93.184.216.34"] {
-            assert!(public_ip(public.parse().unwrap()), "{public} is public");
-        }
+        // The address lists are evo-web's guard tests; these are the URL rules.
+        assert!(!fetchable(&Url::parse("http://127.0.0.1/").unwrap()));
+        assert!(!fetchable(&Url::parse("http://[::1]/").unwrap()));
+        assert!(!fetchable(&Url::parse("http://localhost:8080/").unwrap()));
     }
 
     #[test]
