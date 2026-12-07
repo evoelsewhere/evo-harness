@@ -19,8 +19,6 @@ mod branch_queries_compat_tests;
 mod branch_queries_tests;
 pub mod context;
 pub(crate) mod diagnostics;
-#[cfg(feature = "experimental-native-store")]
-pub mod experimental_native;
 pub mod jsonl;
 pub mod memory;
 pub(crate) mod message_preview;

@@ -13,10 +13,6 @@ readme = "README.md"
 keywords = ["agent", "llm", "ai", "claude", "harness"]
 categories = ["api-bindings", "asynchronous", "artificial-intelligence"]
 
-[features]
-# Explicit construction only; no CLI/Web routing or migration.
-experimental-native-store = ["rusqlite/hooks"]
-
 [dependencies]
 evo-ai = { workspace = true }
 evo-agent = { workspace = true }

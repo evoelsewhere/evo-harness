@@ -49,7 +49,6 @@ pub mod memory_index;
 pub mod mesh;
 pub mod models_dev;
 pub mod modes;
-pub mod native_store;
 pub mod office;
 pub mod packages;
 pub mod plugin_ai;

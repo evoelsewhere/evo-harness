@@ -191,8 +191,6 @@ pub struct Args {
     /// commands, set by the desktop (`approval.rs`). Absent: `ask` for the RPC
     /// host, `auto` for `text` and `json`.
     pub approval_mode: Option<String>,
-    /// Reserved even in feature-off builds; fresh explicit print sessions only.
-    pub experimental_native_store: Option<PathBuf>,
     pub no_session: bool,
     pub name: Option<String>,
 
@@ -556,17 +554,6 @@ pub fn parse_args(args: &[String]) -> Args {
                     result.prompt_template.push(PathBuf::from(v));
                 }
             }
-            "--experimental-native-store" => {
-                if let Some(value) = take_value(&mut result, &flag_key) {
-                    if result.experimental_native_store.is_some() {
-                        result
-                            .errors
-                            .push("--experimental-native-store may be supplied only once".into());
-                    } else {
-                        result.experimental_native_store = Some(PathBuf::from(value));
-                    }
-                }
-            }
             "--session-dir" => {
                 if let Some(v) = take_value(&mut result, "--session-dir") {
                     result.session_dir = Some(PathBuf::from(v));
@@ -690,9 +677,6 @@ pub fn parse_args(args: &[String]) -> Args {
     // `--print` + `--mode json`: `--print` implies non-interactive, but
     // `--mode json` selects the JSON event stream. The TS `resolveAppMode`
     // treats `mode === "json"` as its own non-interactive mode; we follow that.
-    if let Err(error) = crate::native_store::validate(&result) {
-        result.errors.push(error);
-    }
     result
 }
 
@@ -781,8 +765,6 @@ pub fn print_help() {
   --session <id|path>            Use a specific session (partial UUID or file)
   --session-dir <dir>            Directory for session storage
   --session-db <file>            Keep the session in an evo SQLite transcript file
-  --experimental-native-store <dir>
-                                Fresh --print text/json only; requires experimental-native-store build feature
   --no-session                   Ephemeral mode (do not persist the session)
   --name, -n <name>              Set the session display name
   --tools, -t <list>             Comma-separated allowlist of tool names to enable

@@ -61,7 +61,6 @@ pub fn outcome_exit_code(outcome: &HarnessRunOutcome) -> i32 {
 /// return the exit code. Mirrors TS `runPrintMode` (text).
 pub async fn print(
     harness: &AgentHarness,
-    args: &Args,
     initial: Option<String>,
     extra_messages: &[String],
     initial_images: Vec<ImageContent>,
@@ -69,7 +68,6 @@ pub async fn print(
     let lane: Arc<dyn AgentLane> = harness.lane("main");
 
     let mut last_exit = 0;
-    let mut persistence_failed = false;
     let mut last_msg: Option<AssistantMessage> = None;
 
     // The initial prompt (and its `@file` attachments) go in one user message;
@@ -94,7 +92,6 @@ pub async fn print(
         // stderr. Silence here is what let a conversation stop being saved while
         // the run looked fine.
         for failure in lane.take_write_failures() {
-            persistence_failed |= args.experimental_native_store.is_some();
             eprintln!(
                 "session not saved: could not persist {} ({})",
                 failure.what, failure.message
@@ -164,11 +161,7 @@ pub async fn print(
         }
     }
 
-    if persistence_failed {
-        1
-    } else {
-        last_exit
-    }
+    last_exit
 }
 
 /// `json` mode: emit each harness event as a JSON line on stdout, run the
@@ -176,7 +169,6 @@ pub async fn print(
 /// text. Mirrors TS `runPrintMode` (`mode === "json"`) streaming every event.
 pub async fn json(
     harness: &AgentHarness,
-    args: &Args,
     initial: Option<String>,
     extra_messages: &[String],
     initial_images: Vec<ImageContent>,
@@ -229,7 +221,6 @@ pub async fn json(
     }
 
     let mut last_exit = 0;
-    let mut persistence_failed = false;
     let mut final_outcome: Option<HarnessRunOutcome> = None;
 
     let mut images = initial_images;
@@ -256,30 +247,10 @@ pub async fn json(
                     "error": e.to_string(),
                 });
                 println!("{line}");
-                if args.experimental_native_store.is_some() {
-                    for failure in lane.take_write_failures() {
-                        persistence_failed = true;
-                        println!(
-                            "{}",
-                            serde_json::json!({"type":"error","kind":"session_write_failed","error":failure.message,"what":failure.what})
-                        );
-                    }
-                    last_exit = 1;
-                    break;
-                }
                 if let Some(task) = agent_event_task {
                     task.abort();
                 }
                 return 1;
-            }
-        }
-        if args.experimental_native_store.is_some() {
-            for failure in lane.take_write_failures() {
-                persistence_failed = true;
-                println!(
-                    "{}",
-                    serde_json::json!({"type":"error","kind":"session_write_failed","error":failure.message,"what":failure.what})
-                );
             }
         }
     }
@@ -300,15 +271,11 @@ pub async fn json(
         None if last_exit != 0 => ("failed", None),
         None => ("idle", None),
     };
-    let mut result_line = serde_json::json!({
+    let result_line = serde_json::json!({
         "type": "result",
-        "outcome": if persistence_failed{"failed"}else{outcome_str},
+        "outcome": outcome_str,
         "finalText": final_text,
     });
-    if persistence_failed {
-        result_line["persistenceFailed"] = true.into();
-        last_exit = 1;
-    }
     println!("{result_line}");
     if let Some(task) = agent_event_task {
         task.abort();
@@ -4474,9 +4441,6 @@ mod checkpoints_tests;
 #[cfg(test)]
 #[path = "rpc/native_dispatch_tests.rs"]
 mod native_dispatch_tests;
-#[cfg(all(test, feature = "experimental-native-store"))]
-#[path = "modes/native_persistence_tests.rs"]
-mod native_persistence_tests;
 #[cfg(test)]
 #[path = "modes/run_guard_tests.rs"]
 mod run_guard_tests;

@@ -350,17 +350,3 @@ async fn sqlite_repo_contract() {
     repo_contract(repo).await;
     dir.close().unwrap();
 }
-
-#[cfg(feature = "experimental-native-store")]
-#[tokio::test]
-async fn experimental_native_repo_contract() {
-    let dir = tempfile::tempdir().unwrap();
-    let repo = super::experimental_native::ExperimentalNativeRepo::with_clock(
-        dir.path().to_owned(),
-        Arc::new(FakeClock::new()),
-    )
-    .await
-    .unwrap();
-    repo_contract(repo).await;
-    dir.close().unwrap();
-}

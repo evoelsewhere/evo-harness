@@ -360,32 +360,3 @@ async fn memory_and_sqlite_keep_ancestry_and_ordinary_metadata_semantics() {
         }
     }
 }
-#[cfg(feature = "experimental-native-store")]
-#[tokio::test]
-async fn experimental_native_poisoned_bodies_preserve_metadata_ancestry() {
-    use evo_harness::session::experimental_native::ExperimentalNativeRepo;
-    for lca in ["common-chunk-1", "common-commit"] {
-        let temp = tempfile::tempdir().unwrap();
-        let repo = ExperimentalNativeRepo::with_clock(temp.path().into(), Arc::new(FixedClock))
-            .await
-            .unwrap();
-        let storage = repo
-            .create(&SessionCreateOptions {
-                id: Some("branch-body".into()),
-                ..Default::default()
-            })
-            .await
-            .unwrap();
-        let s = Session::new(Arc::new(storage), None);
-        fixture(&s, lca).await;
-        s.drain().await;
-        // Body digests remain pinned, metadata and its digest remain intact.
-        let conn = rusqlite::Connection::open(temp.path().join("branch-body.evonative")).unwrap();
-        let changed = conn.execute("UPDATE facts SET body=replace(body,'xxxxxxxx','POISONED') WHERE id IN ('common-chunk-0','common-chunk-1','common-chunk-2','common-commit','old-chunk-0','old-chunk-1','old-commit','target-chunk','target-commit')", []).unwrap();
-        assert_eq!(changed, 9);
-        drop(conn);
-        assert_summary(&s, lca).await;
-        assert!(s.get_entry(lca).await.is_err());
-        assert!(s.find_entries(&EntryQuery::default()).await.is_err());
-    }
-}
