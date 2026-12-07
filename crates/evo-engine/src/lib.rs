@@ -2,7 +2,7 @@
 //!
 //! Everything a front end needs to run an agent session without a terminal:
 //! argument/option model ([`args`]), provider and model resolution
-//! ([`provider`], [`config`], [`model_registry`]), credentials and OAuth
+//! ([`provider`], [`config`]), credentials and OAuth
 //! ([`auth`], [`credentials`]), settings ([`settings`]), project resources and
 //! extension packages ([`resource_dirs`], [`resource_selection`],
 //! [`resource_management`], [`packages`], [`install`]), harness construction and
@@ -17,7 +17,6 @@
 //! Resources load from `.evo/` and `~/.evo/agent/`; extensions are Rust
 //! `cdylib` plugins.
 
-pub mod agent_session;
 /// The on-device application database (see the `evo-store` crate).
 pub use evo_store as app_db;
 pub mod agents;
@@ -36,9 +35,7 @@ pub mod context_breakdown;
 pub mod credentials;
 pub mod customize;
 pub mod dev_extension;
-pub mod experimental;
 pub mod export;
-pub mod extension_api;
 pub mod extensions_actions;
 pub mod fs_watch;
 pub mod hooks;
@@ -50,7 +47,6 @@ pub mod mates;
 pub mod memory;
 pub mod memory_index;
 pub mod mesh;
-pub mod model_registry;
 pub mod models_dev;
 pub mod modes;
 pub mod native_store;
@@ -78,11 +74,9 @@ pub mod session_roles;
 pub mod settings;
 pub mod side_questions;
 pub mod skill_runtime;
-pub mod source_info;
 pub mod startup_diagnostics;
 pub mod timings;
 pub mod tools;
-pub mod trust;
 pub mod ui_blocks;
 pub mod usage_log;
 pub mod worktrees;

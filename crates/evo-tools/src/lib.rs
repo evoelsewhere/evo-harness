@@ -25,11 +25,6 @@ pub mod sandbox;
 pub mod shell_output;
 pub mod truncate;
 
-pub mod utils {
-    pub mod git;
-    pub mod open_browser;
-}
-
 pub mod tools;
 pub use tools::{
     create_bash_tool, create_edit_tool, create_find_tool, create_grep_tool, create_ls_tool,
