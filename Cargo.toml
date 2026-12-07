@@ -18,7 +18,6 @@ homepage = "https://github.com/evoelsewhere/evo-harness"
 # Internal crates
 evo-agent = { path = "crates/evo-agent", version = "0.1.0" }
 evo-ai = { path = "crates/evo-ai", version = "0.1.0" }
-evo-durable = { path = "crates/evo-durable", version = "0.1.0" }
 evo-engine = { path = "crates/evo-engine", version = "0.1.0" }
 evo-extensions = { path = "crates/evo-extensions", version = "0.1.0" }
 evo-harness = { path = "crates/evo-harness", version = "0.1.0" }

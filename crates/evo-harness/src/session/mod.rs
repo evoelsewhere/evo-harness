@@ -22,6 +22,7 @@ pub(crate) mod diagnostics;
 pub mod jsonl;
 pub mod memory;
 pub(crate) mod progress;
+pub(crate) mod progress_state;
 pub mod reducer;
 pub mod session;
 pub mod sqlite;

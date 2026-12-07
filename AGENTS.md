@@ -18,7 +18,6 @@ crates/                 Rust workspace (one version, released together)
   evo-agent             provider-agnostic agent loop, AgentTool, events, hooks, queues
   evo-tools             built-in tools (read/write/edit/bash/grep/find/ls/powershell) over ExecutionEnv; sandbox
   evo-harness           durable session tree, JSONL persistence, compaction, crash recovery
-  evo-durable           checkpoint/recovery primitives used by evo-harness
   evo-runtime           model catalogs (models.dev), credentials, model/thinking selection
   evo-engine            the application engine and RPC server (bin: evo-engine)
   evo-protocol          wire contract between engine and clients

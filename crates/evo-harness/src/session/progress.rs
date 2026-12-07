@@ -1,9 +1,9 @@
 //! Host adapter for the backend-independent active-progress checkpoint reducer.
 use super::types::{AssistantFrameOp, AssistantFrameRecord};
-use evo_durable::progress::{ProgressOp, ProgressRecord};
+use crate::session::progress_state::{ProgressOp, ProgressRecord};
 
-pub(crate) use evo_durable::progress::CompletedProgressRuns;
-pub(crate) type ProgressState = evo_durable::progress::ProgressState<AssistantFrameRecord>;
+pub(crate) use crate::session::progress_state::CompletedProgressRuns;
+pub(crate) type ProgressState = crate::session::progress_state::ProgressState<AssistantFrameRecord>;
 
 impl ProgressRecord for AssistantFrameRecord {
     fn id(&self) -> &str {
@@ -38,9 +38,9 @@ impl ProgressRecord for AssistantFrameRecord {
     }
 }
 
-impl From<evo_durable::progress::ProgressError> for crate::error::SessionError {
-    fn from(error: evo_durable::progress::ProgressError) -> Self {
-        use evo_durable::progress::ProgressError;
+impl From<crate::session::progress_state::ProgressError> for crate::error::SessionError {
+    fn from(error: crate::session::progress_state::ProgressError) -> Self {
+        use crate::session::progress_state::ProgressError;
         match error {
             ProgressError::InvalidPayload(message) => Self::invalid_payload(message),
             ProgressError::InvalidCheckpoint(message) => Self::invalid_entry(message),
@@ -53,7 +53,7 @@ impl From<evo_durable::progress::ProgressError> for crate::error::SessionError {
 mod tests {
     use super::*;
     use crate::error::{SessionError, SessionErrorCode};
-    use evo_durable::progress::ProgressError;
+    use crate::session::progress_state::ProgressError;
     use serde_json::json;
 
     #[test]

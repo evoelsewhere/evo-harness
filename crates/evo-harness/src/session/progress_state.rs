@@ -1,4 +1,6 @@
-//! Active progress checkpoint projection. Publication remains the caller's job.
+//! Active progress checkpoint projection: validates batches, stamps sequences
+//! and projects stream/run retirement over opaque records. Publication, append
+//! acknowledgement and terminal proof stay with the session backend.
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 

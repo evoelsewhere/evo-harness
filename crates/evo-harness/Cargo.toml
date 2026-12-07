@@ -17,7 +17,6 @@ categories = ["api-bindings", "asynchronous", "artificial-intelligence"]
 evo-ai = { workspace = true }
 evo-agent = { workspace = true }
 evo-tools = { workspace = true }
-evo-durable = { workspace = true }
 tokio = { workspace = true }
 tokio-util = { workspace = true }
 async-trait = { workspace = true }

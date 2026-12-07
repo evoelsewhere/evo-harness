@@ -274,7 +274,7 @@ CLI or TUI front end ([ADR 0001](decisions/0001-desktop-app-is-the-only-front-en
               │                                          │        evo-plugins, evo-worktrees, evo-customize
  protocol   evo-protocol ──► evo-mesh (wire)             │ never links evo-engine
               │
- runtime    evo-harness ──► evo-durable     evo-runtime     evo-extensions ──► evo-plugin-sdk
+ runtime    evo-harness                     evo-runtime     evo-extensions ──► evo-plugin-sdk
               │                                │
  agent      evo-tools ──► evo-worktrees        │
               │                                │
@@ -291,10 +291,9 @@ CLI or TUI front end ([ADR 0001](decisions/0001-desktop-app-is-the-only-front-en
 | `evo-agent` | The provider-agnostic agent loop, `AgentTool`, events, hooks, steering/follow-up queues |
 | `evo-tools` | Built-in tools over `ExecutionEnv` (real FS, in-memory, remote), the sandbox |
 | `evo-harness` | Durable session tree, JSONL/SQLite persistence, compaction, crash recovery |
-| `evo-durable` | Checkpoint/recovery primitives for the harness |
 | `evo-runtime` | models.dev catalog, provider-scoped credentials, model and thinking selection |
 | `evo-plugin-sdk` / `evo-extensions` | Stable `#[repr(C)]` plugin ABI / the host that loads `cdylib` plugins |
-| `evo-protocol` | Engine ↔ client wire contract (JSONL default, CBOR frames optional) |
+| `evo-protocol` | Engine ↔ client wire contract (JSONL) |
 | `evo-mesh` | Session mesh wire types and the hub that routes mail between sessions |
 | `evo-evals` | Dev-only (`publish = false`): the harness's eval suite — scenarios on the engine's real code with a scripted model, golden channel replay, case sets, an opt-in live tier ([learning layers](../features/learning-layers/spec.md)) |
 | `evo-store` | `evo.db`: schema, migrations, chats and their memory flags, chat search (also ranked, for agents), chat summaries, the journal of every memory and learned-skill change (by the agent, the person, indexing, the tidy-up, the dream, a review or a retro) and the learning layers' state and suggestions, logs, mail, settings, usage and cost history; the transcript files' location, identity and life cycle, and reading one as messages |
