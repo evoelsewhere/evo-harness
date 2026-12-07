@@ -861,31 +861,17 @@ dependencies = [
 ]
 
 [[package]]
-name = "eventsource-stream"
-version = "0.2.3"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "74fef4569247a5f429d9156b9d0a2599914385dd189c539334c625d8099d90ab"
-dependencies = [
- "futures-core",
- "nom",
- "pin-project-lite",
-]
-
-[[package]]
 name = "evo-agent"
 version = "0.1.0"
 dependencies = [
  "async-trait",
  "evo-ai",
- "evo-telemetry",
  "futures",
- "schemars",
  "serde",
  "serde_json",
  "thiserror 2.0.21",
  "tokio",
  "tokio-util",
- "tracing",
 ]
 
 [[package]]
@@ -895,8 +881,6 @@ dependencies = [
  "async-trait",
  "base64 0.23.1",
  "bytes",
- "eventsource-stream",
- "evo-telemetry",
  "futures",
  "jsonschema",
  "regex",
@@ -906,11 +890,8 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2 0.10.9",
- "thiserror 2.0.21",
  "tokio",
  "tokio-util",
- "tracing",
- "uuid",
 ]
 
 [[package]]
@@ -967,16 +948,13 @@ dependencies = [
  "evo-protocol",
  "evo-runtime",
  "evo-store",
- "evo-telemetry",
  "evo-tools",
  "evo-web",
  "evo-worktrees",
  "flate2",
  "fs2",
  "futures",
- "globset",
  "include_dir",
- "indexmap",
  "notify",
  "percent-encoding",
  "png",
@@ -1048,11 +1026,9 @@ dependencies = [
  "evo-agent",
  "evo-ai",
  "evo-durable",
- "evo-telemetry",
  "evo-tools",
  "futures",
  "rusqlite",
- "schemars",
  "serde",
  "serde_json",
  "sha2 0.10.9",
@@ -1199,16 +1175,6 @@ dependencies = [
  "sha2 0.10.9",
  "tempfile",
  "thiserror 2.0.21",
-]
-
-[[package]]
-name = "evo-telemetry"
-version = "0.1.0"
-dependencies = [
- "async-trait",
- "serde",
- "serde_json",
- "tokio",
 ]
 
 [[package]]
@@ -2402,12 +2368,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "6877bb514081ee2a7ff5ef9de3281f14a4dd4bceac4c09388074a6b5df8a139a"
 
 [[package]]
-name = "minimal-lexical"
-version = "0.2.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "68354c5c6bd36d73ff3feceb05efa59b6acb7626617f4962be322a825e61f79a"
-
-[[package]]
 name = "miniz_oxide"
 version = "0.8.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2484,16 +2444,6 @@ dependencies = [
  "cfg-if",
  "cfg_aliases",
  "libc",
-]
-
-[[package]]
-name = "nom"
-version = "7.1.3"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d273983c5a657a70a3e8f2a01329822f3b8c8172b73826411a55751e404a0a4a"
-dependencies = [
- "memchr",
- "minimal-lexical",
 ]
 
 [[package]]

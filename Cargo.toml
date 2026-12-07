@@ -26,7 +26,6 @@ evo-plugin-sdk = { path = "crates/evo-plugin-sdk", version = "0.1.0" }
 evo-protocol = { path = "crates/evo-protocol", version = "0.1.0" }
 evo-runtime = { path = "crates/evo-runtime", version = "0.1.0" }
 evo-store = { path = "crates/evo-store", version = "0.1.0" }
-evo-telemetry = { path = "crates/evo-telemetry", version = "0.1.0" }
 evo-tools = { path = "crates/evo-tools", version = "0.1.0" }
 evo-worktrees = { path = "crates/evo-worktrees", version = "0.1.0" }
 evo-mesh = { path = "crates/evo-mesh", version = "0.1.0" }
@@ -42,7 +41,6 @@ base64 = "0.23"
 bytes = "1"
 ciborium = "0.2"
 dirs = "7"
-eventsource-stream = "0.2"
 fs2 = "0.4"
 futures = "0.3"
 globset = "0.4"

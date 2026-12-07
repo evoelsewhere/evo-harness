@@ -281,7 +281,7 @@ CLI or TUI front end ([ADR 0001](decisions/0001-desktop-app-is-the-only-front-en
               │                                │
  llm        evo-ai ◄───────────────────────────┘
               │
- leaf       evo-telemetry   evo-store  evo-hooks  evo-lsp  evo-web  evo-mcp  evo-plugins  evo-office  evo-codegraph  evo-customize
+ leaf       evo-store  evo-hooks  evo-lsp  evo-web  evo-mcp  evo-plugins  evo-office  evo-codegraph  evo-customize
 ```
 
 | Crate | Responsibility |
@@ -306,7 +306,6 @@ CLI or TUI front end ([ADR 0001](decisions/0001-desktop-app-is-the-only-front-en
 | `evo-web` | Guarded page fetching as Markdown, web search |
 | `evo-office` | Office documents: the native preview renderer (DOCX/PPTX/XLSX → script-free HTML, package preflight, cache, inspection; [ADR 0009](decisions/0009-native-office-preview-renderer.md)), document versions, and the optional pinned LibreOffice runtime (verified install, headless Office to PDF conversion) |
 | `evo-worktrees` | Managed Git worktrees for subagents and nested sessions |
-| `evo-telemetry` | Span/event contracts with a no-op default |
 | `evo-engine` | Composes everything into the headless application and its RPC server; embeds QuickJS (`rquickjs`, no standard modules) for the code tool `run_code` ([ADR 0025](decisions/0025-model-written-code-runs-in-an-embedded-interpreter.md)) |
 | `evo-bridge-host` | Native messaging host for Evo Webbridge: frames between the browser's stdio and the shell's pipe; depends on no other Evo crate |
 
@@ -599,8 +598,6 @@ Details: [app database spec](../features/app-database/spec.md).
   announces questions and the ends of runs in chats no focused window shows,
   once for the whole app, with titles only (`supervisor/notices.rs`); bell
   entries made with no window open are kept until a window opens.
-- **Telemetry.** `evo-telemetry` contracts with a no-op default; nothing leaves
-  the device unless a real context is configured.
 - **Testing.** Library crates test against `faux` providers and in-memory
   environments; engine tests drive RPC; the desktop is verified by type-check,
   build and driving the real app (no mocked engine).

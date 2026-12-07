@@ -13,7 +13,6 @@ publish = false
 
 [dependencies]
 evo-protocol = { workspace = true }
-evo-telemetry = { workspace = true }
 evo-ai = { workspace = true, features = ["providers"] }
 evo-runtime = { workspace = true }
 evo-agent = { workspace = true }
@@ -33,11 +32,9 @@ tokio-util = { workspace = true }
 async-trait = { workspace = true }
 futures = { workspace = true }
 fs2 = { workspace = true }
-globset = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 semver = { workspace = true }
-indexmap = { workspace = true }
 schemars = { workspace = true }
 thiserror = { workspace = true }
 tracing = { workspace = true }
