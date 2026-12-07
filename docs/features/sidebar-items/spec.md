@@ -2,7 +2,7 @@
 
 | | |
 | --- | --- |
-| Status | In progress |
+| Status | Implemented |
 | Area | desktop UI |
 | Created | 2026-11-11 |
 | Updated | 2026-11-11 |

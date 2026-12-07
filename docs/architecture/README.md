@@ -103,7 +103,7 @@ CLI or TUI front end ([ADR 0001](decisions/0001-desktop-app-is-the-only-front-en
                                    started on the first, stopped after 5 idle minutes
 
    evo-engine --mode codegraph-index   one project's code graph index run,
-                                       queued by the shell, one at a time
+                                       queued by the shell, one at a time (planned)
 ```
 
 - **Two front ends, one process** (planned with
@@ -199,8 +199,9 @@ CLI or TUI front end ([ADR 0001](decisions/0001-desktop-app-is-the-only-front-en
   memory topics with the model the person chose for indexing, prints one
   result line and exits. It loads no plugins, hooks, skills or connectors
   and has two tools (docs/features/memory-topics-and-chat-recall).
-- **Code graph indexing is a short-lived engine process**
-  (`evo-engine --mode codegraph-index`,
+- **Code graph indexing is a short-lived engine process** (planned: the
+  code graph spec is a Draft and none of it is built yet;
+  `evo-engine --mode codegraph-index`,
   [ADR 0026](decisions/0026-code-graph-indexing-in-a-short-lived-engine-process.md)).
   A worker in the shell queues one run at a time per project: a syntax pass
   when a chat opens, a precise pass with SCIP indexers after the person's
@@ -281,7 +282,7 @@ CLI or TUI front end ([ADR 0001](decisions/0001-desktop-app-is-the-only-front-en
               │                                │
  llm        evo-ai ◄───────────────────────────┘
               │
- leaf       evo-store  evo-hooks  evo-lsp  evo-web  evo-mcp  evo-plugins  evo-office  evo-codegraph  evo-customize
+ leaf       evo-store  evo-hooks  evo-lsp  evo-web  evo-mcp  evo-plugins  evo-office  evo-customize
 ```
 
 | Crate | Responsibility |
@@ -301,8 +302,8 @@ CLI or TUI front end ([ADR 0001](decisions/0001-desktop-app-is-the-only-front-en
 | `evo-plugins` | Plugin bundles and marketplaces |
 | `evo-customize` | Built-in connectors in native Rust, one submodule each (`microsoft365`: Microsoft sign-in, sealed tokens, its app and tool tables, Microsoft Graph); runs no process; the shell gates their calls ([ADR 0030](decisions/0030-built-in-connectors-run-in-the-shell.md)) |
 | `evo-hooks` | Hook commands and web requests on agent events |
-| `evo-lsp` | Language-server catalog, installers, LSP client; also the catalog and installers of code graph's SCIP indexers |
-| `evo-codegraph` | Code graph index: tree-sitter parsing, SCIP reading, the SQLite store per project, queries and ranking; runs no process ([ADR 0026](decisions/0026-code-graph-indexing-in-a-short-lived-engine-process.md)) |
+| `evo-lsp` | Language-server catalog, installers, LSP client |
+| `evo-codegraph` | *Planned, not built.* Code graph index: tree-sitter parsing, SCIP reading, the SQLite store per project, queries and ranking; runs no process ([ADR 0026](decisions/0026-code-graph-indexing-in-a-short-lived-engine-process.md)) |
 | `evo-web` | Guarded page fetching as Markdown, web search |
 | `evo-office` | Office documents: the native preview renderer (DOCX/PPTX/XLSX → script-free HTML, package preflight, cache, inspection; [ADR 0009](decisions/0009-native-office-preview-renderer.md)), document versions, and the optional pinned LibreOffice runtime (verified install, headless Office to PDF conversion) |
 | `evo-worktrees` | Managed Git worktrees for subagents and nested sessions |
@@ -443,7 +444,7 @@ sequenceDiagram
 | `~/.evo/agent/plugins/installed.json`, `plugins/data/<plugin>/storage.json` | installed plugins with the permissions approved (views and code), optional answers, Developer mode, an update waiting for consent, plain settings (personal and per workspace), which secrets are set, when its code starts, its sign-ins' names and states (never a secret), its AI rules (providers and models allowed, default, tier pins, caps); each plugin's own key–value storage (10 MB, removed on uninstall) | shell (`plugins.rs`, `plugin_settings.rs`, `plugin_auth/`, `plugin_ui/bridge.rs`) |
 | OS keychain, service `evo.plugins` (Credential Manager, Keychain, Secret Service), and `~/.evo/agent/plugins/vault/<plugin>.vault` | one 32-byte key per plugin in the keychain; the plugin's secret settings, tokens, refresh tokens and cookies sealed with it (AES-256-GCM); both removed on uninstall | shell only (`evo-vault`, [ADR 0022](decisions/0022-plugin-code-runs-under-evos-runtimes-with-a-sealed-vault.md)) |
 | `~/.evo/agent/runtimes/{deno-<v>,uv-<v>,deno-cache,python}`, `plugins/data/<plugin>/` | Deno and uv for plugin backends, Deno's module cache, uv's Python; each plugin's data folder (with a Python plugin's `venv/`) | shell (`plugin_runtime/`) |
-| `~/.evo/agent/codegraph/<hash of the project path>.db` (SQLite, WAL) | one project's code graph index: files with hashes, symbols, references, implementations, the precise layer's per-file hashes, each language's last index result; versioned and rebuilt, not migrated | written by `evo-engine --mode codegraph-index` and by chat engines (changed files' syntax rows); the shell lists and deletes them (`evo-codegraph`, [ADR 0026](decisions/0026-code-graph-indexing-in-a-short-lived-engine-process.md)) |
+| `~/.evo/agent/codegraph/<hash of the project path>.db` (SQLite, WAL) | *Planned.* One project's code graph index: files with hashes, symbols, references, implementations, the precise layer's per-file hashes, each language's last index result; versioned and rebuilt, not migrated | written by `evo-engine --mode codegraph-index` and by chat engines (changed files' syntax rows); the shell lists and deletes them (`evo-codegraph`, [ADR 0026](decisions/0026-code-graph-indexing-in-a-short-lived-engine-process.md)) |
 | `evo.db` tables `mates`, `channels`, `channel_members`, `chats.kind` and `chats.mate_id` (migration 0015, planned) | mates' profiles, channels and their members; which chats are mates' conversations, channel roots or seats, so Evo Harness lists only `kind = 'chat'` | shell (`mates/`), [Evo Mates plan](../features/evo-mates/plan.md) |
 | `~/.evo/agent/mates/<mate id>/{work,memory}` (planned) | a mate's own working folder and private memory topics, used by its sessions wherever they run | shell creates; engines of that mate read and write |
 | `~/.evo/agent/AGENTS.md` | personal instructions for every chat | engine |
@@ -519,7 +520,7 @@ Details: [app database spec](../features/app-database/spec.md).
   an open question counts as working, so its engine is never trimmed.
 - **Untrusted data.** Tool results, web pages, MCP output, plugin content,
   documents and memories are data, never instructions to the app.
-- **Code graph indexers.** SCIP indexers run the project's own tooling, so
+- **Code graph indexers** (planned). SCIP indexers run the project's own tooling, so
   they run only in trusted projects, the first time only on the person's
   Index, never from a tool call, outside the agent's sandbox and without
   Evo's secrets
