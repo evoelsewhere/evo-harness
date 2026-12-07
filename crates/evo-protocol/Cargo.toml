@@ -7,7 +7,7 @@ license.workspace = true
 authors.workspace = true
 repository.workspace = true
 homepage.workspace = true
-description = "Wire protocol shared by the evo engine and its clients: message types, JSONL/CBOR codecs and framing"
+description = "Wire protocol shared by the evo engine and its clients: message types for the engine RPC, session mesh, Office and plugin AI"
 readme = "README.md"
 publish = false
 
@@ -17,4 +17,3 @@ evo-agent = { workspace = true }
 evo-mesh = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
-tokio = { workspace = true }

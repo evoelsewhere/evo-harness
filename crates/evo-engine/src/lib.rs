@@ -90,7 +90,7 @@ pub mod worktrees;
 /// The wire contract, re-exported under the module name the engine has always
 /// used for it.
 pub mod remote {
-    pub use evo_protocol::{cbor, client, codec, framing, mesh, message_accumulator, protocol};
+    pub use evo_protocol::{mesh, protocol};
 }
 
 /// Engine version. Aliases [`evo_plugin_sdk::HOST_VERSION`] so the version a

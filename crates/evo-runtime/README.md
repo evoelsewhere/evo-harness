@@ -8,6 +8,3 @@ or dynamic-library loader is required.
 Use `RuntimeConfig::resolve` with a `ModelRequest`, `ProviderRegistry` and
 `ValueSource`. The returned providers implement `evo_ai::Provider` and can be
 registered with an Agent or Harness. Public catalogs omit private request headers.
-
-See `examples/embedded.rs` and `docs/architecture/reusable-runtime.md` in the
-repository for the migration boundary and storage adapters.

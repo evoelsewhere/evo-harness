@@ -13,7 +13,7 @@ pub mod thinking;
 pub mod values;
 
 pub use provider::{ResolveError, ResolvedModel, RuntimeFactories as ProviderRegistry};
-pub use runtime::{ModelIdentity, ModelSelection, Runtime, RuntimeSnapshot};
+pub use runtime::{ModelIdentity, ModelSelection};
 pub use values::ValueSource;
 
 /// Provider metadata supplied by the host's existing extension registry.

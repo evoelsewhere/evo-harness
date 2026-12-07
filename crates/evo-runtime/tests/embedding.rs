@@ -2,8 +2,7 @@ use evo_ai::{Api, AssistantMessageEventStream, Context, Model, Provider, SimpleS
 use evo_runtime::{
     config::{AuthStore, Credential},
     credentials::{AuthStatus, CredentialSource},
-    ModelRequest, ProviderDeclaration, ProviderRegistry, ResolveError, Runtime, RuntimeConfig,
-    ValueSource,
+    ModelRequest, ProviderDeclaration, ProviderRegistry, ResolveError, RuntimeConfig, ValueSource,
 };
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
@@ -78,53 +77,6 @@ fn request() -> ModelRequest<'static> {
         model: Some("same"),
         ..Default::default()
     }
-}
-
-#[tokio::test]
-async fn hosts_are_isolated_and_old_bindings_survive_failed_and_successful_reload() {
-    let calls = Arc::new(Calls::default());
-    let providers = registry(calls.clone(), Api::OpenaiCompletions);
-    let config = RuntimeConfig::default();
-    let first = BTreeMap::from([("ACCOUNT_KEY".into(), "first-secret".into())]);
-    let second = BTreeMap::from([("ACCOUNT_KEY".into(), "second-secret".into())]);
-    let mut runtime = Runtime::new(&config, &providers, &first, &request()).unwrap();
-    let old = runtime.current();
-    let mut changes = runtime.subscribe();
-    let snapshot = runtime.snapshot();
-    assert!(runtime
-        .reload(
-            &config,
-            &providers,
-            &BTreeMap::<String, String>::new(),
-            &request()
-        )
-        .is_err());
-    assert!(Arc::ptr_eq(&snapshot, &runtime.snapshot()));
-    assert!(!changes.has_changed().unwrap());
-    runtime
-        .reload(&config, &providers, &second, &request())
-        .unwrap();
-    assert!(changes.has_changed().unwrap());
-    assert_eq!(changes.borrow_and_update().revision, 1);
-    for active in [old, runtime.current()] {
-        assert!(active.model.headers.is_none());
-        active
-            .provider
-            .stream_simple(
-                &active.model,
-                &Context::new(vec![]),
-                &SimpleStreamOptions::default(),
-            )
-            .await
-            .result()
-            .await
-            .unwrap();
-    }
-    let calls = calls.0.lock().unwrap();
-    assert_eq!(calls[0].1.api_key.as_deref(), Some("first-secret"));
-    assert_eq!(calls[1].1.api_key.as_deref(), Some("second-secret"));
-    let serialized = serde_json::to_string(&*runtime.snapshot()).unwrap();
-    assert!(!serialized.contains("first-secret") && !serialized.contains("second-secret"));
 }
 
 struct FixedTime;
@@ -344,13 +296,7 @@ async fn url_credentials_stay_private_while_requests_keep_the_original_endpoint(
     let mut selected = request();
     let endpoint = "https://private-user:private-password@host.example/v1?token=private-query#private-fragment";
     selected.base_url = Some(endpoint);
-    let runtime = Runtime::new(&config, &providers, &values, &selected).unwrap();
-    let public = serde_json::to_string(&runtime.snapshot()).unwrap();
-    assert!(
-        !public.contains("private-"),
-        "URL credentials must not be published"
-    );
-    let current = runtime.current();
+    let current = config.resolve(&selected, &providers, &values).unwrap();
     assert_eq!(current.model.base_url, "https://host.example/v1");
     current
         .provider

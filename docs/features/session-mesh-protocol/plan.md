@@ -109,7 +109,7 @@ Three planes share one envelope: **control** (`cmd` → `res`),
 | desktop UI | `apps/desktop/src/engine/client.ts` | `EngineClient.mesh()` | FR-11 |
 | desktop UI | `apps/desktop/src/stores/engine-store.ts` | Subscribes at `summary`, renders subagents, wakes idle chats, cancels through the mesh, keeps chats with running subagents, hosts engines (`onReadyNested`), restarts died engines, hosts chats with mail at startup. Hosting, restarts, start-up hosting, keeping engines and wakes moved to the shell (`apps/desktop/src-tauri/src/supervisor.rs`, `supervisor/wakes.rs`): see the [shell-hosted engines plan](../shell-hosted-engines/plan.md) | FR-11, FR-13, FR-14, FR-21 – FR-24, FR-28 |
 | crate | `crates/evo-mesh/src/hub.rs` (`route_mail`), `crates/evo-engine/src/tools/mesh.rs`, `crates/evo-engine/src/mesh.rs` | Mail between nodes of different engines, built by [session roles](../session-roles-and-mail/plan.md) (section 3.3 and its as-built notes) | FR-32 |
-| crate (planned) | `crates/evo-protocol/src/client.rs`, `crates/evo-mesh` | Hub over TCP for `--connect` and remote engines | FR-33 |
+| crate (planned) | a new TCP client in `crates/evo-protocol`, `crates/evo-mesh` | Hub over TCP for `--connect` and remote engines | FR-33 |
 
 ### 3.3 Interfaces
 

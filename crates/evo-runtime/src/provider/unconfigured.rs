@@ -94,8 +94,6 @@ impl ResolvedModel {
                 RequestAuth::None,
                 None,
             )),
-            snapshot_catalog: Vec::new(),
-            snapshot_auth: BTreeMap::new(),
         }
     }
 

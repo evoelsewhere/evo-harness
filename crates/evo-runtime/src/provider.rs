@@ -62,8 +62,6 @@ pub struct ResolvedModel {
     pub compat_warnings: Vec<String>,
     /// Private state shared with the selected configured provider.
     execution: Arc<ExecutionBinding>,
-    pub(crate) snapshot_catalog: Vec<Model>,
-    pub(crate) snapshot_auth: BTreeMap<String, crate::credentials::AuthState>,
 }
 
 impl std::fmt::Debug for ResolvedModel {
@@ -648,54 +646,6 @@ pub(crate) fn resolve_with_factories(
         })
         .expect("selected model is bound")
         .clone();
-    let ids: std::collections::BTreeSet<_> = full_catalog
-        .iter()
-        .map(|model| model.provider.clone())
-        .chain(
-            factories
-                .manifests
-                .iter()
-                .map(|manifest| manifest.id.clone()),
-        )
-        .collect();
-    let mut snapshot_auth: BTreeMap<_, _> = ids
-        .into_iter()
-        .map(|id| {
-            let state = crate::credentials::state(
-                &id,
-                models_cfg.providers.get(&id),
-                auth_store,
-                factories
-                    .manifests
-                    .iter()
-                    .find(|manifest| manifest.id == id),
-                values,
-                refreshable(&id),
-                || {
-                    full_catalog
-                        .iter()
-                        .any(|model| model.provider == id && model_has_header_auth(model))
-                },
-            );
-            (id, state)
-        })
-        .collect();
-    if cli_api_key.is_some() {
-        snapshot_auth.insert(
-            model.provider.clone(),
-            crate::credentials::AuthState {
-                status: crate::credentials::AuthStatus::Ready,
-                source: crate::credentials::CredentialSource::Explicit,
-            },
-        );
-    }
-    let mut snapshot_catalog: Vec<_> = full_catalog.iter().map(binding::descriptor).collect();
-    snapshot_catalog.sort_by(|a, b| {
-        a.provider
-            .to_ascii_lowercase()
-            .cmp(&b.provider.to_ascii_lowercase())
-            .then_with(|| a.id.to_ascii_lowercase().cmp(&b.id.to_ascii_lowercase()))
-    });
     let resolved = ResolvedModel {
         provider,
         model,
@@ -705,8 +655,6 @@ pub(crate) fn resolve_with_factories(
         providers,
         compat_warnings,
         execution,
-        snapshot_catalog,
-        snapshot_auth,
     };
     debug_assert!(resolved
         .execution

@@ -1146,7 +1146,6 @@ dependencies = [
  "evo-mesh",
  "serde",
  "serde_json",
- "tokio",
 ]
 
 [[package]]

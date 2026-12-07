@@ -85,7 +85,7 @@ files: `evo-protocol/client.rs`, `evo-mesh`.
 
 Done when: a remote engine joins the mesh.
 
-- [ ] T23 [FR-33] Hub over TCP for `--connect` and remote engines — `crates/evo-protocol/src/client.rs`, `crates/evo-mesh` — check: a remote engine connects and its nodes are listed and routable
+- [ ] T23 [FR-33] Hub over TCP for `--connect` and remote engines — a new TCP client in `crates/evo-protocol`, `crates/evo-mesh` — check: a remote engine connects and its nodes are listed and routable
 
 ## 2. Verification
 
