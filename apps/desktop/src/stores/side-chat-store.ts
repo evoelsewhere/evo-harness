@@ -161,5 +161,4 @@ export const useSideChatStore = create<SideChatStore>((set, get) => {
   };
 });
 
-export const sideThreadOf = (chat: string | null) => (chat && useSideChatStore.getState().threads[chat]) || EMPTY;
 export { EMPTY as EMPTY_SIDE_THREAD };

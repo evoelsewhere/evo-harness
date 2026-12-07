@@ -32,9 +32,6 @@ export function presenceOf(mood: MateMood, paused = false): PresenceInfo {
   }
 }
 
-/** How a presence sorts when a list puts the most urgent first. */
-export const PRESENCE_RANK: Record<Presence, number> = { waiting: 0, error: 1, working: 2, queued: 3, paused: 4, idle: 5 };
-
 /** The words a screen reader says for a mark. */
 export function presenceLabel(presence: Presence): string | null {
   switch (presence) {

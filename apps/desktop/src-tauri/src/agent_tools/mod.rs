@@ -612,7 +612,6 @@ pub fn agent_window_chat(state: State<'_, AgentTools>, window: Window, chat: Opt
 /// The definitions of the tools the shell answers, for `configure_external_tools`:
 /// the registry's, plus (with a `chat`) the dynamic providers' for that chat
 /// (connector tools), the chat working in `folder` or else in its own folder.
-#[tauri::command]
 pub async fn agent_tools_definitions(app: AppHandle, chat: Option<String>, folder: Option<String>) -> Vec<Value> {
     // The past-chat tools follow **Search past chats** and the chat's memory
     // flags (chat_flags.rs).

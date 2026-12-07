@@ -59,7 +59,6 @@ export const isConflict = (error: unknown) => String(error).includes("conflict:"
 
 const SEP = /[\\/]/;
 export const fileName = (path: string) => path.split(SEP).filter(Boolean).pop() ?? path;
-export const parentDir = (path: string) => path.replace(/[\\/][^\\/]*[\\/]?$/, "") || path;
 
 /** `path` relative to `root` with forward slashes, or `path` itself when outside it. */
 export function relativePath(root: string, path: string): string {

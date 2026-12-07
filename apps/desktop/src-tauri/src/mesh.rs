@@ -404,18 +404,6 @@ pub(crate) async fn apply(app: &AppHandle, effects: Vec<Effect>) {
     }
 }
 
-/// Undelivered mail per chat, for the UI.
-#[tauri::command]
-pub fn mesh_pending(db: State<'_, Db>, chat: String) -> Result<usize, String> {
-    db.with(|conn| mail::pending_mail(conn, &chat)).map(|mail| mail.len())
-}
-
-/// The session tools' definitions, for a top-level chat's external tools.
-#[tauri::command]
-pub fn mesh_session_tools() -> Value {
-    evo_mesh::hub::session_tools()
-}
-
 /// Start a nested session of `parent` (a proposal card's Start): returns its
 /// id. With `proposal_id` the proposal starts once: a second call returns the
 /// same session, and the parent's agent gets a queued note with the id.

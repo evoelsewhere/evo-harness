@@ -1,5 +1,5 @@
 //! Downloads started by pages (agent browser, FR-16). The shell decides where
-//! a download goes — the folder set with `browser_download_config`, or
+//! a download goes — the folder set with `download_config`, or
 //! nowhere (cancelled) — and this module holds the pure parts: safe, unique
 //! file names and the list of what was started.
 

@@ -259,7 +259,6 @@
       "plugin:webview|set_webview_zoom", "plugin_view_reset", "plugin_view_theme", "settings_set", "terminal_set_default_shell", "window_set_theme",
     ].map((cmd) => [cmd, () => null])),
     "mesh_pending_chats": () => [],
-    "mesh_session_tools": () => [],
     "mcp_chat_tools": () => [],
     "terminal_shells": () => [],
     "terminal_list": () => [],

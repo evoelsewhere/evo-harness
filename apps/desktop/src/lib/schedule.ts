@@ -194,34 +194,3 @@ export function formatWhen(at: number, now = Date.now()): string {
   if (diff === -1) return `Yesterday ${time}`;
   return `${d.toLocaleDateString(undefined, { weekday: "short", day: "numeric", month: "short" })} ${time}`;
 }
-
-/** A schedule from loose input (the agent's tools): kind plus fields. */
-export function scheduleFrom(input: Record<string, unknown>): Schedule {
-  const kind = String(input.kind ?? input.type ?? "manual");
-  const time = typeof input.time === "string" ? input.time : "09:00";
-  switch (kind) {
-    case "once": {
-      const at = typeof input.at === "number" ? input.at : Date.parse(String(input.at ?? ""));
-      if (!Number.isFinite(at)) throw new Error('a "once" schedule needs `at` (ISO date and time)');
-      return { kind, at };
-    }
-    case "hourly":
-      return { kind, minute: Math.min(59, Math.max(0, Number(input.minute ?? 0) || 0)) };
-    case "daily":
-    case "weekdays":
-      return { kind, time };
-    case "weekly": {
-      const days = Array.isArray(input.days) ? input.days.map(Number).filter((d) => d >= 0 && d <= 7) : [1];
-      return { kind, time, days: days.length ? days.map((d) => d % 7) : [1] };
-    }
-    case "cron": {
-      const expression = String(input.expression ?? input.cron ?? "");
-      parseCron(expression);
-      return { kind, expression };
-    }
-    case "manual":
-      return { kind };
-    default:
-      throw new Error(`unknown schedule kind "${kind}"`);
-  }
-}

@@ -913,13 +913,6 @@ function reduce(state: TranscriptState, action: TranscriptAction): TranscriptSta
   }
 }
 
-/** Messages about background subagents (crates/evo-engine/src/tools/agent.rs `NOTE_TAG`). */
-export const BACKGROUND_NOTE = "<background-agent";
-/** A note from a nested session to the chat that started it. */
-export const SESSION_NOTE = "<nested-session";
-/** A message or question from another agent (crates/evo-engine/src/tools/mesh.rs), or the wake that reads it. */
-export const MAIL_NOTE = "<mail";
-
 /**
  * The automated messages a chat receives: a background agent's report, a
  * nested session's note, mail from another agent, and the three prompts this

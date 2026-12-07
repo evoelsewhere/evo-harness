@@ -6,7 +6,6 @@ const agent = typeof navigator === "undefined" ? "" : navigator.userAgent;
 
 export const isMac = /Mac OS X|Macintosh/.test(agent);
 export const isWindows = /Windows/.test(agent);
-export const isLinux = !isMac && !isWindows;
 
 /** Label of the primary modifier for shortcut hints. */
 export const modKey = isMac ? "⌘" : "Ctrl";

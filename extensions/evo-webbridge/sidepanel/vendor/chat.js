@@ -321,9 +321,43 @@ function finishMessage(turn, messageId, message, now) {
       const existing = findTool(next, block.id);
       const toolKey = existing === -1 ? key : next.parts[existing].key;
       next = upsert(next, toolKey, () => newTool(toolKey, block.id, block.name ?? "tool", now), (part) => ({ ...part, name: block.name ?? part.name, args: block.arguments ?? part.args }));
+    } else if (block?.type === "serverTool" && block.id) {
+      const part = serverToolPart(key, block, now);
+      const at = next.parts.findIndex((p) => p.key === key);
+      if (at !== -1) {
+        const parts = next.parts.slice();
+        parts[at] = part;
+        next = { ...next, parts };
+      } else {
+        const later = next.parts.findIndex((p) => {
+          const [owner, position] = p.key.split(":");
+          return owner === messageId && Number(position) > index;
+        });
+        const parts = next.parts.slice();
+        parts.splice(later === -1 ? parts.length : later, 0, part);
+        next = { ...next, parts };
+      }
     }
   });
   return settleBlocks(next, now);
+}
+function serverToolPart(key, block, now) {
+  const sources = Array.isArray(block.sources) ? block.sources : [];
+  const search = block.name !== "web_fetch";
+  return {
+    kind: "tool",
+    key,
+    callId: String(block.id),
+    name: search ? "web_search" : "web_fetch",
+    args: block.input ?? {},
+    argsText: "",
+    phase: block.error ? "error" : "done",
+    output: block.error ? `The provider's ${search ? "search" : "page read"} failed: ${block.error}` : search ? "" : sources.map((s) => s.url).join(`
+`),
+    details: search ? { results: sources.map((s) => ({ title: s.title ?? "", url: s.url, snippet: "" })), provider: true } : { title: sources[0]?.title, finalUrl: sources[0]?.url ?? block.input?.url, provider: true },
+    startedAt: now,
+    endedAt: now
+  };
 }
 function runEnd(message) {
   const messages = Array.isArray(message.messages) ? message.messages : [];

@@ -54,11 +54,3 @@ export function pageThumbnailDocument(document: Document, element: HTMLElement):
     </style>
   </head><body>${standalone(element).outerHTML}</body></html>`;
 }
-
-/** The first page or slide of a preview document, as a thumbnail document. */
-export function firstItemThumbnail(html: string, kind: string): string | null {
-  const document = new DOMParser().parseFromString(html, "text/html");
-  const first = previewItems(document)[0];
-  if (!first || first === document.body) return null;
-  return kind === "pptx" ? slideThumbnailDocument(document, first) : pageThumbnailDocument(document, first);
-}

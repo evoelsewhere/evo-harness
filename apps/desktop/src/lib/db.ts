@@ -82,12 +82,6 @@ export function roleLabel(role: SessionRole): string {
     .join(" · ");
 }
 
-/** What a chat is started with, chosen before its first message. */
-export interface ChatFlags {
-  memoryOff?: boolean;
-  incognito?: boolean;
-}
-
 /** The memory index worker in the shell (`src-tauri/src/memory_index.rs`). */
 export interface MemoryIndexStatus {
   /** `off`: not switched on, or no model. `stopped`: it cannot go on; `message` says why. */

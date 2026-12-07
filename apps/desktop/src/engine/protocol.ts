@@ -133,31 +133,6 @@ export interface ApprovalPrompt {
   origin?: "code";
 }
 
-/** Commands for the approval gate (camelCase JSON, sent through `EngineClient.request`). */
-export type ApprovalCommand =
-  | { type: "set_approval_mode"; mode: ApprovalMode } // → { mode }
-  | { type: "clear_approval_grants" } // → { grants: [] }
-  | { type: "get_approval_state" }; // → ApprovalState
-
-/** Concatenate the text parts of a message. */
-export function messageText(message: AgentMessage | undefined): string {
-  if (!message) return "";
-  if (typeof message.content === "string") return message.content;
-  return message.content
-    .filter((part) => part.type === "text" && typeof part.text === "string")
-    .map((part) => part.text)
-    .join("");
-}
-
-/** Concatenate the thinking parts of a message. */
-export function messageThinking(message: AgentMessage | undefined): string {
-  if (!message || typeof message.content === "string") return "";
-  return message.content
-    .filter((part) => part.type === "thinking" && typeof part.thinking === "string")
-    .map((part) => part.thinking)
-    .join("");
-}
-
 // ── Providers (`get_providers`, `set_provider`, `remove_provider`, `refresh_provider_models`) ──
 
 export type ProviderKind = "api_key" | "oauth" | "local" | "cloud";

@@ -7,9 +7,6 @@ export const RAIL_BELOW = 760;
 /** From this window width the profile docks beside the conversation; under it, it floats (FR-31). */
 export const DOCK_FROM = 1100;
 
-export const SIDEBAR_FULL = 280;
-export const SIDEBAR_RAIL = 68;
-
 export type SidebarForm = "full" | "rail";
 
 export function sidebarForm(windowWidth: number, folded: boolean): SidebarForm {

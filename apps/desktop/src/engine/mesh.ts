@@ -41,7 +41,6 @@ export interface ChildRun {
 
 export const MESH_VERSION = 1;
 
-export type MeshLevel = "none" | "state" | "summary" | "full";
 export type NodeKind = "session" | "agent" | "side";
 export type NodeState = "proposed" | "starting" | "running" | "waiting" | "idle" | "settled" | "closed";
 export type RunStatus = "done" | "failed" | "cancelled";

@@ -623,11 +623,6 @@ pub fn native_url(app: &AppHandle, tab: &str) -> Result<String, String> {
     webview(app, tab)?.url().map(|u| u.to_string()).map_err(|e| e.to_string())
 }
 
-#[tauri::command]
-pub fn browser_url(app: AppHandle, tab: String) -> Result<String, String> {
-    native_url(&app, &tab)
-}
-
 /// Close the page and forget what is kept for it.
 pub fn close_tab(app: &AppHandle, tab: &str) {
     if crate::webbridge::groups::is_tab(tab) {
@@ -999,7 +994,7 @@ async fn cdp_on(_webview: &tauri::Webview, _method: String, _params: Value) -> R
 pub struct BrowserStatus {
     /// `browser_cdp` works.
     pub devtools: bool,
-    /// `browser_cdp_subscribe` / `browser_cdp_events` work.
+    /// DevTools event subscriptions work.
     pub events: bool,
     /// The shell holds page dialogs open for `browser_dialog_answer`.
     pub dialogs: bool,
@@ -1054,11 +1049,6 @@ pub async fn cdp_subscribe(app: &AppHandle, tab: &str, events: Vec<String>) -> R
     subscribe(app, &webview, tab, events).await
 }
 
-#[tauri::command]
-pub async fn browser_cdp_subscribe(app: AppHandle, tab: String, events: Vec<String>) -> Result<(), String> {
-    cdp_subscribe(&app, &tab, events).await
-}
-
 #[cfg(windows)]
 async fn subscribe(app: &AppHandle, webview: &tauri::Webview, tab: &str, events: Vec<String>) -> Result<(), String> {
     hooks::subscribe(app, webview, tab, events).await
@@ -1082,11 +1072,6 @@ pub fn cdp_events(app: &AppHandle, tab: &str, since: u64, names: Option<&[String
         Some(ring) => ring.read(since, names, limit.unwrap_or(ring::DEFAULT_LIMIT)),
         None => ring::Page { events: Vec::new(), next: since.max(1), dropped: 0 },
     })
-}
-
-#[tauri::command]
-pub fn browser_cdp_events(app: AppHandle, tab: String, since: u64, names: Option<Vec<String>>, limit: Option<usize>) -> Result<ring::Page, String> {
-    cdp_events(&app, &tab, since, names.as_deref(), limit)
 }
 
 /// The dialog the tab is waiting on, if any.
@@ -1135,11 +1120,6 @@ pub fn download_config(app: &AppHandle, folder: Option<&str>, site: &str) -> Res
     drop(origins);
     *state.download_dir.lock().expect("browser download dir lock") = folder;
     Ok(())
-}
-
-#[tauri::command]
-pub fn browser_download_config(app: AppHandle, folder: Option<String>, site: Option<String>) -> Result<(), String> {
-    download_config(&app, folder.as_deref(), site.as_deref().unwrap_or(""))
 }
 
 /// Downloads pages started, oldest first, of one tab or of all.

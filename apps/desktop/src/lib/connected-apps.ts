@@ -7,7 +7,6 @@ import { invoke } from "@tauri-apps/api/core";
 export const APPS_CHANGED = "apps://changed";
 /** A built-in connector's status changed: `{id, status}` (ADR 0030). */
 export const BUILTIN_CHANGED = "builtin-changed";
-export const APPS_CONNECTED = "apps://connected";
 
 /** The connector's pool key and name (`mcp__connected_apps__…`). */
 export const APP_SERVER_KEY = "app:connected_apps";
