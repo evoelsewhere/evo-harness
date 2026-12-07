@@ -15,7 +15,7 @@ import { useBoardStore } from "@/stores/board-store";
 import { useMatesStore } from "@/stores/mates-store";
 import { dateValue, dueFromDate, PRIORITIES } from "./board-logic";
 import { AssigneeFace } from "./board-view";
-import { ConfirmDelete } from "./confirm";
+import { ConfirmDialog } from "@/components/confirm-dialog";
 
 const field = "h-8 w-full rounded-lg border border-border bg-background px-2 text-[13px] outline-none focus-visible:ring-2 focus-visible:ring-brand/20";
 
@@ -309,7 +309,8 @@ export function CardSheet() {
               <Trash2Icon className="size-3.5" />
               Delete card
             </button>
-            <ConfirmDelete
+            <ConfirmDialog
+              focus="cancel"
               open={confirm}
               onOpenChange={setConfirm}
               title={`Delete ${card.key}?`}

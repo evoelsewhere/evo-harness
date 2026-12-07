@@ -29,7 +29,7 @@ import { useMatesUiStore } from "@/stores/mates-ui-store";
 import { useSessionStore } from "@/stores/session-store";
 import { retroFailure } from "./channel-rows";
 import { ChannelSettings, RULES } from "./channel-settings";
-import { ConfirmDelete } from "./confirm";
+import { ConfirmDialog } from "@/components/confirm-dialog";
 import { HeaderButton } from "./mate-header";
 import { channelPresence } from "./presence";
 import { PresenceFace, usePresence } from "./presence-face";
@@ -361,7 +361,8 @@ export function ChannelHeader({ channel }: { channel: Channel }) {
             .then(() => boardOnNotice(channel.chatId))
         }
       />
-      <ConfirmDelete
+      <ConfirmDialog
+        focus="cancel"
         open={confirm}
         onOpenChange={setConfirm}
         title={`Delete ${channel.name}?`}

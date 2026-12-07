@@ -9,7 +9,7 @@ import * as React from "react";
 import { open } from "@tauri-apps/plugin-dialog";
 import { ArrowUpIcon, ClockIcon, PlusIcon, SquareIcon, XIcon } from "lucide-react";
 import type { PromptAttachment } from "@/components/ai-elements/prompt-input";
-import { getCurrentWebview } from "@tauri-apps/api/webview";
+import { useFileDrop } from "@/hooks/use-file-drop";
 import {
   attachmentsFromPaths,
   attachmentsFromTransfer,
@@ -139,32 +139,12 @@ export function MateComposer({ mate, reply, onReplyDone }: { mate: Mate; reply: 
   };
 
   // Files dropped on the window attach to the message (FR-81).
-  React.useEffect(() => {
-    let stop: (() => void) | undefined;
-    let live = true;
-    let webview: ReturnType<typeof getCurrentWebview>;
-    try {
-      webview = getCurrentWebview();
-    } catch {
-      return;
+  useFileDrop((event) => {
+    if (event.type === "drop" && event.paths.length > 0) {
+      void attachmentsFromPaths(event.paths).then((added) => setFiles((current) => [...current, ...added]));
+      field.current?.focus();
     }
-    void webview
-      .onDragDropEvent((event) => {
-        if (event.payload.type === "drop" && event.payload.paths.length > 0) {
-          void attachmentsFromPaths(event.payload.paths).then((added) => setFiles((current) => [...current, ...added]));
-          field.current?.focus();
-        }
-      })
-      .then((unlisten) => {
-        if (live) stop = unlisten;
-        else unlisten();
-      })
-      .catch(() => undefined);
-    return () => {
-      live = false;
-      stop?.();
-    };
-  }, []);
+  });
 
   // A new reply puts the caret in the box.
   React.useEffect(() => {

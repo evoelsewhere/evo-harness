@@ -13,7 +13,7 @@ import { asksSomething, channelAnswerPrompt, reactionAnswer } from "./reaction-a
 import type { ReactionKind } from "@/lib/mates";
 import { useMatesStore } from "@/stores/mates-store";
 import { invoke } from "@tauri-apps/api/core";
-import { getCurrentWebview } from "@tauri-apps/api/webview";
+import { useFileDrop } from "@/hooks/use-file-drop";
 import { open as pickFiles } from "@tauri-apps/plugin-dialog";
 import type { PromptAttachment } from "@/components/ai-elements/prompt-input";
 import { attachmentsFromPaths, attachmentsFromTransfer, isLongPaste, releaseAttachment, textAttachment } from "@/features/chat";
@@ -148,33 +148,12 @@ function Composer({
   const assist = useComposerAssist({ where: "channel", text, setText, field, onCommand: run });
 
   // Files dropped on the window attach to the message (FR-83).
-  React.useEffect(() => {
-    let stop: (() => void) | undefined;
-    let live = true;
-    if (!acceptDrops) return;
-    let webview: ReturnType<typeof getCurrentWebview>;
-    try {
-      webview = getCurrentWebview();
-    } catch {
-      return;
+  useFileDrop((event) => {
+    if (event.type === "drop" && event.paths.length > 0) {
+      void attachmentsFromPaths(event.paths).then(addFiles);
+      field.current?.focus();
     }
-    void webview
-      .onDragDropEvent((event) => {
-        if (event.payload.type === "drop" && event.payload.paths.length > 0) {
-          void attachmentsFromPaths(event.payload.paths).then(addFiles);
-          field.current?.focus();
-        }
-      })
-      .then((unlisten) => {
-        if (live) stop = unlisten;
-        else unlisten();
-      })
-      .catch(() => undefined);
-    return () => {
-      live = false;
-      stop?.();
-    };
-  }, [acceptDrops]);
+  }, acceptDrops);
 
   const send = async () => {
     if (!text.trim() && files.length === 0) return;

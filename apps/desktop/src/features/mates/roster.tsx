@@ -17,7 +17,7 @@ import { useEngineStore } from "@/stores/engine-store";
 import { useMatesStore } from "@/stores/mates-store";
 import { useSessionStore } from "@/stores/session-store";
 import { useMatesUiStore } from "@/stores/mates-ui-store";
-import { ConfirmDelete } from "./confirm";
+import { ConfirmDialog } from "@/components/confirm-dialog";
 import { plainPreview } from "./plain-preview";
 import { channelPresence } from "./presence";
 import { MatePresenceFace, PresenceMark, usePresence } from "./presence-face";
@@ -98,7 +98,8 @@ function useDeleteMate(mate: Mate) {
   const [confirm, setConfirm] = React.useState(false);
   const remove = useMatesStore((s) => s.remove);
   const dialog = (
-    <ConfirmDelete
+    <ConfirmDialog
+      focus="cancel"
       open={confirm}
       onOpenChange={setConfirm}
       title={`Delete ${mate.name}?`}

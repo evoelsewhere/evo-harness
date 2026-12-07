@@ -31,7 +31,7 @@ import { plainText } from "@/lib/plain-text";
 import { LOCAL_GROUP, UNTITLED, useSessionStore, type SessionSummary } from "@/stores/session-store";
 import { useSchedulerStore } from "@/stores/scheduler-store";
 import { ChatMenuItems, useChatMenuKeys } from "./chat-menu";
-import { ConfirmDialog } from "./confirm-dialog";
+import { ConfirmDialog } from "@/components/confirm-dialog";
 import { foldRuns, groupByTime, needsYou, rollUp, TIME_GROUP_LABEL } from "./sidebar-model";
 import { useChatStates } from "./use-chat-states";
 import { ChangeIconDialog, WorkspaceIcon } from "./workspace-icon";

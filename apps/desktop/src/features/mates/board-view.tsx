@@ -28,7 +28,7 @@ import { cn } from "@/lib/utils";
 import { useBoardStore } from "@/stores/board-store";
 import { cardsIn, dropIndex, dueLabel, filterCards, filtering, labelsOf, NO_FILTER, overdue, PRIORITIES, type CardFilter } from "./board-logic";
 import { useMembers } from "./channel-header";
-import { ConfirmDelete } from "./confirm";
+import { ConfirmDialog } from "@/components/confirm-dialog";
 
 /** A card's assignee as a face: a mate's, or "You" for the person. */
 export function AssigneeFace({ id, members, size = 20 }: { id: string | null; members: Mate[]; size?: number }) {
@@ -212,7 +212,8 @@ export function BoardView({ channel }: { channel: Channel }) {
 
   return (
     <div className="flex h-full min-h-0 flex-col">
-      <ConfirmDelete
+      <ConfirmDialog
+        focus="cancel"
         open={removing !== null}
         onOpenChange={(open) => !open && setRemoving(null)}
         title={`Remove the column ${removing?.name ?? ""}?`}

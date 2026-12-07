@@ -10,7 +10,7 @@ import { cn } from "@/lib/utils";
 import { useAppearanceStore } from "@/stores/appearance-store";
 import { useEngineStore } from "@/stores/engine-store";
 import { LOCAL_GROUP, useSessionStore, type SessionSummary } from "@/stores/session-store";
-import { ConfirmDialog } from "./confirm-dialog";
+import { ConfirmDialog } from "@/components/confirm-dialog";
 import { rollUp, type ChatState, type RollUp } from "./sidebar-model";
 import { useChatStates } from "./use-chat-states";
 import { ChangeIconDialog, WorkspaceIcon } from "./workspace-icon";

@@ -1,6 +1,6 @@
 import * as React from "react";
 import { open } from "@tauri-apps/plugin-dialog";
-import { getCurrentWebview } from "@tauri-apps/api/webview";
+import { useFileDrop } from "@/hooks/use-file-drop";
 import {
   AtSignIcon,
   BrainIcon,
@@ -236,36 +236,14 @@ export function ChatComposer() {
   }
 
   // Files dragged from the system onto the window attach to the message.
-  React.useEffect(() => {
-    let stop: (() => void) | undefined;
-    let live = true;
-    // Outside Tauri (a browser preview) there is no webview: no drops.
-    let webview: ReturnType<typeof getCurrentWebview>;
-    try {
-      webview = getCurrentWebview();
-    } catch {
-      return;
+  useFileDrop((event) => {
+    if (!focused()) return;
+    setDropping(event.type === "enter" || event.type === "over");
+    if (event.type === "drop" && event.paths.length > 0) {
+      void attachmentsFromPaths(event.paths).then(addAttachments);
+      textareaRef.current?.focus();
     }
-    void webview
-      .onDragDropEvent((event) => {
-        if (!focused()) return;
-        const kind = event.payload.type;
-        setDropping(kind === "enter" || kind === "over");
-        if (kind === "drop" && event.payload.paths.length > 0) {
-          void attachmentsFromPaths(event.payload.paths).then(addAttachments);
-          textareaRef.current?.focus();
-        }
-      })
-      .then((unlisten) => {
-        if (live) stop = unlisten;
-        else unlisten();
-      })
-      .catch(() => undefined);
-    return () => {
-      live = false;
-      stop?.();
-    };
-  }, []);
+  });
 
   /** Run a command the app handles itself. */
   function runBuiltin(name: string) {
