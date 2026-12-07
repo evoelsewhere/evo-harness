@@ -1507,22 +1507,6 @@ impl SessionStorage for JsonlSessionStorage {
         let plan = self.state.lock().await.transcript_plan(lane, query)?;
         Ok(Some(plan.read().await?))
     }
-    async fn message_summaries(
-        &self,
-        lane: &str,
-        query: &crate::session::types::MessageSummaryQuery,
-    ) -> SessionResult<crate::session::types::MessageSummaryPage> {
-        let plan = self.state.lock().await.summary_plan(lane, query)?;
-        plan.read().await
-    }
-    async fn message_window(
-        &self,
-        lane: &str,
-        query: &crate::session::types::MessageWindowQuery,
-    ) -> SessionResult<crate::session::types::MessageWindowPage> {
-        let plan = self.state.lock().await.window_plan(lane, query)?;
-        plan.read().await
-    }
     async fn branch_overview(
         &self,
         lane: &str,

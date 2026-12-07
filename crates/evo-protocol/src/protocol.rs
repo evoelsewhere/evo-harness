@@ -301,8 +301,6 @@ pub enum RemoteCommand {
     SetModel { model: String },
     /// Set the thinking level (`off`…`max`).
     SetThinkingLevel { level: String },
-    /// Replace the active tool set.
-    SetActiveTools { tools: Vec<String> },
     /// Liveness probe.
     Ping,
     /// Ask the server to end the session loop.

@@ -63,56 +63,6 @@ use evo_extensions::{
     PluginDiagnostics, PluginToolAdapter, TeeEmitter, ToolPromptMetadata,
 };
 
-// Preserve the existing public modes::rpc signature. This CLI-only attachment
-// table holds no session/router alive and keys by storage allocation identity,
-// NOT by a durable ID (two independent restored hosts must never share routing).
-// The session/tools/ReloadContext own the actual router. RPC owns its client.
-// Reload MUST reuse ReloadContext::file_io, including a disconnected selected
-// client backend; rebuilding a default router would silently restore host file
-// authority. Missing attachments reject configuration (never infer a router or
-// install host-backed replacements). This compatibility bridge can be replaced
-// by an explicit neutral harness attachment when its public API is revised.
-type FileIOAttachment = (
-    std::sync::Weak<dyn evo_harness::session::types::SessionStorage>,
-    std::sync::Weak<evo_tools::file_io::FileIORouter>,
-);
-fn file_io_attachments() -> &'static Mutex<Vec<FileIOAttachment>> {
-    static ATTACHMENTS: std::sync::OnceLock<Mutex<Vec<FileIOAttachment>>> =
-        std::sync::OnceLock::new();
-    ATTACHMENTS.get_or_init(|| Mutex::new(Vec::new()))
-}
-pub(crate) fn register_file_io_router(
-    harness: &AgentHarness,
-    router: &Arc<evo_tools::file_io::FileIORouter>,
-) {
-    let storage = harness.session().storage();
-    let mut attachments = file_io_attachments()
-        .lock()
-        .expect("file I/O attachments poisoned");
-    attachments.retain(|(s, r)| {
-        s.strong_count() > 0
-            && r.strong_count() > 0
-            && !s
-                .upgrade()
-                .is_some_and(|known| Arc::ptr_eq(&known, &storage))
-    });
-    attachments.push((Arc::downgrade(&storage), Arc::downgrade(router)));
-}
-pub(crate) fn file_io_router(
-    harness: &AgentHarness,
-) -> Option<Arc<evo_tools::file_io::FileIORouter>> {
-    let storage = harness.session().storage();
-    let mut attachments = file_io_attachments()
-        .lock()
-        .expect("file I/O attachments poisoned");
-    attachments.retain(|(s, r)| s.strong_count() > 0 && r.strong_count() > 0);
-    attachments.iter().find_map(|(s, r)| {
-        s.upgrade()
-            .filter(|known| Arc::ptr_eq(known, &storage))
-            .and_then(|_| r.upgrade())
-    })
-}
-
 /// The coding tools registered by the CLI by default.
 pub const BUILTIN_TOOL_NAMES: &[&str] = crate::tools::info::DEFAULT_PROMPT_TOOLS;
 
@@ -837,9 +787,7 @@ pub async fn build_prepared(
     let _registry = Arc::new(MutationQueueRegistry::new());
     // `env_dyn` is shared between the tool context (moved in) and the resource
     // loaders below (borrowed); clone one branch so both hold a reference.
-    let file_io = Arc::new(evo_tools::file_io::FileIORouter::new());
-    let ctx =
-        ExecutionToolContext::new(env_dyn.clone(), Some(mut_env)).with_file_io(file_io.clone());
+    let ctx = ExecutionToolContext::new(env_dyn.clone(), Some(mut_env));
 
     let mut tools = build_tools(&ctx, args, &harness_cell);
     // The code tool keeps its stored values in this chat's session (FR-31).
@@ -1499,7 +1447,6 @@ pub async fn build_prepared(
         &harness_cell,
         Arc::new(harness.clone()),
     );
-    register_file_io_router(&harness, &file_io);
 
     // ---- Durable operation recovery (runtime layer) ----
     // A previous process can die between `operation_started` and
@@ -1559,7 +1506,6 @@ pub async fn build_prepared(
         extension_session: extension_session_cell,
         action_bridge: Arc::new(Mutex::new(Some(Arc::clone(&action_bridge)))),
         tool_context,
-        file_io,
         catalog: Arc::new(std::sync::RwLock::new(catalog)),
         providers: Arc::new(std::sync::RwLock::new(resolved.providers.clone())),
         runtime: runtime.clone(),
@@ -1700,8 +1646,6 @@ pub type ActionBridgeCell = Arc<Mutex<Option<Arc<evo_extensions::ActionBridge>>>
 #[derive(Clone)]
 pub struct ReloadContext {
     resource_leases: Arc<Vec<crate::resource_management::Lease>>,
-    /// One neutral router for all built-ins, including those reconstructed on reload.
-    pub file_io: Arc<evo_tools::file_io::FileIORouter>,
     /// The live extension-session cell (swapped on reload).
     pub extension_session: ExtensionSessionCell,
     /// The session's plugin-tool context (`cwd` + session id), reused — not
@@ -2285,8 +2229,7 @@ where
     // on top, mirroring `build`. Built before the
     // prompt so the prompt lists exactly the active tools.
     let mut_env: Arc<dyn evo_tools::MutatingEnv> = env.clone();
-    let tool_ctx = evo_tools::ExecutionToolContext::new(env_dyn.clone(), Some(mut_env))
-        .with_file_io(ctx.file_io.clone());
+    let tool_ctx = evo_tools::ExecutionToolContext::new(env_dyn.clone(), Some(mut_env));
     let agent_cell: crate::tools::agent::HarnessCell = Arc::new(std::sync::OnceLock::new());
     let _ = agent_cell.set(harness.downgrade());
     let mut tools = build_tools(&tool_ctx, &effective_args, &agent_cell);

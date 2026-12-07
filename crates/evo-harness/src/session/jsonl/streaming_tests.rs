@@ -3,7 +3,7 @@ use crate::session::{
     jsonl::cold_frames::JsonlPayload,
     memory::{CounterIdGenerator, FakeClock},
     state::SessionState,
-    types::{EntryOrder, ForkPosition, MessageSummaryQuery, MessageWindowQuery, ProvisionedKind},
+    types::{EntryOrder, ForkPosition, ProvisionedKind},
 };
 use std::sync::atomic::AtomicUsize;
 
@@ -252,38 +252,6 @@ async fn cold_entry_queries_windows_context_log_and_fork_match_eager() {
                 eager.find_entries_on_branch(&query, &bounds, "e8").unwrap()
             );
         }
-    }
-    let summary = MessageSummaryQuery {
-        limit: 3,
-        ..Default::default()
-    };
-    assert_eq!(
-        serde_json::to_value(storage.message_summaries("main", &summary).await.unwrap()).unwrap(),
-        serde_json::to_value(eager.message_summaries("main", &summary).unwrap()).unwrap()
-    );
-    for query in [
-        MessageWindowQuery {
-            anchor_id: Some("e6".into()),
-            limit: 4,
-            ..Default::default()
-        },
-        MessageWindowQuery {
-            before_id: Some("e6".into()),
-            limit: 2,
-            ..Default::default()
-        },
-        MessageWindowQuery {
-            after_id: Some("e6".into()),
-            limit: 2,
-            ..Default::default()
-        },
-    ] {
-        let actual = storage.message_window("main", &query).await.unwrap();
-        let expected = eager.message_window("main", &query).unwrap();
-        assert_eq!(actual.entries, expected.entries);
-        assert_eq!(actual.has_more_before, expected.has_more_before);
-        assert_eq!(actual.has_more_after, expected.has_more_after);
-        assert_eq!(actual.leaf_id, expected.leaf_id);
     }
     assert_eq!(
         storage

@@ -464,8 +464,6 @@ impl SessionState {
     }
 }
 
-mod message_queries;
-
 /// Complete matcher for hydrated entries. Metadata candidates alone are not a
 /// match when a tool/outbox predicate is present.
 #[cfg(test)]
@@ -642,7 +640,6 @@ impl<P: Clone> IndexedState<P> {
                 entries,
                 metadata: self.metadata,
                 entries_by_id: self.entries_by_id,
-                nearest_user: self.nearest_user,
                 records: self.records,
                 hot_append_count: self.hot_append_count,
                 #[cfg(test)]

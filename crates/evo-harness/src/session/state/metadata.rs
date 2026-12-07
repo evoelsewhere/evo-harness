@@ -87,9 +87,6 @@ impl EntryMeta {
     pub(crate) fn parent_id(&self) -> Option<&str> {
         self.parent_id.as_deref()
     }
-    pub(crate) fn is_user(&self) -> bool {
-        matches!(self.role, Some(AgentMessageRole::User))
-    }
     pub(crate) fn is_transcript(&self) -> bool {
         matches!(self.kind, "message" | "compaction")
     }

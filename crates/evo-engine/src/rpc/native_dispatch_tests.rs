@@ -182,177 +182,8 @@ async fn production_prompt_alias_precedence_and_bad_block_shape_never_fall_back(
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn production_file_io_dispatch_reads_unsaved_client_text_and_rejects_active_configuration() {
-    let router = Arc::new(evo_tools::file_io::FileIORouter::new());
-    let env = Arc::new(evo_tools::InMemoryExecutionEnv::new());
-    let context =
-        evo_tools::ExecutionToolContext::new(env.clone(), Some(env)).with_file_io(router.clone());
-    let provider = FauxProvider::new(
-        FauxScript::new()
-            .with_tool_call("read", json!({"path":"/workspace/unsaved.txt"}))
-            .with_text("done"),
-    );
-    let harness = AgentHarness::create(evo_harness::types::AgentHarnessOptions {
-        model: provider.default_model().clone(),
-        models: vec![provider],
-        tools: vec![evo_harness::types::HarnessTool::new(
-            evo_tools::create_read_tool(&context, None),
-        )],
-        ..Default::default()
-    })
-    .await
-    .unwrap();
-    crate::session::register_file_io_router(&harness, &router);
-    let (mut client, output, task) =
-        start_test_rpc(harness, evo_extensions::UiDialogMailbox::new());
-    let ready = output.wait_for(|m| m["type"] == "ready").await;
-    assert_eq!(ready["fileIO"], crate::rpc::file_io::capabilities());
-    assert_eq!(
-        ready["promptContent"],
-        crate::rpc::prompt_content::prompt_capabilities()
-    );
-    assert_eq!(ready["semantics"]["messageIds"], "sessionEntryId-v1");
-    send(
-        &mut client,
-        json!({"type":"configure_file_io","id":1,"readText":true,"writeText":false}),
-    )
-    .await;
-    assert_eq!(output.wait_for(|m| m["id"] == 1).await["success"], true);
-    send(
-        &mut client,
-        json!({"type":"prompt","id":2,"message":"read unsaved buffer"}),
-    )
-    .await;
-    let request = output.wait_for(|m| m["type"] == "file_io_request").await;
-    assert_eq!(request["path"], "/workspace/unsaved.txt");
-    send(
-        &mut client,
-        json!({"type":"configure_file_io","id":3,"readText":false,"writeText":false}),
-    )
-    .await;
-    assert_eq!(output.wait_for(|m| m["id"] == 3).await["success"], false);
-    send(
-        &mut client,
-        json!({"type":"set_model","id":4,"modelId":"other"}),
-    )
-    .await;
-    assert!(output.wait_for(|m| m["id"] == 4).await["error"]
-        .as_str()
-        .unwrap()
-        .contains("active"));
-    send(&mut client, json!({"type":"file_io_response","id":"read-reply","requestId":request["requestId"],"result":{"content":"unsaved client buffer\n"}})).await;
-    let reply = output.wait_for(|m| m["id"] == "read-reply").await;
-    assert_eq!(reply["command"], "file_io_response");
-    assert_eq!(reply["data"]["accepted"], true);
-    output
-        .wait_for(|m| {
-            m["type"] == "file_io_request_closed" && m["requestId"] == request["requestId"]
-        })
-        .await;
-    output.wait_for(|m| m["type"] == "agent_settled").await;
-    send(&mut client, json!({"type":"get_messages","id":5})).await;
-    assert!(output
-        .wait_for(|m| m["id"] == 5)
-        .await
-        .to_string()
-        .contains("unsaved client buffer"));
-    send(
-        &mut client,
-        json!({"type":"configure_file_io","id":6,"readText":false,"writeText":false}),
-    )
-    .await;
-    assert_eq!(output.wait_for(|m| m["id"] == 6).await["success"], true);
-    stop(&mut client, task).await;
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn production_file_io_write_and_edit_use_the_same_client_backend() {
-    let router = Arc::new(evo_tools::file_io::FileIORouter::new());
-    let env = Arc::new(evo_tools::InMemoryExecutionEnv::new());
-    let context =
-        evo_tools::ExecutionToolContext::new(env.clone(), Some(env)).with_file_io(router.clone());
-    let provider = FauxProvider::new(FauxScript::new()
-        .with_tool_call("write", json!({"path":"/workspace/buffer.txt","content":"original"}))
-        .with_tool_call("edit", json!({"path":"/workspace/buffer.txt","edits":[{"oldText":"original","newText":"edited"}]}))
-        .with_text("done"));
-    let harness = AgentHarness::create(evo_harness::types::AgentHarnessOptions {
-        model: provider.default_model().clone(),
-        models: vec![provider],
-        tools: vec![
-            evo_harness::types::HarnessTool::new(evo_tools::create_write_tool(&context)),
-            evo_harness::types::HarnessTool::new(evo_tools::create_edit_tool(&context)),
-        ],
-        ..Default::default()
-    })
-    .await
-    .unwrap();
-    crate::session::register_file_io_router(&harness, &router);
-    let (mut client, output, task) =
-        start_test_rpc(harness, evo_extensions::UiDialogMailbox::new());
-    send(
-        &mut client,
-        json!({"type":"configure_file_io","id":1,"readText":true,"writeText":true}),
-    )
-    .await;
-    assert_eq!(output.wait_for(|m| m["id"] == 1).await["success"], true);
-    send(
-        &mut client,
-        json!({"type":"prompt","id":2,"message":"write then edit"}),
-    )
-    .await;
-    let mut previous = Value::Null;
-    for (operation, content) in [
-        ("write_text_file", Some("original")),
-        ("read_text_file", None),
-        ("write_text_file", Some("edited")),
-    ] {
-        let request = output
-            .wait_for(|m| {
-                m["type"] == "file_io_request"
-                    && m["requestId"] != previous
-                    && !output.messages().iter().any(|closed| {
-                        closed["type"] == "file_io_request_closed"
-                            && closed["requestId"] == m["requestId"]
-                    })
-            })
-            .await;
-        assert_eq!(request["operation"], operation);
-        assert_eq!(request["path"], "/workspace/buffer.txt");
-        if let Some(content) = content {
-            assert_eq!(request["content"], content);
-        }
-        let result = if operation == "read_text_file" {
-            json!({"content":"original"})
-        } else {
-            json!({})
-        };
-        let reply_id = format!("reply-{}", request["requestId"].as_str().unwrap());
-        send(
-            &mut client,
-            json!({"type":"file_io_response","id":reply_id,"requestId":request["requestId"],"result":result}),
-        )
-        .await;
-        let reply = output.wait_for(|m| m["id"] == reply_id).await;
-        assert_eq!(reply["command"], "file_io_response");
-        assert_eq!(reply["data"]["accepted"], true);
-        output
-            .wait_for(|m| {
-                m["type"] == "file_io_request_closed" && m["requestId"] == request["requestId"]
-            })
-            .await;
-        previous = request["requestId"].clone();
-    }
-    assert_eq!(
-        output.wait_for(|m| m["type"] == "agent_settled").await["outcome"],
-        "completed"
-    );
-    stop(&mut client, task).await;
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn production_validation_is_responsive_and_root_abort_retains_worker_cleanup() {
     use crate::rpc::prompt_content::validation_test_hook::{Gate, ReleaseOnDrop};
-    use evo_tools::file_io::{FileIOErrorCode, FileIOOperation, FileIOReadRange};
     use std::time::Duration;
     for abort_root in [false, true] {
         let id = if abort_root {
@@ -364,17 +195,8 @@ async fn production_validation_is_responsive_and_root_abort_retains_worker_clean
         let _release = ReleaseOnDrop(gate.clone());
         let (harness, provider) = rpc_test_harness("unused", 0.0).await;
         let retained = harness.clone();
-        let router = Arc::new(evo_tools::file_io::FileIORouter::new());
-        crate::session::register_file_io_router(&harness, &router);
         let ui = evo_extensions::UiDialogMailbox::new();
         let (mut client, output, task) = start_test_rpc(harness, ui.clone());
-        send(&mut client, json!({"type":"configure_file_io","id":"initial-config","readText":true,"writeText":false})).await;
-        assert_eq!(
-            output.wait_for(|m| m["id"] == "initial-config").await["success"],
-            true
-        );
-        // This snapshot must remain client-authoritative after owner drop.
-        let backend = router.select(FileIOOperation::Read).await.unwrap().unwrap();
         send(
             &mut client,
             json!({"type":"prompt","id":id,"contentBlocks":[png_block()]}),
@@ -383,13 +205,6 @@ async fn production_validation_is_responsive_and_root_abort_retains_worker_clean
         tokio::time::timeout(Duration::from_secs(3), gate.entered.cancelled())
             .await
             .unwrap();
-        send(&mut client, json!({"type":"configure_file_io","id":"active-config","readText":false,"writeText":false})).await;
-        assert!(
-            output.wait_for(|m| m["id"] == "active-config").await["error"]
-                .as_str()
-                .unwrap()
-                .contains("active")
-        );
         send(
             &mut client,
             json!({"type":"set_model","id":"active-model","modelId":"other"}),
@@ -465,84 +280,7 @@ async fn production_validation_is_responsive_and_root_abort_retains_worker_clean
             .iter()
             .any(|m| m["type"] == "agent_settled"
                 || (m["id"] == id && m["data"]["accepted"] == true)));
-        assert_eq!(
-            backend
-                .read_text(
-                    "/workspace/no-host-fallback.txt",
-                    FileIOReadRange::Complete,
-                    &tokio_util::sync::CancellationToken::new()
-                )
-                .await
-                .unwrap_err()
-                .code,
-            FileIOErrorCode::Disconnected
-        );
-        // Same router still selects client I/O, never a host fallback.
-        assert!(router
-            .select(FileIOOperation::Read)
-            .await
-            .unwrap()
-            .is_some());
     }
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn production_correlated_file_io_reply_preserves_unknown_field_rejection() {
-    let router = Arc::new(evo_tools::file_io::FileIORouter::new());
-    let env = Arc::new(evo_tools::InMemoryExecutionEnv::new());
-    let context =
-        evo_tools::ExecutionToolContext::new(env.clone(), Some(env)).with_file_io(router.clone());
-    let provider = FauxProvider::new(
-        FauxScript::new()
-            .with_tool_call("read", json!({"path":"/workspace/buffer.txt"}))
-            .with_text("done"),
-    );
-    let harness = AgentHarness::create(evo_harness::types::AgentHarnessOptions {
-        model: provider.default_model().clone(),
-        models: vec![provider],
-        tools: vec![evo_harness::types::HarnessTool::new(
-            evo_tools::create_read_tool(&context, None),
-        )],
-        ..Default::default()
-    })
-    .await
-    .unwrap();
-    crate::session::register_file_io_router(&harness, &router);
-    let (mut client, output, task) =
-        start_test_rpc(harness, evo_extensions::UiDialogMailbox::new());
-    send(
-        &mut client,
-        json!({"type":"configure_file_io","id":1,"readText":true,"writeText":false}),
-    )
-    .await;
-    assert_eq!(output.wait_for(|m| m["id"] == 1).await["success"], true);
-    send(
-        &mut client,
-        json!({"type":"prompt","id":2,"message":"read buffer"}),
-    )
-    .await;
-    let request = output.wait_for(|m| m["type"] == "file_io_request").await;
-    send(
-        &mut client,
-        json!({"type":"file_io_response","id":"bad-reply","requestId":request["requestId"],
-        "result":{"content":"MUST NOT BE PERSISTED"},"unknown":true}),
-    )
-    .await;
-    // A known malformed reply retires its waiter with InvalidResponse; accepted
-    // means correlated/consumed, not successful file I/O.
-    assert_eq!(
-        output.wait_for(|m| m["id"] == "bad-reply").await["data"]["accepted"],
-        true
-    );
-    output.wait_for(|m| m["type"] == "agent_settled").await;
-    send(&mut client, json!({"type":"get_messages","id":3})).await;
-    let history = output.wait_for(|m| m["id"] == 3).await.to_string();
-    assert!(
-        history.contains("invalid client file I/O response"),
-        "{history}"
-    );
-    assert!(!history.contains("MUST NOT BE PERSISTED"));
-    stop(&mut client, task).await;
 }
 
 #[tokio::test]

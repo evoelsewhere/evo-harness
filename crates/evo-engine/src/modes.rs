@@ -294,9 +294,9 @@ fn emit_agent_event(event: &AgentEvent) {
 /// - fine-grained `AgentEvent`s via [`agent_event_json`] (each carries `type`),
 /// - a `{"type":"response","id":<id>,"status":"ok"|"error",...}` per command.
 ///
-/// Commands: `prompt`, `resume_pending`, and `compact` (drive the lane),
+/// Commands: `prompt` and `compact` (drive the lane),
 /// `abort`, `get_state`, `set_model`,
-/// `set_thinking_level`, `set_active_tools`, `ping`, `stop`. `stop` (or stdin
+/// `set_thinking_level`, `ping`, `stop`. `stop` (or stdin
 /// EOF) ends the loop. This is the process `evo-server` spawns and that
 /// `evo --connect` talks to. Mirrors TS `runRpcMode` / `modes/rpc`.
 ///
@@ -443,10 +443,8 @@ where
         channel.set_router_models(models);
     }
     let mut external_names = Vec::new();
-    let file_io_router = crate::session::file_io_router(harness);
     let mut owner = RpcOwner {
         harness,
-        file_io: None,
         backend: external_tools.clone(),
         run_cancel: tokio_util::sync::CancellationToken::new(),
         pump_stop: pump_stop.clone(),
@@ -465,9 +463,19 @@ where
     let commit_task = {
         let out = stdout.clone();
         tokio::spawn(async move {
-            while let Some(event) =
-                crate::rpc::tool_program_queries::commit_stream_event(commit_rx.recv().await)
-            {
+            loop {
+                let commit = match commit_rx.recv().await {
+                    Ok(commit) => commit,
+                    Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
+                    Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
+                };
+                let event = serde_json::json!({
+                    "type": "session_entry_committed",
+                    "entryId": commit.entry_id,
+                    "entryType": commit.entry_type,
+                    "customType": commit.custom_type,
+                    "lane": commit.lane,
+                });
                 write_line(&out, &event).await;
             }
         })
@@ -609,13 +617,6 @@ where
     let mut run_cancel = tokio_util::sync::CancellationToken::new();
     let mut cancel_on_exit = false;
 
-    let binding = match evo_harness::session::SessionValues::load(harness.session()).await {
-        Ok(values) => crate::resource_selection::binding_state(&values),
-        Err(error) => {
-            eprintln!("resource binding read failed: {error}");
-            return 1;
-        }
-    };
     // Background provider changes (a finished sign-in, a models.dev update)
     // hot-swap provider runtimes here and tell the client, without touching
     // the command loop. Only a live engine (with a reload context) does this.
@@ -688,32 +689,6 @@ where
     let mut ready = rpc_protocol::ready(message_updates);
     if !lost_agents.is_empty() {
         ready["lostBackgroundAgents"] = serde_json::json!(lost_agents);
-    }
-    ready["resourceState"] = serde_json::json!({
-        "version": 1, "enabled": harness.has_exact_resources(), "command": "get_resource_state",
-        "maxSnapshotBytes": crate::resource_selection::MAX_STATE_BYTES,
-        "changes": "restart-required", "setActiveTools": if harness.has_exact_resources() { "unsupported" } else { "legacy" },
-        "configureExternalTools": if harness.has_exact_resources() { "unsupported" } else { "supported" },
-        "automaticPersistenceRecovery": false, "hotApply": false,
-        "packageScopes": ["project", "global"], "defaultPackageScope": "project",
-        "transition": crate::resource_selection::transition_capability(),
-        "binding": binding
-    });
-    if harness.has_exact_resources() {
-        if let Ok(state) = crate::resource_selection::get_resource_state(harness).await {
-            for key in [
-                "hostId",
-                "host",
-                "sessionId",
-                "selection",
-                "binding",
-                "transition",
-            ] {
-                ready["resourceState"][key] = state[key].clone();
-            }
-        } else {
-            ready["resourceState"]["enabled"] = serde_json::json!(false);
-        }
     }
     write_line(&stdout, &ready).await;
     setup_timing.finish();
@@ -803,19 +778,6 @@ where
             .unwrap_or("")
             .to_string();
 
-        if kind == "get_resource_state" && serde_json::to_vec(&id).map_or(true, |v| v.len() > 4096)
-        {
-            write_line(
-                &stdout,
-                &rpc_protocol::response(
-                    None,
-                    &kind,
-                    Err("resource state request id exceeds 4096 bytes".into()),
-                ),
-            )
-            .await;
-            continue;
-        }
         if kind != "prompt"
             && rpc_protocol::SUPPORTED_COMMANDS.contains(&kind.as_str())
             && serde_json::from_value::<rpc_protocol::Request>(msg.clone()).is_err()
@@ -960,28 +922,6 @@ where
                 ));
                 continue;
             }
-            "execute_command" => {
-                command_tasks.retain(|task| !task.is_finished());
-                let snapshot = oauth_snapshot.clone();
-                let request = msg.clone();
-                let out = stdout.clone();
-                command_tasks.push(RetainedRpcTask::new(
-                    tokio::spawn(async move {
-                        let result = tokio::task::spawn_blocking(move || {
-                            rpc_execute_command(snapshot.as_deref(), &request)
-                        })
-                        .await
-                        .unwrap_or_else(|_| Err("command task failed".into()));
-                        write_line(
-                            &out,
-                            &rpc_protocol::response(Some(id), "execute_command", result.map(Some)),
-                        )
-                        .await;
-                    }),
-                    writer_failed.clone(),
-                ));
-                continue;
-            }
             "stop" => {
                 cancel_on_exit = true;
                 run_cancel.cancel();
@@ -998,8 +938,7 @@ where
                 .await;
                 break;
             }
-            "prompt" | "resume_pending" | "compact" => {
-                let resume = kind == "resume_pending";
+            "prompt" | "compact" => {
                 let compact = kind == "compact";
                 if run_active.swap(true, std::sync::atomic::Ordering::AcqRel) {
                     write_line(
@@ -1019,21 +958,6 @@ where
                 run_cancel = tokio_util::sync::CancellationToken::new();
                 owner.run_cancel = run_cancel.clone();
                 let cancel_task = run_cancel.clone();
-                // Resuming spends the tokens the interrupted run never did, so it
-                // only proceeds when recovery actually left a pending run.
-                if resume && !lane.has_pending_resume().await {
-                    run_active.store(false, std::sync::atomic::Ordering::Release);
-                    write_line(
-                        &stdout,
-                        &rpc_protocol::response(
-                            Some(id),
-                            "resume_pending",
-                            Ok(Some(serde_json::json!({"resumed": false}))),
-                        ),
-                    )
-                    .await;
-                    continue;
-                }
                 let lane_task = Arc::clone(&lane);
                 let out_task = stdout.clone();
                 let active_task = Arc::clone(&run_active);
@@ -1059,7 +983,7 @@ where
                                 .map(crate::rpc::prompt_content::validation_test_hook::RunFinished);
                         let validation_timing =
                             RpcPhaseTiming::start(phase_diagnostics, "validation");
-                        let content = if resume || compact {
+                        let content = if compact {
                             Ok(crate::rpc::prompt_content::ParsedPrompt::Legacy(
                                 String::new(),
                             ))
@@ -1080,7 +1004,7 @@ where
                             }
                         };
                         // `UserPromptSubmit` hooks: block the prompt, or add context.
-                        let content = if resume || compact {
+                        let content = if compact {
                             content
                         } else {
                             match rpc_prompt_hooks(content, &mesh_session).await {
@@ -1110,14 +1034,10 @@ where
                         )
                         .await;
                         // Where a mate's turn happens, for its brief (FR-50).
-                        let brief_place =
-                            (!resume && !compact)
-                                .then(mate_brief_log)
-                                .flatten()
-                                .map(|log| {
-                                    let text = crate::channel::coordinator::prompt_text(&content);
-                                    (log, crate::mates::brief::place_of(&text))
-                                });
+                        let brief_place = (!compact).then(mate_brief_log).flatten().map(|log| {
+                            let text = crate::channel::coordinator::prompt_text(&content);
+                            (log, crate::mates::brief::place_of(&text))
+                        });
                         crate::mesh::session_run(&mesh_session, true, None);
                         // A turn's totals count what the run adds after here
                         // (a compaction is not a turn).
@@ -1135,8 +1055,6 @@ where
                         let execute_timing = RpcPhaseTiming::start(phase_diagnostics, "execute");
                         let result = if compact {
                             rpc_compact_cancellable(&lane_task, instructions, cancel_task).await
-                        } else if resume {
-                            rpc_resume_cancellable(&lane_task, cancel_task).await
                         } else if let Some(channel) = crate::channel::coordinator::active() {
                             crate::usage_log::set_mates_run(false);
                             // A channel's message goes to its mates, not a model.
@@ -1322,7 +1240,7 @@ where
                             RpcPhaseTiming::start(phase_diagnostics, "settled_enqueue");
                         write_line(&out_task, &settled).await;
                         enqueue_timing.finish();
-                        if !(resume || compact) {
+                        if !compact {
                             crate::hooks::stop(&outcome);
                         }
                         mailbox_task.cancel_all();
@@ -1369,58 +1287,8 @@ where
             "external_tool_waiting" => external_tools
                 .waiting(&msg)
                 .map(|accepted| serde_json::json!({"accepted": accepted})),
-            "configure_file_io" => {
-                rpc_configure_file_io(
-                    &lane,
-                    run_active.load(std::sync::atomic::Ordering::Acquire),
-                    file_io_router.as_ref(),
-                    &mut owner.file_io,
-                    &stdout,
-                    &msg,
-                )
-                .await
-            }
-            // Replies are never run-gated; the tool is waiting on this reader.
-            "file_io_response" => {
-                // Correlation belongs to the dispatcher, not the strict broker
-                // envelope. Move the owned frame and strip ONLY id: arbitrary
-                // extra fields must still fail the broker's exact-shape check.
-                let mut reply = msg;
-                if let Some(object) = reply.as_object_mut() {
-                    object.remove("id");
-                }
-                Ok(serde_json::json!({"accepted": owner.file_io.as_ref()
-                    .is_some_and(|client| client.resolve_response(&reply))}))
-            }
-            "get_resource_state" => {
-                if msg.as_object().is_none_or(|o| {
-                    o.keys()
-                        .any(|k| !["type", "id", "version"].contains(&k.as_str()))
-                }) || msg.get("version").is_some_and(|v| v.as_u64() != Some(1))
-                {
-                    Err("unsupported resource state request/schema (version 1 only)".into())
-                } else {
-                    crate::resource_selection::get_resource_state(harness).await
-                }
-            }
             "get_state" => Ok(rpc_get_state(&lane, harness).await),
-            "get_commands" => Ok(rpc_get_commands(oauth_snapshot.as_deref())),
             "get_messages" => rpc_get_messages(&lane, harness, &msg).await,
-            "get_tool_program_branch" => {
-                crate::rpc::tool_program_queries::branch(harness, &msg).await
-            }
-            "get_message_summaries" => crate::rpc::message_queries::summaries(harness, &msg).await,
-            "get_message_window" => crate::rpc::message_queries::window(harness, &msg).await,
-            "get_tool_program_children" => {
-                crate::rpc::tool_program_queries::children(harness, &msg).await
-            }
-            "get_tool_program_child_phases" => {
-                crate::rpc::tool_program_queries::phases(harness, &msg).await
-            }
-            "get_tool_program_child_body" => {
-                crate::rpc::tool_program_queries::body(harness, &msg).await
-            }
-            "get_history" => rpc_get_history(&lane, harness, &msg).await,
             "get_session_branch" => rpc_get_session_branch(harness, &msg).await,
             // Turn checkpoints (checkpoints.rs; docs/features/source-control).
             "list_checkpoints" => match &checkpoints {
@@ -1435,18 +1303,11 @@ where
                     None => Err("this engine keeps no checkpoints".into()),
                 }
             }
-            "append_entry" => rpc_append_entry(harness, &msg).await,
-            "get_stats" => rpc_get_stats(&lane, harness).await,
-            "get_queue" => rpc_get_queue(&lane, harness, &msg).await,
             "queue_message" => rpc_queue_message(&lane, harness, &msg).await,
             "cancel_queued" => rpc_cancel_queued(&lane, &msg).await,
             "clear_queue" => rpc_clear_queue(&lane).await,
             "navigate" => rpc_navigate(&lane, &msg).await,
             "get_available_models" => Ok(rpc_get_available_models(&rpc_providers.snapshot())),
-            "get_auth_status" => Ok(rpc_get_auth_status(
-                &rpc_providers.snapshot(),
-                oauth_snapshot.as_ref(),
-            )),
             "oauth" => rpc_oauth(&oauth_snapshot, &msg),
             "set_api_key" => match rpc_set_api_key(&msg).await {
                 Ok(mut result) => {
@@ -1984,8 +1845,6 @@ where
             "set_default_model" => rpc_set_default_model(&rpc_providers.snapshot(), &msg),
             "get_available_thinking_levels" => Ok(rpc_get_available_thinking_levels(&lane).await),
             "set_thinking_level" => rpc_set_thinking_level(&lane, &msg).await,
-            "get_available_tools" => Ok(rpc_get_available_tools(&lane, harness).await),
-            "set_active_tools" => rpc_set_active_tools(&lane, &msg).await,
             "ping" => Ok(serde_json::json!({"pong": true})),
             // Side chat: `op` is start | new | status | cancel | clear (see side_questions.rs).
             // Answers stream into the thread; the host polls `status` for the snapshot.
@@ -2024,9 +1883,6 @@ where
     // EOF makes future external replies impossible. Disable the backend before
     // joining, without cancelling an otherwise healthy model-only run.
     external_tools.shutdown();
-    if let Some(client) = owner.file_io.take() {
-        client.close();
-    }
     for task in command_tasks {
         let _ = task.await;
     }
@@ -2132,7 +1988,6 @@ impl<T: Send + 'static> Drop for RetainedRpcTask<T> {
 // The run is signalled before retiring waiters, preserving aborted settlement.
 struct RpcOwner<'a> {
     harness: &'a AgentHarness,
-    file_io: Option<crate::rpc::file_io::FileIOClient>,
     backend: Arc<crate::rpc::external_tools::ExternalTools>,
     run_cancel: tokio_util::sync::CancellationToken,
     pump_stop: tokio_util::sync::CancellationToken,
@@ -2144,9 +1999,6 @@ impl Drop for RpcOwner<'_> {
     fn drop(&mut self) {
         if self.armed {
             self.run_cancel.cancel();
-            if let Some(client) = self.file_io.take() {
-                client.close();
-            }
             self.backend.shutdown();
             self.failed.cancel();
             self.pump_stop.cancel();
@@ -2154,60 +2006,6 @@ impl Drop for RpcOwner<'_> {
             self.harness.session().set_entry_commit_publisher(None);
         }
     }
-}
-
-fn rpc_get_commands(snapshot: Option<&evo_extensions::RegistrySnapshot>) -> serde_json::Value {
-    let commands: Vec<_> = snapshot
-        .into_iter()
-        .flat_map(|s| s.commands())
-        .map(
-            |command| serde_json::json!({"name": command.name, "description": command.description}),
-        )
-        .collect();
-    serde_json::json!({"commands": commands})
-}
-
-fn rpc_execute_command(
-    snapshot: Option<&evo_extensions::RegistrySnapshot>,
-    request: &serde_json::Value,
-) -> Result<serde_json::Value, String> {
-    let name = request
-        .get("command")
-        .and_then(|v| v.as_str())
-        .filter(|name| !name.trim_start_matches('/').is_empty())
-        .ok_or("command must be a non-empty string")?;
-    let args = match request.get("args") {
-        None => "",
-        Some(value) => value.as_str().ok_or("args must be a string")?,
-    };
-    let command = snapshot
-        .into_iter()
-        .flat_map(|s| s.commands())
-        .find(|c| c.name.trim_start_matches('/') == name.trim_start_matches('/'))
-        .ok_or_else(|| format!("unknown command: {name}"))?;
-    let input = serde_json::json!({"command": name, "args": args}).to_string();
-    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        let mut out = evo_plugin_sdk::StbString::empty();
-        let rc = (command.handler)(
-            evo_plugin_sdk::StbStringRef::from_str(&input),
-            &mut out,
-            command.user_data,
-        );
-        // SAFETY: the callback transfers its output using the host allocator,
-        // matching the TUI command invocation contract.
-        let out = unsafe {
-            evo_plugin_sdk::callbacks::OwnedString::from_raw(
-                out,
-                Some(evo_extensions::host_free_string),
-            )
-        };
-        if rc != 0 {
-            return Err(format!("command failed: {name} (code {rc})"));
-        }
-        serde_json::from_str(&out.to_string_lossy())
-            .map_err(|_| format!("command returned invalid JSON: {name}"))
-    }))
-    .unwrap_or_else(|_| Err(format!("command panicked: {name}")))
 }
 
 async fn drain_rpc_events(
@@ -2265,56 +2063,6 @@ async fn rpc_validate_prompt(
         }
     }
     Ok(result)
-}
-
-async fn rpc_configure_file_io(
-    lane: &Arc<dyn AgentLane>,
-    run_active: bool,
-    router: Option<&Arc<evo_tools::file_io::FileIORouter>>,
-    owner: &mut Option<crate::rpc::file_io::FileIOClient>,
-    writer: &RpcWriter,
-    command: &serde_json::Value,
-) -> Result<serde_json::Value, String> {
-    use evo_tools::file_io::FileIOCapabilities;
-    // `active_operation`, not `snapshot`: a snapshot reads every entry's
-    // label, which takes seconds on a long chat (run_guard_tests.rs).
-    if run_active
-        || lane
-            .active_operation()
-            .await
-            .map_err(|e| e.to_string())?
-            .is_some()
-    {
-        return Err("cannot configure file I/O while a run or prompt validation is active".into());
-    }
-    let read_text = command
-        .get("readText")
-        .and_then(serde_json::Value::as_bool)
-        .ok_or("readText must be a boolean")?;
-    let write_text = command
-        .get("writeText")
-        .and_then(serde_json::Value::as_bool)
-        .ok_or("writeText must be a boolean")?;
-    let router = router.ok_or("this embedded harness has no attached built-in file I/O router")?;
-    // Close the old unique owner before installing a fresh weak backend. After
-    // transport loss the selected router remains client-authoritative: no fallback.
-    if let Some(old) = owner.take() {
-        old.close();
-    }
-    let next =
-        (read_text || write_text).then(|| crate::rpc::file_io::FileIOClient::new(writer.clone()));
-    router
-        .configure(
-            FileIOCapabilities {
-                read_text,
-                write_text,
-            },
-            next.as_ref().map(|c| c.backend()),
-        )
-        .await
-        .map_err(|e| e.to_string())?;
-    *owner = next;
-    Ok(serde_json::json!({"readText": read_text, "writeText": write_text}))
 }
 
 /// Cancellation is delivered even if abort/stop arrives before prompt_text has
@@ -2428,41 +2176,6 @@ fn compaction_json(result: &CompactionResult) -> serde_json::Value {
     };
     value["runId"] = serde_json::json!(result.run_id);
     value
-}
-
-/// Drive the run recovery left behind, unless the caller cancels first.
-///
-/// `Ok(None)` from the lane means there was nothing to resume: the run is
-/// reported as `skipped` so the client can settle without inventing an outcome.
-async fn rpc_resume_cancellable(
-    lane: &Arc<dyn AgentLane>,
-    cancel: tokio_util::sync::CancellationToken,
-) -> Result<serde_json::Value, String> {
-    let resume = async {
-        match lane.resume_pending().await {
-            Ok(Some(result)) => {
-                let (outcome, final_text, error) = rpc_outcome_str(&result.outcome);
-                Ok(serde_json::json!({
-                    "runId": result.run_id,
-                    "outcome": outcome,
-                    "finalText": final_text,
-                    "error": error,
-                    "resumed": true,
-                }))
-            }
-            Ok(None) => Ok(serde_json::json!({"outcome": "skipped", "resumed": false})),
-            Err(error) => Err(error.to_string()),
-        }
-    };
-    tokio::pin!(resume);
-    tokio::select! {
-        biased;
-        _ = cancel.cancelled() => {
-            let _ = lane.abort().await;
-            resume.await
-        }
-        result = &mut resume => result,
-    }
 }
 
 fn rpc_outcome_str(outcome: &HarnessRunOutcome) -> (&'static str, Option<String>, Option<String>) {
@@ -2761,69 +2474,6 @@ fn rpc_now_ms() -> i64 {
         .unwrap_or_default()
 }
 
-fn rpc_message_text(value: &serde_json::Value) -> String {
-    let Some(content) = value.get("content") else {
-        return String::new();
-    };
-    if let Some(text) = content.as_str() {
-        return text.to_string();
-    }
-    content
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(|block| block.get("text").and_then(|text| text.as_str()))
-        .collect::<Vec<_>>()
-        .join("\n")
-}
-
-async fn rpc_get_history(
-    lane: &Arc<dyn AgentLane>,
-    harness: &AgentHarness,
-    msg: &serde_json::Value,
-) -> Result<serde_json::Value, String> {
-    let limit = msg
-        .get("limit")
-        .and_then(serde_json::Value::as_u64)
-        .unwrap_or(100)
-        .clamp(1, 500) as usize;
-    let after_seq = msg.get("afterSeq").and_then(serde_json::Value::as_u64);
-    let before_seq = msg.get("beforeSeq").and_then(serde_json::Value::as_u64);
-    let page = harness
-        .session()
-        .record_page(&evo_harness::session::types::RecordPageQuery {
-            lane: lane.name().to_owned(),
-            after_seq,
-            before_seq,
-            limit,
-            from_end: before_seq.is_some() || after_seq.is_none(),
-        })
-        .await
-        .map_err(|error| error.to_string())?;
-    let records = page.records;
-    let total = page.total;
-    let has_more = total > records.len();
-    let first_seq = records.first().map(LaneRecord::seq);
-    let last_seq = records.last().map(LaneRecord::seq);
-    let open_operations = harness
-        .session()
-        .find_open_operations(lane.name(), Some(50))
-        .await
-        .map_err(|error| error.to_string())?;
-    Ok(serde_json::json!({
-        "records": records.iter().map(|record| serde_json::to_value(record).unwrap_or(serde_json::Value::Null)).collect::<Vec<_>>(),
-        "total": total,
-        "limit": limit,
-        "afterSeq": after_seq,
-        "beforeSeq": before_seq,
-        "firstSeq": first_seq,
-        "lastSeq": last_seq,
-        "hasMore": has_more,
-        "leafId": lane.get_leaf_id().await.ok().flatten(),
-        "openOperations": open_operations.iter().map(|record| serde_json::to_value(record).unwrap_or(serde_json::Value::Null)).collect::<Vec<_>>(),
-    }))
-}
-
 async fn rpc_get_session_branch(
     harness: &AgentHarness,
     msg: &serde_json::Value,
@@ -2989,41 +2639,6 @@ pub(crate) fn branch_entry_query(msg: &serde_json::Value) -> Result<BranchEntryQ
     })
 }
 
-async fn rpc_append_entry(
-    harness: &AgentHarness,
-    msg: &serde_json::Value,
-) -> Result<serde_json::Value, String> {
-    let custom_type = msg
-        .get("customType")
-        .and_then(serde_json::Value::as_str)
-        .filter(|value| !value.trim().is_empty())
-        .ok_or_else(|| "append_entry requires a non-empty string `customType`".to_string())?;
-    crate::resource_selection::validate_public_entry(custom_type, msg.get("data"))?;
-    let entry_id = if let Some(expected) = msg.get("expected") {
-        let guard = serde_json::from_value(expected.clone())
-            .map_err(|error| format!("invalid expected guard: {error}"))?;
-        harness
-            .append_scoped_entry(
-                &guard,
-                evo_harness::agent_harness::ScopedEntry::Custom {
-                    custom_type: custom_type.to_owned(),
-                    data: msg.get("data").cloned(),
-                },
-            )
-            .await
-    } else {
-        harness
-            .append_custom_entry(custom_type, msg.get("data").cloned())
-            .await
-    }
-    .map_err(|error| error.to_string())?;
-    let mut response = serde_json::json!({"entryId": entry_id, "customType": custom_type});
-    if msg.get("expected").is_some() {
-        response["scoped"] = serde_json::json!(true);
-    }
-    Ok(response)
-}
-
 async fn rpc_get_stats(
     lane: &Arc<dyn AgentLane>,
     harness: &AgentHarness,
@@ -3093,77 +2708,6 @@ async fn rpc_get_stats(
         "costTotal": stats.cost_total,
         "cacheHitRatio": if input > 0 { Some(stats.cached_tokens as f64 / input as f64) } else { None::<f64> },
     }))
-}
-
-async fn rpc_get_queue(
-    lane: &Arc<dyn AgentLane>,
-    harness: &AgentHarness,
-    msg: &serde_json::Value,
-) -> Result<serde_json::Value, String> {
-    let include_completed = msg
-        .get("includeCompleted")
-        .and_then(serde_json::Value::as_bool)
-        .unwrap_or(false);
-    // Filter before cloning/hydrating; legacy streaming progress is unrelated.
-    let mut records = Vec::new();
-    for record_type in ["queue_enqueued", "queue_cancelled"] {
-        records.extend(
-            harness
-                .session()
-                .find_records(&RecordQuery {
-                    lane: Some(lane.name().to_string()),
-                    record_type: Some(record_type),
-                    order: Some(EntryOrder::OldestFirst),
-                    ..Default::default()
-                })
-                .await
-                .map_err(|error| error.to_string())?,
-        );
-    }
-    records.sort_unstable_by_key(LaneRecord::seq);
-    let mut cancelled = std::collections::HashMap::<String, u64>::new();
-    for record in &records {
-        if let LaneRecord::QueueCancelled(record) = record {
-            cancelled.insert(record.entry_id.clone(), record.base.seq);
-        }
-    }
-    let mut items = Vec::new();
-    for record in records {
-        let LaneRecord::QueueEnqueued(record) = record else {
-            continue;
-        };
-        let Some(entry_id) = record.target.get("id").and_then(|value| value.as_str()) else {
-            continue;
-        };
-        let (status, completed_seq) = if let Some(seq) = cancelled.get(entry_id) {
-            ("cancelled", Some(*seq))
-        } else if let Some(entry) = harness.get_entry(entry_id).await.ok().flatten() {
-            ("consumed", Some(entry.base().seq))
-        } else {
-            ("queued", None)
-        };
-        if status != "queued" && !include_completed {
-            continue;
-        }
-        let message = record
-            .target
-            .get("message")
-            .cloned()
-            .unwrap_or(serde_json::Value::Null);
-        items.push(serde_json::json!({
-            "entryId": entry_id,
-            "queue": record.queue,
-            "status": status,
-            "text": rpc_message_text(&message),
-            "message": message,
-            "runId": record.run_id,
-            "seq": record.base.seq,
-            "completedSeq": completed_seq,
-        }));
-    }
-    Ok(
-        serde_json::json!({"items": items, "count": items.len(), "includeCompleted": include_completed}),
-    )
 }
 
 async fn rpc_queue_message(
@@ -3576,16 +3120,6 @@ fn rpc_project_transcript(
     Ok(items)
 }
 
-fn rpc_auth_provider_ids(model_catalog: &[evo_ai::Model]) -> std::collections::BTreeSet<String> {
-    let mut providers =
-        std::collections::BTreeSet::from(["anthropic".to_string(), "openai".to_string()]);
-    providers.extend(model_catalog.iter().map(|model| model.provider.clone()));
-    if let Ok(models) = crate::config::load_models_config() {
-        providers.extend(models.providers.keys().cloned());
-    }
-    providers
-}
-
 /// Provider manifests declared by installed packages.
 fn rpc_package_manifests(
     snapshot: Option<&Arc<evo_extensions::RegistrySnapshot>>,
@@ -3868,47 +3402,6 @@ async fn rpc_refresh_provider_models(
     }))
 }
 
-fn rpc_get_auth_status(
-    model_catalog: &[evo_ai::Model],
-    oauth_snapshot: Option<&Arc<evo_extensions::RegistrySnapshot>>,
-) -> serde_json::Value {
-    let store = crate::config::read_auth().unwrap_or_default();
-    let models = crate::config::load_models_config().unwrap_or_default();
-    let manifests = oauth_snapshot.map_or_else(Vec::new, |snapshot| {
-        snapshot
-            .providers()
-            .iter()
-            .filter_map(|provider| snapshot.provider_manifest(&provider.provider_id).cloned())
-            .collect()
-    });
-    let manifests = crate::provider_settings::with_catalog(&manifests);
-    let auth_states = crate::credentials::statuses(&models, &store, &manifests);
-    let providers = rpc_auth_provider_ids(model_catalog)
-        .into_iter()
-        .map(|provider| {
-            let credential = store.get(&provider);
-            let state = auth_states.get(&provider).cloned().unwrap_or(
-                evo_runtime::credentials::AuthState {
-                    status: evo_runtime::credentials::AuthStatus::Missing,
-                    source: crate::credentials::CredentialSource::Missing,
-                },
-            );
-            let oauth = matches!(credential, Some(crate::config::Credential::Oauth { .. }));
-            let oauth_available =
-                oauth_snapshot.is_some_and(|snapshot| snapshot.oauth_provider(&provider).is_some());
-            serde_json::json!({
-                "provider": provider,
-                "ready": state.is_ready(),
-                "source": state.source.as_json_str(),
-                "status": state.status,
-                "oauth": oauth,
-                "oauthAvailable": oauth_available,
-            })
-        })
-        .collect::<Vec<_>>();
-    serde_json::json!({"providers": providers})
-}
-
 fn rpc_oauth(
     snapshot: &Option<Arc<evo_extensions::RegistrySnapshot>>,
     msg: &serde_json::Value,
@@ -4108,32 +3601,6 @@ async fn rpc_configure_external_tools(
     Ok(serde_json::json!({"tools": names, "activeTools": active}))
 }
 
-async fn rpc_get_available_tools(
-    lane: &Arc<dyn AgentLane>,
-    harness: &AgentHarness,
-) -> serde_json::Value {
-    let active: Vec<String> = if harness.has_exact_resources() {
-        harness
-            .execution_context()
-            .ok()
-            .and_then(|v| serde_json::from_value(v["tools"].clone()).ok())
-            .unwrap_or_default()
-    } else {
-        lane.get_active_tools().await.unwrap_or_default()
-    };
-    let tools = harness
-        .get_tools()
-        .await
-        .map(|tools| {
-            tools
-                .iter()
-                .map(|tool| tool.tool.schema().name.clone())
-                .collect::<Vec<_>>()
-        })
-        .unwrap_or_else(|_| active.clone());
-    serde_json::json!({"tools": tools, "activeTools": active})
-}
-
 async fn rpc_set_model(
     lane: &Arc<dyn AgentLane>,
     catalog: &[evo_ai::Model],
@@ -4248,29 +3715,6 @@ async fn rpc_set_thinking_level(
         .await
         .map_err(|e| e.to_string())?;
     Ok(serde_json::json!({"thinkingLevel": level}))
-}
-
-async fn rpc_set_active_tools(
-    lane: &Arc<dyn AgentLane>,
-    msg: &serde_json::Value,
-) -> Result<serde_json::Value, String> {
-    let tools = msg
-        .get("tools")
-        .and_then(|v| v.as_array())
-        .map(|arr| {
-            arr.iter()
-                .map(|v| {
-                    v.as_str()
-                        .map(str::to_owned)
-                        .ok_or("tool names must be strings")
-                })
-                .collect::<Result<Vec<_>, _>>()
-        })
-        .ok_or("set_active_tools requires a `tools` array")??;
-    lane.set_active_tools(tools.clone())
-        .await
-        .map_err(|e| e.to_string())?;
-    Ok(serde_json::json!({"activeTools": tools}))
 }
 
 /// Stable JSON projection for the fine-grained agent lifecycle stream.
@@ -4576,10 +4020,6 @@ mod tests {
                     if scoped {
                         request["expected"] = guard.clone();
                     }
-                    assert!(rpc_append_entry(&harness, &request)
-                        .await
-                        .unwrap_err()
-                        .contains("host-owned"));
                     assert!(host
                         .append_entry(request)
                         .await
@@ -4628,10 +4068,6 @@ mod tests {
                 .await
                 .unwrap_err()
                 .contains("host-owned"));
-            assert!(rpc_append_entry(&harness, &forged)
-                .await
-                .unwrap_err()
-                .contains("host-owned"));
         }
         assert_eq!(
             harness
@@ -4653,7 +4089,6 @@ mod tests {
         let ack = host.append_entry(mutation.clone()).await.unwrap();
         assert_eq!(ack["scoped"], true);
         assert!(host.append_entry(mutation.clone()).await.is_err());
-        assert!(rpc_append_entry(&harness, &mutation).await.is_err());
         for _ in 0..2 {
             let snapshot = host.get_session_branch(serde_json::json!({"customTypes":["goal-state"],"limit":1,"order":"newestFirst"})).await.unwrap();
             let expected = serde_json::json!({"sessionId":snapshot["sessionId"],"leafId":snapshot["leafId"],"customType":"goal-state","entryId":ack["entryId"]});
@@ -4676,14 +4111,14 @@ mod tests {
             .await
             .unwrap();
         let expected = serde_json::json!({"sessionId":snapshot["sessionId"],"leafId":snapshot["leafId"],"customType":"goal-state","entryId":ack["entryId"]});
-        let rpc_ack = rpc_append_entry(
-            &harness,
-            &serde_json::json!({"customType":"goal-state","data":{"goal":"B"},"expected":expected}),
-        )
-        .await
-        .unwrap();
-        assert_eq!(rpc_ack["scoped"], true);
-        assert!(rpc_ack["entryId"].as_str().is_some_and(|id| !id.is_empty()));
+        let next = host
+            .append_entry(
+                serde_json::json!({"customType":"goal-state","data":{"goal":"B"},"expected":expected}),
+            )
+            .await
+            .unwrap();
+        assert_eq!(next["scoped"], true);
+        assert!(next["entryId"].as_str().is_some_and(|id| !id.is_empty()));
     }
 
     #[tokio::test]
@@ -4701,11 +4136,7 @@ mod tests {
         let names = ["alpha", " alpha ", "beta", " beta "];
         for (index, name) in names.iter().enumerate() {
             let args = serde_json::json!({"customType": name, "data": {"n": index}});
-            if index % 2 == 0 {
-                host.append_entry(args).await.unwrap();
-            } else {
-                rpc_append_entry(&harness, &args).await.unwrap();
-            }
+            host.append_entry(args).await.unwrap();
         }
         let request = branch_entry_query(&serde_json::json!({
             "customTypes": ["alpha", " alpha ", "beta", " beta ", "alpha"],
@@ -4914,12 +4345,9 @@ mod tests {
         host.append_entry(serde_json::json!({"customType":"alpha", "data":{"n":1}}))
             .await
             .unwrap();
-        rpc_append_entry(
-            &harness,
-            &serde_json::json!({"customType":"beta", "data":{"n":2}}),
-        )
-        .await
-        .unwrap();
+        host.append_entry(serde_json::json!({"customType":"beta", "data":{"n":2}}))
+            .await
+            .unwrap();
         let valid =
             serde_json::json!({"customTypes":["alpha","beta"], "limit":1, "order":"newestFirst"});
         let expected = host.get_session_branch(valid.clone()).await.unwrap();
@@ -4987,100 +4415,6 @@ mod tests {
         }
     }
 
-    #[tokio::test]
-    async fn rpc_commands_list_and_execute_registered_handler() {
-        extern "C" fn echo(
-            input: evo_plugin_sdk::StbStringRef,
-            out: *mut evo_plugin_sdk::StbString,
-            _: *mut std::ffi::c_void,
-        ) -> i32 {
-            // SAFETY: the RPC invoker provides live input and output pointers.
-            unsafe {
-                *out = evo_plugin_sdk::StbString::from_string(input.as_str().to_owned());
-            }
-            0
-        }
-        let mut registry = evo_extensions::ExtensionRegistry::new();
-        registry.register_command(
-            "echo".into(),
-            "Echo arguments".into(),
-            echo,
-            std::ptr::null_mut(),
-        );
-        let harness = AgentHarness::create(Default::default()).await.unwrap();
-        let output = RpcOutput::default();
-        let input = concat!(
-            "{\"id\":1,\"type\":\"get_commands\"}\n",
-            "{\"id\":2,\"type\":\"execute_command\",\"command\":\"/echo\",\"args\":\"hello world\"}\n",
-            "{\"id\":3,\"type\":\"execute_command\",\"command\":\"missing\"}\n",
-            "{\"id\":4,\"type\":\"execute_command\",\"command\":\"echo\",\"args\":42}\n"
-        );
-        assert_eq!(
-            rpc_with_io(
-                &harness,
-                None,
-                vec![],
-                evo_extensions::UiDialogMailbox::new(),
-                Some(Arc::new(registry.snapshot())),
-                crate::args::RpcMessageUpdates::default(),
-                tokio::io::BufReader::new(input.as_bytes()),
-                output.clone()
-            )
-            .await,
-            0
-        );
-        let messages = output.messages();
-        let response = |id| messages.iter().find(|m| m["id"] == id).unwrap();
-        assert_eq!(response(1)["data"]["commands"][0]["name"], "echo");
-        assert_eq!(
-            response(2)["data"],
-            serde_json::json!({"command":"/echo", "args":"hello world"})
-        );
-        assert_eq!(response(3)["success"], false);
-        assert_eq!(response(4)["success"], false);
-        assert_eq!(rpc_get_commands(None), serde_json::json!({"commands":[]}));
-    }
-
-    #[test]
-    fn rpc_auth_status_shares_header_readiness_and_expired_token_state() {
-        let _guard = crate::config::test_support::env_lock().lock().unwrap();
-        struct RestoreConfig(Option<std::ffi::OsString>);
-        impl Drop for RestoreConfig {
-            fn drop(&mut self) {
-                match self.0.take() {
-                    Some(value) => std::env::set_var(crate::config::CONFIG_DIR_ENV, value),
-                    None => std::env::remove_var(crate::config::CONFIG_DIR_ENV),
-                }
-            }
-        }
-        let _restore = RestoreConfig(std::env::var_os(crate::config::CONFIG_DIR_ENV));
-        let directory = tempfile::tempdir().unwrap();
-        std::env::set_var(crate::config::CONFIG_DIR_ENV, directory.path());
-        std::fs::write(directory.path().join("models.json"), serde_json::json!({"providers": {
-            "header-gateway": {"api":"openai-completions", "headers":{"Authorization":"Bearer header-secret"}, "models":[{"id":"model"}]},
-            "expired-account": {"api":"openai-completions", "models":[]}
-        }}).to_string()).unwrap();
-        std::fs::write(directory.path().join("auth.json"), serde_json::json!({
-            "expired-account": {"type":"oauth", "access":"expired-secret", "refresh":"refresh-secret", "expires":1}
-        }).to_string()).unwrap();
-        let status = rpc_get_auth_status(&[], None);
-        let providers = status["providers"].as_array().unwrap();
-        let header = providers
-            .iter()
-            .find(|row| row["provider"] == "header-gateway")
-            .unwrap();
-        assert_eq!(header["ready"], true);
-        assert_eq!(header["source"], "headers");
-        assert_eq!(header["status"], "ready");
-        let expired = providers
-            .iter()
-            .find(|row| row["provider"] == "expired-account")
-            .unwrap();
-        assert_eq!(expired["ready"], false);
-        assert_eq!(expired["status"], "expired");
-        assert!(!status.to_string().contains("secret"));
-    }
-
     #[test]
     fn oauth_display_drops_token_like_fields() {
         let display = oauth_display(&serde_json::json!({
@@ -5095,18 +4429,6 @@ mod tests {
         assert_eq!(display["title"], "Sign in");
         assert!(display.get("access_token").is_none());
         assert!(display.get("refresh_token").is_none());
-    }
-
-    #[test]
-    fn rpc_message_text_joins_content_blocks_with_real_newlines() {
-        let text = rpc_message_text(&serde_json::json!({
-            "content": [
-                {"type": "text", "text": "first"},
-                {"type": "text", "text": "second"}
-            ]
-        }));
-        assert_eq!(text, "first\nsecond");
-        assert!(!text.contains("\\n"));
     }
 
     #[derive(Clone, Default)]
@@ -5193,89 +4515,6 @@ mod tests {
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-    async fn rpc_paginated_user_summaries_and_context_windows_are_read_only() {
-        use tokio::io::AsyncWriteExt;
-        let (harness, _unused_provider) = rpc_test_harness("must not be called", 0.0).await;
-        let view = harness.view();
-        for index in 0..23 {
-            view.append_message(
-                evo_ai::UserMessage::new(format!("Question {index}"), index).into(),
-            )
-            .await
-            .unwrap();
-        }
-        let pinned = view.get_leaf_id().await.unwrap();
-        let (mut client, output, task) =
-            start_test_rpc(harness, evo_extensions::UiDialogMailbox::new());
-        let ready = output.wait_for(|frame| frame["type"] == "ready").await;
-        for command in ["get_message_summaries", "get_message_window"] {
-            assert!(ready["supportedCommands"]
-                .as_array()
-                .unwrap()
-                .contains(&serde_json::json!(command)));
-        }
-        client
-            .write_all(b"{\"type\":\"get_message_summaries\",\"id\":1,\"limit\":10}\n")
-            .await
-            .unwrap();
-        let first = output.wait_for(|frame| frame["id"] == 1).await;
-        assert_eq!(first["success"], true);
-        assert_eq!(first["data"]["messages"][0]["preview"], "Question 13");
-        assert_eq!(first["data"]["messages"].as_array().unwrap().len(), 10);
-        for (id, command, cursor, value) in [
-            (
-                2,
-                "get_message_summaries",
-                "beforeId",
-                first["data"]["nextBeforeId"].clone(),
-            ),
-            (
-                3,
-                "get_message_window",
-                "anchorId",
-                first["data"]["firstId"].clone(),
-            ),
-        ] {
-            let mut request = serde_json::json!({"id":id,"type":command,"limit":4,"leafId":pinned});
-            request[cursor] = value;
-            client
-                .write_all(format!("{request}\n").as_bytes())
-                .await
-                .unwrap();
-            let page = output.wait_for(|frame| frame["id"] == id).await;
-            assert_eq!(page["success"], true);
-            assert_eq!(page["data"]["messages"].as_array().unwrap().len(), 4);
-            assert_eq!(page["data"]["leafId"], serde_json::json!(pinned));
-        }
-        let context = output.wait_for(|frame| frame["id"] == 3).await;
-        for (id, cursor, key) in [
-            (4, "beforeId", "nextBeforeId"),
-            (5, "afterId", "nextAfterId"),
-        ] {
-            let mut request =
-                serde_json::json!({"type":"get_message_window", "id":id,"leafId":pinned,"limit":4});
-            request[cursor] = context["data"][key].clone();
-            client
-                .write_all(format!("{request}\n").as_bytes())
-                .await
-                .unwrap();
-            let response = output.wait_for(|frame| frame["id"] == id).await;
-            assert_eq!(response["success"], true);
-            assert_eq!(response["data"]["messages"].as_array().unwrap().len(), 4);
-        }
-        client
-            .write_all(b"{\"type\":\"stop\",\"id\":6}\n")
-            .await
-            .unwrap();
-        assert_eq!(task.await.unwrap(), 0);
-        assert_eq!(view.get_leaf_id().await.unwrap(), pinned);
-        assert!(!output
-            .messages()
-            .iter()
-            .any(|frame| frame["type"] == "agent_start"));
-    }
-
-    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn rpc_eof_waits_for_accepted_prompt() {
         use tokio::io::AsyncWriteExt;
         let (harness, _) = rpc_test_harness("completed", 100.0).await;
@@ -5307,38 +4546,6 @@ mod tests {
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-    async fn rpc_append_entry_publishes_generic_commit_event() {
-        use tokio::io::AsyncWriteExt;
-        let (harness, _) = rpc_test_harness("unused", 0.0).await;
-        let (mut client, output, task) =
-            start_test_rpc(harness, evo_extensions::UiDialogMailbox::new());
-        client
-            .write_all(
-                br#"{"type":"append_entry","id":1,"customType":"durable-state","data":{"revision":1}}
-"#,
-            )
-            .await
-            .unwrap();
-
-        let event = output
-            .wait_for(|message| message["type"] == "session_entry_committed")
-            .await;
-        assert_eq!(event["customType"], "durable-state");
-        assert_eq!(event["entryType"], "custom");
-        assert_eq!(event["lane"], "main");
-        assert!(event["entryId"].as_str().is_some());
-
-        client
-            .write_all(
-                br#"{"type":"stop","id":2}
-"#,
-            )
-            .await
-            .unwrap();
-        assert_eq!(task.await.unwrap(), 0);
-    }
-
-    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn rpc_prompt_publishes_committed_message_event() {
         use tokio::io::AsyncWriteExt;
         let (harness, _) = rpc_test_harness("completed", 0.0).await;
@@ -5365,29 +4572,26 @@ mod tests {
         assert_eq!(task.await.unwrap(), 0);
     }
 
-    #[tokio::test]
+    // Commits made while the engine runs are flushed before `stop` returns.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn rpc_stop_flushes_all_accepted_entry_invalidations() {
+        use tokio::io::AsyncWriteExt;
         let (harness, _) = rpc_test_harness("unused", 0.0).await;
-        let output = RpcOutput::default();
-        let mut input = String::new();
-        for id in 1..=4 {
-            input.push_str(&format!(
-                "{{\"type\":\"append_entry\",\"id\":{id},\"customType\":\"durable-state\"}}\n"
-            ));
+        let writer = harness.clone();
+        let (mut client, output, task) =
+            start_test_rpc(harness, evo_extensions::UiDialogMailbox::new());
+        output.wait_for(|frame| frame["type"] == "ready").await;
+        for _ in 0..4 {
+            writer
+                .append_custom_entry("durable-state", None)
+                .await
+                .unwrap();
         }
-        input.push_str("{\"type\":\"stop\",\"id\":5}\n");
-        let result = rpc_with_io(
-            &harness,
-            None,
-            vec![],
-            evo_extensions::UiDialogMailbox::new(),
-            None,
-            crate::args::RpcMessageUpdates::default(),
-            tokio::io::BufReader::new(input.as_bytes()),
-            output.clone(),
-        )
-        .await;
-        assert_eq!(result, 0);
+        client
+            .write_all(b"{\"type\":\"stop\",\"id\":5}\n")
+            .await
+            .unwrap();
+        assert_eq!(task.await.unwrap(), 0);
         let messages = output.messages();
         let commits: std::collections::HashSet<_> = messages
             .iter()
@@ -5401,36 +4605,28 @@ mod tests {
         );
     }
 
-    #[tokio::test]
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn rpc_eof_flushes_queued_entry_invalidations() {
+        use tokio::io::AsyncWriteExt;
         let (harness, _) = rpc_test_harness("unused", 0.0).await;
-        let output = RpcOutput::default();
-        let input = b"{\"type\":\"append_entry\",\"id\":1,\"customType\":\"durable-state\",\"data\":{\"revision\":1}}\n";
-        let result = rpc_with_io(
-            &harness,
-            None,
-            vec![],
-            evo_extensions::UiDialogMailbox::new(),
-            None,
-            crate::args::RpcMessageUpdates::default(),
-            tokio::io::BufReader::new(&input[..]),
-            output.clone(),
-        )
-        .await;
-        assert_eq!(result, 0);
+        let writer = harness.clone();
+        let (mut client, output, task) =
+            start_test_rpc(harness, evo_extensions::UiDialogMailbox::new());
+        output.wait_for(|frame| frame["type"] == "ready").await;
+        writer
+            .append_custom_entry("durable-state", Some(serde_json::json!({"revision": 1})))
+            .await
+            .unwrap();
+        client.shutdown().await.unwrap();
+        assert_eq!(task.await.unwrap(), 0);
         let messages = output.messages();
-        assert!(
-            messages
-                .iter()
-                .any(|m| m["type"] == "response" && m["id"] == 1 && m["success"] == true),
-            "append succeeded: {messages:?}"
-        );
-        assert!(
-            messages
-                .iter()
-                .any(|m| m["type"] == "session_entry_committed"),
-            "EOF must flush the queued commit event: {messages:?}"
-        );
+        let event = messages
+            .iter()
+            .find(|m| m["type"] == "session_entry_committed")
+            .unwrap_or_else(|| panic!("EOF must flush the queued commit event: {messages:?}"));
+        assert_eq!(event["customType"], "durable-state");
+        assert_eq!(event["entryType"], "custom");
+        assert_eq!(event["lane"], "main");
     }
 
     #[tokio::test]
@@ -5441,7 +4637,7 @@ mod tests {
             "{\"type\":\"queue_message\",\"id\":1,\"deliverAs\":\"followUp\",\"contentBlocks\":[{\"type\":\"text\",\"text\":\"from blocks\"}]}\n",
             "{\"type\":\"queue_message\",\"id\":2,\"deliverAs\":\"steer\",\"message\":\"plain\"}\n",
             "{\"type\":\"queue_message\",\"id\":3,\"contentBlocks\":[{\"type\":\"video\"}]}\n",
-            "{\"type\":\"get_queue\",\"id\":4}\n",
+            "{\"type\":\"get_state\",\"id\":4}\n",
         );
         let code = rpc_with_io(
             &harness,
@@ -5467,12 +4663,11 @@ mod tests {
         assert_eq!(reply(1)["data"]["queue"], "followUp");
         assert_eq!(reply(2)["success"], true, "{messages:?}");
         assert_eq!(reply(3)["success"], false, "an invalid block is refused");
-        let queue = reply(4);
-        let texts: Vec<_> = queue["data"]["items"]
-            .as_array()
-            .unwrap()
+        let queue = reply(4)["data"]["queue"].clone();
+        let texts: Vec<_> = ["steering", "followUp"]
             .iter()
-            .map(|item| item["text"].as_str().unwrap_or_default().to_string())
+            .flat_map(|key| queue[key].as_array().cloned().unwrap_or_default())
+            .map(|text| text.as_str().unwrap_or_default().to_string())
             .collect();
         assert!(texts.contains(&"from blocks".to_string()), "{queue}");
         assert!(texts.contains(&"plain".to_string()), "{queue}");

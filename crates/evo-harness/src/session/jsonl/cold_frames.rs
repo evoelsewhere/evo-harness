@@ -659,31 +659,6 @@ impl ResidentState {
             leaf_id,
         })
     }
-    pub fn summary_plan(
-        &self,
-        lane: &str,
-        query: &MessageSummaryQuery,
-    ) -> SessionResult<SummaryPlan> {
-        let selected = self.reducer.select_message_summaries(lane, query)?;
-        Ok(SummaryPlan {
-            selected: self.refs(selected.indices),
-            has_more: selected.has_more,
-            leaf_id: selected
-                .leaf
-                .map(|i| self.reducer.entry_meta(i).unwrap().id.clone()),
-        })
-    }
-    pub fn window_plan(&self, lane: &str, query: &MessageWindowQuery) -> SessionResult<WindowPlan> {
-        let selected = self.reducer.select_message_window(lane, query)?;
-        Ok(WindowPlan {
-            selected: self.refs(selected.indices),
-            before: selected.has_more_before,
-            after: selected.has_more_after,
-            leaf_id: selected
-                .leaf
-                .map(|i| self.reducer.entry_meta(i).unwrap().id.clone()),
-        })
-    }
     pub fn record_plan(&self, query: &RecordQuery) -> SessionResult<RecordPlan> {
         let hot = self.reducer.find_records(query)?;
         let mut selected: Vec<_> = hot.into_iter().map(Selected::Hot).collect();
@@ -1055,68 +1030,6 @@ impl ContextPlan {
             crate::session::context::build_session_context_owned(entries, &Default::default())
                 .messages;
         Ok(self.facts)
-    }
-}
-pub(super) struct SummaryPlan {
-    selected: Vec<JsonlPayload>,
-    has_more: bool,
-    leaf_id: Option<String>,
-}
-impl SummaryPlan {
-    pub async fn read(self) -> SessionResult<MessageSummaryPage> {
-        let mut messages = Vec::new();
-        for payload in self.selected {
-            let entry = payload.read().await?;
-            let Some(evo_agent::message::AgentMessage::User(user)) = entry.as_message() else {
-                return Err(SessionError::invalid_entry("user index invariant"));
-            };
-            let (preview, has_images) = crate::session::message_preview::preview(&user.content);
-            messages.push(MessageSummary {
-                entry_id: entry.id().into(),
-                role: "user".into(),
-                preview,
-                timestamp: user.timestamp,
-                has_images,
-            });
-        }
-        let first_id = messages.first().map(|m| m.entry_id.clone());
-        let last_id = messages.last().map(|m| m.entry_id.clone());
-        Ok(MessageSummaryPage {
-            filtered: true,
-            role: "user".into(),
-            next_before_id: self.has_more.then(|| first_id.clone()).flatten(),
-            first_id,
-            last_id,
-            messages,
-            has_more: self.has_more,
-            leaf_id: self.leaf_id,
-        })
-    }
-}
-pub(super) struct WindowPlan {
-    selected: Vec<JsonlPayload>,
-    before: bool,
-    after: bool,
-    leaf_id: Option<String>,
-}
-impl WindowPlan {
-    pub async fn read(self) -> SessionResult<MessageWindowPage> {
-        let mut entries = Vec::new();
-        for payload in self.selected {
-            entries.push(payload.read().await?);
-        }
-        let first_id = entries.first().map(|e| e.id().to_owned());
-        let last_id = entries.last().map(|e| e.id().to_owned());
-        Ok(MessageWindowPage {
-            next_before_id: self.before.then(|| first_id.clone()).flatten(),
-            next_after_id: self.after.then(|| last_id.clone()).flatten(),
-            first_id,
-            last_id,
-            entries,
-            has_more_before: self.before,
-            has_more_after: self.after,
-            leaf_id: self.leaf_id,
-        })
     }
 }
 enum Selected<T> {

@@ -184,13 +184,10 @@ async fn configure_external_tools_does_not_read_labels() {
 }
 
 #[tokio::test]
-async fn configure_file_io_and_navigate_do_not_read_labels() {
+async fn navigate_does_not_read_labels() {
     let (harness, probe) = chat(50).await;
     let lane = harness.lane("main");
-    let (writer, _task, _) =
-        crate::rpc::writer::start_rpc_writer(std::io::sink(), Default::default());
-    // Whatever they answer: the run check before it must not read labels.
-    let _ = rpc_configure_file_io(&lane, false, None, &mut None, &writer, &json!({})).await;
+    // Whatever it answers: the run check before it must not read labels.
     let _ = rpc_navigate(&lane, &json!({ "targetId": "message-0" })).await;
     assert_eq!(probe.label_reads.load(Ordering::Relaxed), 0);
 }

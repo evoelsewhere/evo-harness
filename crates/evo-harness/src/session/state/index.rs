@@ -8,8 +8,6 @@ pub(crate) struct IndexedState<P: Clone> {
     pub(super) entries: Vec<P>,
     pub(super) metadata: Vec<EntryMeta>,
     pub(super) entries_by_id: HashMap<String, usize>,
-    // Rebuilt by replay, including imported/forked entries; never persisted separately.
-    pub(super) nearest_user: Vec<Option<usize>>,
     pub(super) records: Vec<LaneRecord>,
     // Resident append bodies are the only records that a clear can retire.
     // Cold-only replay uses this as an O(1) guard before considering records.
@@ -38,7 +36,6 @@ impl<P: Clone> IndexedState<P> {
             entries: Vec::new(),
             metadata: Vec::new(),
             entries_by_id: HashMap::new(),
-            nearest_user: Vec::new(),
             records: Vec::new(),
             hot_append_count: 0,
             #[cfg(test)]
@@ -416,15 +413,6 @@ impl<P: Clone> IndexedState<P> {
                 let meta = EntryMeta::from_entry(&entry);
                 // Construct payload only after validation, before committing any state.
                 let payload = payload(&entry);
-                let nearest_user = if meta.is_user() {
-                    Some(self.entries.len())
-                } else {
-                    entry
-                        .parent_id()
-                        .and_then(|id| self.entries_by_id.get(id))
-                        .and_then(|index| self.nearest_user[*index])
-                };
-                self.nearest_user.push(nearest_user);
                 let is_message = matches!(entry, Entry::Message(_));
                 self.sequence = seq;
                 self.used_ids.insert(entry.id().to_string());

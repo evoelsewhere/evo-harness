@@ -34,7 +34,7 @@ pub fn capabilities() -> Value {
         "host":{"name":crate::APP_NAME,"version":crate::VERSION},
         "exactSelection":{"versions":[1],"startupFlag":"--resource-config","mode":"rpc",
             "maxConfigBytes":MAX_SELECTION_BYTES,"maxSnapshotBytes":MAX_STATE_BYTES,
-            "stateCommand":"get_resource_state","toolModes":["default","only","none"],
+            "toolModes":["default","only","none"],
             "packageScopes":["project","global"],"ordinaryReopen":"immutable","hotApply":false},
         "management":crate::resource_management::capabilities(),
         "transition":transition_capability(),"savedSessionRead":crate::saved_session_read::capabilities(),"loadedFacts":false})
@@ -500,7 +500,7 @@ pub async fn get_resource_state(harness: &AgentHarness) -> Result<Value, String>
             .filter(|s| std::sync::Arc::ptr_eq(s, &storage))
             .map(|_| state.clone())
     });
-    let mut state = state.ok_or("get_resource_state requires --resource-config v1")?;
+    let mut state = state.ok_or("resource state requires --resource-config v1")?;
     let metadata = harness
         .session()
         .get_metadata()

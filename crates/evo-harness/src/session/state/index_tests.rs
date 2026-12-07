@@ -1,8 +1,7 @@
 //! The same reducer must work with payloads that cannot masquerade as Entries.
 use super::*;
 use crate::session::types::{
-    AssistantFrameOp, AssistantFrameRecord, CustomEntry, EntryBase, MessageEntry,
-    MessageSummaryQuery, MessageWindowQuery, RecordBase,
+    AssistantFrameOp, AssistantFrameRecord, CustomEntry, EntryBase, MessageEntry, RecordBase,
 };
 
 #[derive(Clone, Debug, PartialEq)]
@@ -84,41 +83,6 @@ fn cold_and_eager_replay_have_identical_metadata_and_selections() {
         assert_eq!(cold.get_label("a"), eager.get_label("a"));
         assert_eq!(cold.records(), eager.index.records());
     }
-    let query = MessageSummaryQuery::default();
-    let selected = cold.select_message_summaries("main", &query).unwrap();
-    let page = eager.message_summaries("main", &query).unwrap();
-    let ids: Vec<_> = selected
-        .indices
-        .iter()
-        .map(|&i| cold.entry_meta(i).unwrap().id())
-        .collect();
-    assert_eq!(
-        ids,
-        page.messages
-            .iter()
-            .map(|message| message.entry_id.as_str())
-            .collect::<Vec<_>>()
-    );
-    assert_eq!(selected.has_more, page.has_more);
-    let query = MessageWindowQuery {
-        anchor_id: Some("b".into()),
-        limit: 2,
-        ..Default::default()
-    };
-    let selected = cold.select_message_window("main", &query).unwrap();
-    let page = eager.message_window("main", &query).unwrap();
-    assert_eq!(
-        selected
-            .indices
-            .iter()
-            .map(|&i| cold.entry_meta(i).unwrap().id())
-            .collect::<Vec<_>>(),
-        page.entries.iter().map(Entry::id).collect::<Vec<_>>()
-    );
-    assert_eq!(
-        (selected.has_more_before, selected.has_more_after),
-        (page.has_more_before, page.has_more_after)
-    );
     assert_eq!(
         cold.walk_to_root(Some("c"), &BranchBounds::default())
             .unwrap(),
