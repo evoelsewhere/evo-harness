@@ -92,27 +92,33 @@ export const scm = {
 
 // A transcript asks for every turn's overlap as its turns mount: the questions
 // of one tick go to the shell as one call per chat.
-const overlapQuestions = new Map<string, Map<string, ((chats: string[]) => void)[]>>();
-
-function askOverlap(chat: string, runId: string): Promise<string[]> {
-  return new Promise((resolve) => {
-    let runs = overlapQuestions.get(chat);
-    if (!runs) {
-      const asked = new Map<string, ((chats: string[]) => void)[]>();
-      overlapQuestions.set(chat, asked);
-      runs = asked;
-      queueMicrotask(() => {
-        overlapQuestions.delete(chat);
-        invoke<Record<string, string[]>>("turn_overlaps", { chat, runIds: [...asked.keys()] })
-          .catch((): Record<string, string[]> => ({}))
-          .then((answers) => {
-            for (const [run, waiting] of asked) for (const done of waiting) done(answers[run] ?? []);
-          });
-      });
-    }
-    runs.set(runId, [...(runs.get(runId) ?? []), resolve]);
-  });
+export function overlapBatcher(
+  ask: (chat: string, runIds: string[]) => Promise<Record<string, string[]>>,
+): (chat: string, runId: string) => Promise<string[]> {
+  const questions = new Map<string, Map<string, ((chats: string[]) => void)[]>>();
+  return (chat, runId) =>
+    new Promise((resolve) => {
+      let runs = questions.get(chat);
+      if (!runs) {
+        const asked = new Map<string, ((chats: string[]) => void)[]>();
+        questions.set(chat, asked);
+        runs = asked;
+        queueMicrotask(() => {
+          questions.delete(chat);
+          ask(chat, [...asked.keys()])
+            .catch((): Record<string, string[]> => ({}))
+            .then((answers) => {
+              for (const [run, waiting] of asked) for (const done of waiting) done(answers[run] ?? []);
+            });
+        });
+      }
+      runs.set(runId, [...(runs.get(runId) ?? []), resolve]);
+    });
 }
+
+const askOverlap = overlapBatcher((chat, runIds) =>
+  invoke<Record<string, string[]>>("turn_overlaps", { chat, runIds }),
+);
 
 /** The draft input's limit: the staged diff is cut at a file boundary below it. */
 export const DRAFT_DIFF_MAX = 64 * 1024;
