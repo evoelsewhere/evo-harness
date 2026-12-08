@@ -1635,12 +1635,20 @@ pub fn engine_set_composing(app: AppHandle, window: tauri::Window, chat: Option<
     }
 }
 
-/// Other chats that ran in the same folder while `chat`'s run `runId` ran,
-/// in this app run (docs/features/source-control/spec.md, edge case "two
-/// chats"; plan 3.3).
+/// For each of `chat`'s runs `runIds`, the other chats that ran in the same
+/// folder meanwhile, in this app run (docs/features/source-control/spec.md,
+/// edge case "two chats"; plan 3.3). One call for a whole transcript; runs
+/// with no overlap are left out.
 #[tauri::command]
-pub fn turn_overlap(app: AppHandle, chat: String, run_id: String) -> Vec<String> {
-    app.state::<EngineSupervisor>().turn_overlap(&chat, &run_id)
+pub fn turn_overlaps(app: AppHandle, chat: String, run_ids: Vec<String>) -> HashMap<String, Vec<String>> {
+    let supervisor = app.state::<EngineSupervisor>();
+    run_ids
+        .into_iter()
+        .filter_map(|run| {
+            let chats = supervisor.turn_overlap(&chat, &run);
+            (!chats.is_empty()).then_some((run, chats))
+        })
+        .collect()
 }
 
 /// Every open question of `chat` (a window that rebuilds its transcript draws them again, FR-9).

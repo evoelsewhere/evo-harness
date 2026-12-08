@@ -87,8 +87,32 @@ export const scm = {
   /** Remove a deleted chat's checkpoints from its folder's repository. */
   dropCheckpoints: (cwd: string, chat: string) => invoke<void>("checkpoints_drop", { cwd, chat }),
   /** Other chats that ran in the same folder while `runId` ran (this app run). */
-  turnOverlap: (chat: string, runId: string) => invoke<string[]>("turn_overlap", { chat, runId }),
+  turnOverlap: (chat: string, runId: string) => askOverlap(chat, runId),
 };
+
+// A transcript asks for every turn's overlap as its turns mount: the questions
+// of one tick go to the shell as one call per chat.
+const overlapQuestions = new Map<string, Map<string, ((chats: string[]) => void)[]>>();
+
+function askOverlap(chat: string, runId: string): Promise<string[]> {
+  return new Promise((resolve) => {
+    let runs = overlapQuestions.get(chat);
+    if (!runs) {
+      const asked = new Map<string, ((chats: string[]) => void)[]>();
+      overlapQuestions.set(chat, asked);
+      runs = asked;
+      queueMicrotask(() => {
+        overlapQuestions.delete(chat);
+        invoke<Record<string, string[]>>("turn_overlaps", { chat, runIds: [...asked.keys()] })
+          .catch((): Record<string, string[]> => ({}))
+          .then((answers) => {
+            for (const [run, waiting] of asked) for (const done of waiting) done(answers[run] ?? []);
+          });
+      });
+    }
+    runs.set(runId, [...(runs.get(runId) ?? []), resolve]);
+  });
+}
 
 /** The draft input's limit: the staged diff is cut at a file boundary below it. */
 export const DRAFT_DIFF_MAX = 64 * 1024;

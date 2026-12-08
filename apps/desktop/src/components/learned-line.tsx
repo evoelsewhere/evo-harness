@@ -21,15 +21,31 @@ function changedLines(before: string | null, after: string | null) {
   };
 }
 
+/** A chat's rows by the reply they follow, built once per load rather than once per line. */
+const indexes = new WeakMap<JournalEntry[], Map<string, JournalEntry[]>>();
+function byReply(rows: JournalEntry[]): Map<string, JournalEntry[]> {
+  let index = indexes.get(rows);
+  if (!index) {
+    index = new Map();
+    for (const row of rows) {
+      if (!row.replyId || row.action === "undone") continue;
+      index.set(row.replyId, [...(index.get(row.replyId) ?? []), row]);
+    }
+    indexes.set(rows, index);
+  }
+  return index;
+}
+
 export function LearnedLine({ chat, turnEntry, className }: { chat: string; turnEntry?: string | null; className?: string }) {
   const rows = useLearnedStore((s) => s.byChat[chat] ?? EMPTY);
   const load = useLearnedStore((s) => s.load);
+  const ensure = useLearnedStore((s) => s.ensure);
   const [open, setOpen] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
   React.useEffect(() => {
-    if (!(chat in useLearnedStore.getState().byChat)) void load(chat);
-  }, [chat, load]);
-  const mine = turnEntry ? rows.filter((row) => row.replyId === turnEntry && row.action !== "undone") : EMPTY;
+    void ensure(chat);
+  }, [chat, ensure]);
+  const mine = turnEntry ? (byReply(rows).get(turnEntry) ?? EMPTY) : EMPTY;
   if (mine.length === 0) return null;
   const names = [...new Set(mine.map((row) => row.name))];
   const undo = async (row: JournalEntry) => {

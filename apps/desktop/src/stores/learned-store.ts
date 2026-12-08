@@ -10,9 +10,13 @@ import { db, type JournalEntry } from "@/lib/db";
 interface LearnedStore {
   byChat: Record<string, JournalEntry[]>;
   load(chat: string): Promise<void>;
+  /** Load `chat` once: the lines of a transcript all ask as they mount. */
+  ensure(chat: string): Promise<void>;
 }
 
 let listening = false;
+/** First loads in flight, so a transcript's lines share one call. */
+const loading = new Map<string, Promise<void>>();
 
 export const useLearnedStore = create<LearnedStore>((set, get) => ({
   byChat: {},
@@ -25,5 +29,16 @@ export const useLearnedStore = create<LearnedStore>((set, get) => ({
     }
     const rows = await db.learnedForChat(chat).catch((): JournalEntry[] => []);
     set((state) => ({ byChat: { ...state.byChat, [chat]: rows } }));
+  },
+  ensure(chat) {
+    if (chat in get().byChat) return Promise.resolve();
+    let first = loading.get(chat);
+    if (!first) {
+      first = get()
+        .load(chat)
+        .finally(() => loading.delete(chat));
+      loading.set(chat, first);
+    }
+    return first;
   },
 }));

@@ -347,7 +347,7 @@ pub fn run() {
             supervisor::engine_detach,
             supervisor::engine_hold,
             supervisor::engine_questions,
-            supervisor::turn_overlap,
+            supervisor::turn_overlaps,
             supervisor::engine_set_composing,
             supervisor::settings::settings_import_window,
             supervisor::settings::engine_reload_resources,
