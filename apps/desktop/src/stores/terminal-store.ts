@@ -23,7 +23,7 @@ import {
 import { inTauri } from "@/lib/platform";
 import { shellIntegrationEnabled } from "@/features/terminal/settings";
 import { forgetTabChat, recalledTabChat, rememberTabChat } from "@/lib/tab-chats";
-import { TerminalInstance } from "@/features/terminal/terminal-instance";
+import type { TerminalInstance } from "@/features/terminal/terminal-instance";
 import { useUiStore } from "./ui-store";
 
 export interface TerminalTab {
@@ -96,6 +96,10 @@ interface TerminalStore {
 
 const instances = new Map<string, TerminalInstance>();
 
+/** xterm and the terminal view load with the first terminal, not with the app. */
+let terminalModule: typeof import("@/features/terminal/terminal-instance") | null = null;
+const loadTerminal = async () => (terminalModule ??= await import("@/features/terminal/terminal-instance"));
+
 const keyOf = (chat: string | null) => chat ?? "";
 
 /** The tabs of `chat`. */
@@ -143,7 +147,9 @@ export const useTerminalStore = create<TerminalStore>()(
       const patch = (key: string, change: Partial<TerminalTab>) =>
         set((s) => ({ tabs: s.tabs.map((tab) => (tab.key === key ? { ...tab, ...change } : tab)) }));
 
+      /** After `loadTerminal()`: the terminal view for `key`'s tab. */
       const instanceFor = (key: string) => {
+        const { TerminalInstance } = terminalModule!;
         const instance = new TerminalInstance({
           onTitle: (title) => patch(key, { title }),
           onFindRequest: () => {
@@ -220,6 +226,8 @@ export const useTerminalStore = create<TerminalStore>()(
       /** A shell that already runs in the native layer joins its chat's tabs (after a reload, or when an agent tool started it). */
       const adopt = async (pty: AdoptedPty, chat: string | null, options: { activate: boolean }) => {
         const key = pty.key;
+        await loadTerminal();
+        // Checked after the load: another adopt of the same pty may have finished meanwhile.
         if (get().tabs.some((t) => t.key === key)) return;
         const instance = instanceFor(key);
         set((s) => ({
@@ -352,6 +360,7 @@ export const useTerminalStore = create<TerminalStore>()(
           const chat = options.chat !== undefined ? options.chat : (options.owner ?? get().chat);
           const shell = options.shell ?? get().defaultShell ?? undefined;
           const known = get().shells.find((s) => s.id === shell) ?? get().shells[0];
+          await loadTerminal();
           instanceFor(key);
           set((s) => ({
             tabs: [

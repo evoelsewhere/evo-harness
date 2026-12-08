@@ -822,8 +822,8 @@ function ComingSoon({ section }: { section: CustomizeSection }) {
 const ENGINE_SECTIONS: CustomizeSection[] = ["instructions", "skills", "agents", "hooks"];
 
 /** Customize: instructions, skills, subagents, connectors, plugins and hooks. */
-/** The sections Evo Mates shows: those about mates (connected-apps FR-3). */
-export const MATES_SECTIONS: CustomizeSection[] = ["instructions", "skills", "connectors", "plugins"];
+
+export { MATES_SECTIONS } from "./mates-sections";
 
 /** The section to show: the one asked for, unless this window does not show it. */
 export function sectionShown(asked: CustomizeSection, only: CustomizeSection[] | undefined, chatOpen: boolean): CustomizeSection {

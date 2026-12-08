@@ -8,7 +8,6 @@ import { DragGhost } from "@/features/split/drop-overlay";
 import { SummaryCard } from "@/features/chat/summary-card";
 import { RightPanel, ToolRail } from "@/features/panels/right-panel";
 import { CommandPalette } from "@/features/sessions/command-palette";
-import { SettingsDialog } from "@/features/settings/settings-view";
 import { UpdatesHost } from "@/features/updates";
 import { AppSidebar } from "@/features/shell/app-sidebar";
 import { Toaster } from "@/features/notifications/toaster";
@@ -22,9 +21,7 @@ import { MacMenu } from "@/features/shell/mac-menu";
 import { QuitDialog } from "@/features/shell/quit-dialog";
 import { ShortcutsDialog } from "@/features/shell/shortcuts-dialog";
 import { useAppBootstrap, useAppHotkeys } from "./use-app-bootstrap";
-import { CustomizePage } from "@/features/customize/customize-page";
-import { SchedulerPage } from "@/features/scheduler/scheduler-page";
-import { UsagePage } from "@/features/usage/usage-page";
+import { CustomizePage, LazySettings, SchedulerPage, UsagePage } from "./lazy-pages";
 import { AiQuestionDialog, DeviceCodeDialog, PermissionRequestDialog, PluginPage } from "@/features/plugin-ui";
 
 /** Below this width (right of the sidebar) the side panel overlays instead of splitting. */
@@ -214,14 +211,18 @@ export function App() {
           <div className="flex h-full min-w-0 flex-col">
             <WindowTitleBar />
             <div className="min-h-0 flex-1">
-              <SchedulerPage />
+              <React.Suspense fallback={null}>
+                <SchedulerPage />
+              </React.Suspense>
             </div>
           </div>
         ) : usageOpen && !solo ? (
           <div className="flex h-full min-w-0 flex-col">
             <WindowTitleBar />
             <div className="min-h-0 flex-1">
-              <UsagePage />
+              <React.Suspense fallback={null}>
+                <UsagePage />
+              </React.Suspense>
             </div>
           </div>
         ) : pluginPage && !solo ? (
@@ -236,7 +237,9 @@ export function App() {
           <div className="flex h-full min-w-0 flex-col">
             <WindowTitleBar />
             <div className="min-h-0 flex-1">
-              <CustomizePage />
+              <React.Suspense fallback={null}>
+                <CustomizePage />
+              </React.Suspense>
             </div>
           </div>
         ) : (
@@ -247,7 +250,7 @@ export function App() {
         )}
       </SidebarInset>
       <CommandPalette />
-      <SettingsDialog />
+      <LazySettings />
       {/* "N chats are working. Quit anyway?" in whichever window the shell asks (FR-11). */}
       <QuitDialog />
       {/* Ctrl/⌘+/ lists every shortcut (ux-polish FR-7). */}

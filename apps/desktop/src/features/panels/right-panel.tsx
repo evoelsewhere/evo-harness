@@ -1,3 +1,4 @@
+import * as React from "react";
 import { PanelRightCloseIcon, PanelRightOpenIcon } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { ContextMenu, ContextMenuContent, ContextMenuTrigger } from "@/components/ui/context-menu";
@@ -8,14 +9,22 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip
 import { modKey } from "@/lib/platform";
 import { cn } from "@/lib/utils";
 import { BrowserPanel } from "@/features/browser";
-import { FilesPanel } from "@/features/files";
+// Office files the agent writes open and refresh in Files (side effect).
+import "@/features/files";
 import { MemoryPanel } from "@/features/memory";
 import { SideChatPanel } from "@/features/side-chat";
-import { SourceControlPanel } from "@/features/source-control";
-import { TerminalPanel } from "@/features/terminal";
 import { PluginPanel } from "@/features/plugin-ui";
 import { useUiStore, type PanelId } from "@/stores/ui-store";
 import { panelById, usePanels, type PanelDefinition } from "./panel-registry";
+
+// The heavy tools (xterm, CodeMirror) load the first time they open.
+const TerminalPanel = React.lazy(() =>
+  import("@/features/terminal/terminal-panel").then((m) => ({ default: m.TerminalPanel })),
+);
+const FilesPanel = React.lazy(() => import("@/features/files/files-panel").then((m) => ({ default: m.FilesPanel })));
+const SourceControlPanel = React.lazy(() =>
+  import("@/features/source-control/source-control-panel").then((m) => ({ default: m.SourceControlPanel })),
+);
 
 /** Tools that lay out and scroll their own content. */
 const FULL_BLEED = new Set<PanelId>(["terminal", "side-chat", "files", "source-control", "browser", "memory"]);
@@ -223,6 +232,7 @@ export function RightPanel({ variant = "docked" }: { variant?: "docked" | "overl
           pluginPanel || (panel && FULL_BLEED.has(panel.id)) ? "overflow-hidden" : "overflow-auto",
         )}
       >
+        <React.Suspense fallback={null}>
         {pluginPanel ? (
           <PluginPanel key={pluginPanel} panel={pluginPanel} />
         ) : panel?.id === "terminal" ? (
@@ -250,6 +260,7 @@ export function RightPanel({ variant = "docked" }: { variant?: "docked" | "overl
         ) : (
           <PanelLauncher />
         )}
+        </React.Suspense>
       </div>
       {!docked && <ToolRail className="border-l border-border/60" />}
     </div>

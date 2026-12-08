@@ -10,7 +10,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { ArrowLeftIcon } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { CustomizePage, MATES_SECTIONS } from "@/features/customize/customize-page";
+import { CustomizePage, LazySettings } from "@/app/lazy-pages";
 import { MateModelPicker } from "@/features/mates/model-picker";
 import { ChannelView } from "@/features/mates/channel-view";
 import { BoardView } from "@/features/mates/board-view";
@@ -41,7 +41,6 @@ import { TodayPage } from "@/features/mates/today";
 import { startShellNotices } from "@/features/notifications/notify";
 import { startNotificationPrefs } from "@/stores/notification-prefs-store";
 import { Toaster } from "@/features/notifications/toaster";
-import { SettingsDialog } from "@/features/settings/settings-view";
 import { QuitDialog } from "@/features/shell/quit-dialog";
 import { WindowControls } from "@/features/shell/window-controls";
 import { installErrorLogging, log } from "@/lib/db";
@@ -52,6 +51,7 @@ import { useEngineStore } from "@/stores/engine-store";
 import { seenNow, useMatesStore } from "@/stores/mates-store";
 import { useSessionStore } from "@/stores/session-store";
 import { useUiStore } from "@/stores/ui-store";
+import { MATES_SECTIONS } from "@/features/customize/mates-sections";
 import { MatesThreadSkeleton } from "@/features/mates/thread-skeleton";
 
 /** The window's width, kept current (FR-1, FR-31). */
@@ -145,7 +145,9 @@ function MatesCustomize() {
         </Button>
       </div>
       <div className="min-h-0 flex-1">
-        <CustomizePage only={MATES_SECTIONS} />
+        <React.Suspense fallback={null}>
+          <CustomizePage only={MATES_SECTIONS} />
+        </React.Suspense>
       </div>
     </div>
   );
@@ -266,7 +268,7 @@ export function MatesApp() {
       {/* "N chats are working. Quit anyway?" when the shell asks in this window. */}
       <QuitDialog />
       {/* Settings, the same as Evo Harness's (FR-29: the sidebar's footer opens it). */}
-      <SettingsDialog />
+      <LazySettings />
       {/* In-app notices ("File not found", …) show here too, as in Evo Harness. */}
       <Toaster />
       {/* Ctrl+K and Ctrl+/ (FR-7, FR-8). */}
