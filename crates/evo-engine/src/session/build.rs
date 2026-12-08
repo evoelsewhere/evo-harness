@@ -480,37 +480,13 @@ pub async fn build_prepared(
     // string OR a readable file path (mirrors TS `resolvePromptInput`).
     // Each appended text keeps a stable key, so a change to one reaches the
     // agent as an update note (docs/features/prompt-cache/spec.md, FR-3).
-    let mut append_texts: Vec<(String, String)> = Vec::new();
-    for (index, extra) in args.append_system_prompt.iter().enumerate() {
-        let text = read_append_target(extra, &mut context_paths).unwrap_or_else(|| extra.clone());
-        append_texts.push((format!("append:{index}"), text));
-    }
-    if let Some(selected) = &resource_selection {
-        append_texts.extend(
-            selected
-                .instructions
-                .iter()
-                .enumerate()
-                .map(|(index, (_, _, text))| (format!("instructions:{index}"), text.clone())),
-        );
-    }
-    if args.append_system_prompt.is_empty() && resource_selection.is_none() {
-        if let Some(path) = project_trusted
-            .then(|| discover_append_system_prompt_file(cwd))
-            .flatten()
-        {
-            if let Some(text) = read_prompt_source(&path, &mut context_paths) {
-                append_texts.push(("append:file".into(), text));
-            }
-        }
-    }
-    // Memory across chats: how to use it and its index (`memory.rs`). A chat
-    // started without memory gets no section (`--no-memory`).
-    // The role a nested session runs as (session_roles.rs, FR-1).
-    append_texts.extend(crate::session_roles::prompt_block().map(|text| ("role".into(), text)));
-    if resource_selection.is_none() && !args.no_memory {
-        append_texts.extend(crate::memory::prompt_block(cwd).map(|text| ("memory".into(), text)));
-    }
+    let append_texts = startup_append_texts(
+        args,
+        cwd,
+        project_trusted,
+        resource_selection.as_ref(),
+        &mut context_paths,
+    );
     let append_join = joined_texts(&append_texts);
 
     // ---- Resource discovery (skills + prompt-templates + context-files) ----
@@ -547,109 +523,17 @@ pub async fn build_prepared(
         .map(|snap| emit_resources_discover(&cwd_str, "startup", &snap))
         .unwrap_or_default();
 
-    let mut skills: Vec<evo_harness::types::Skill> = Vec::new();
-    let mut skill_diags: Vec<evo_harness::skills::SkillDiagnostic> = Vec::new();
-    let mut resource_diags: Vec<evo_harness::diagnostics::ResourceDiagnostic> = Vec::new();
-    if let Some(selected) = &resource_selection {
-        // Consume the preflight's parsed resources, never rediscover or reread
-        // selected Skills after executable registration / writer opening.
-        skills = selected
-            .validated_skills()
-            .map_err(BuildError::HarnessCreate)?
-            .skills
-            .clone();
-    } else if !args.no_skills {
-        let mut dirs = if args.dev_local_only || args.project_only {
-            project_skill_dirs(cwd)
-        } else if project_trusted {
-            skill_dirs(cwd)
-        } else {
-            global_skill_dirs()
-        };
-        dirs.extend(args.skill.iter().cloned());
-        dirs.extend(discovered.skill_paths.iter().map(PathBuf::from));
-        let mut result = load_skills_with_precedence(&env_dyn, &dirs).await;
-        // Enabled plugins' skills, named `plugin:skill`.
-        result.skills.extend(crate::plugins::skills(&env_dyn).await);
-        skills = crate::customize::finish_skills(
-            cwd,
-            project_trusted && !(args.dev_local_only || args.project_only),
-            result.skills,
-        );
-        skill_diags = result.diagnostics;
-        resource_diags.extend(result.resource_diagnostics);
-    }
-
-    let mut prompt_templates: Vec<evo_harness::types::PromptTemplate> = Vec::new();
-    let mut prompt_diags: Vec<evo_harness::prompt_templates::PromptTemplateDiagnostic> = Vec::new();
-    if !args.no_prompt_templates && resource_selection.is_none() {
-        let mut dirs = if args.dev_local_only || args.project_only {
-            project_prompt_template_dirs(cwd)
-        } else if project_trusted {
-            prompt_template_dirs(cwd)
-        } else {
-            global_prompt_template_dirs()
-        };
-        dirs.extend(args.prompt_template.iter().cloned());
-        dirs.extend(discovered.prompt_paths.iter().map(PathBuf::from));
-        let result = load_prompt_templates_with_precedence(&env_dyn, &dirs).await;
-        prompt_templates = result.prompt_templates;
-        prompt_diags = result.diagnostics;
-        resource_diags.extend(result.resource_diagnostics);
-    }
-
-    let mut context_files_loaded = Vec::new();
-    let context_block = if args.no_context_files || !project_trusted || resource_selection.is_some()
-    {
-        String::new()
-    } else {
-        // `load_project_context_files` walks the global agentDir first then
-        // ancestor-walks cwd→root (deepest last). It needs a real agent_dir; if
-        // none is resolvable, pass the cwd dir so only the ancestor-walk runs
-        // (the global step returns None anyway).
-        let agent_dir_path = agent_dir.clone().unwrap_or_else(|| cwd.to_path_buf());
-        let files = load_project_context_files(&env_dyn, cwd, &agent_dir_path).await;
-        context_paths.extend(
-            files
-                .iter()
-                .map(|file| file.path.to_string_lossy().into_owned()),
-        );
-        let block = format_project_context(&files);
-        context_files_loaded = files;
-        block
-    };
-
-    // Surface resource-discovery diagnostics as startup warnings (verbose-only).
-    if args.verbose {
-        for d in &skill_diags {
-            eprintln!(
-                "warning: skill {} ({}): {}",
-                d.path,
-                d.code.as_str(),
-                d.message
-            );
-        }
-        for d in &prompt_diags {
-            eprintln!(
-                "warning: prompt template {} ({}): {}",
-                d.path,
-                d.code.as_str(),
-                d.message
-            );
-        }
-        // Structured collisions: make the winner/loser explicit.
-        for d in &resource_diags {
-            if let evo_harness::diagnostics::ResourceDiagnostic::Collision(c) = d {
-                eprintln!(
-                    "warning: {} name \"{}\" collision: keeping {} (shadowed {})",
-                    c.resource_type.as_str(),
-                    c.name,
-                    c.winner_path,
-                    c.loser_path
-                );
-            }
-        }
-    }
+    let resources = load_startup_resources(
+        args,
+        cwd,
+        project_trusted,
+        resource_selection.as_ref(),
+        &env_dyn,
+        &discovered,
+        agent_dir.as_deref(),
+        &mut context_paths,
+    )
+    .await?;
 
     // ---- Compose the full system prompt ----
     // Order mirrors evo `buildSystemPrompt` (`system-prompt.ts:28-72`):
@@ -662,14 +546,15 @@ pub async fn build_prepared(
     let system_prompt = compose_system_prompt(
         Some(&base_prompt),
         &[], // skills: harness appends the listing itself
-        if context_block.is_empty() {
+        if resources.context_block.is_empty() {
             None
         } else {
-            Some(&context_block)
+            Some(&resources.context_block)
         },
         append_join.as_deref(),
     );
-    let initial_prompt_parts = prompt_parts(&base_prompt, &append_texts, &context_files_loaded);
+    let initial_prompt_parts =
+        prompt_parts(&base_prompt, &append_texts, &resources.context_files_loaded);
 
     // ---- Debug: dump the resolved system-prompt sections (verification) ----
     // A verification affordance for Part-A resource discovery: prints the
@@ -680,68 +565,21 @@ pub async fn build_prepared(
     // pre-harness sections (the harness adds the skills listing itself, gated
     // on `read` + `disable_model_invocation`).
     if args.debug_system_prompt {
-        eprintln!("=== --debug-system-prompt ===");
-        let base_src = if args.system_prompt.is_some() {
-            "--system-prompt"
-        } else if discover_system_prompt_file(cwd).is_some() {
-            "SYSTEM.md"
-        } else {
-            "default"
-        };
-        eprintln!("[base source: {base_src}]");
-        eprintln!("--- base ---\n{base_prompt}");
-        if let Some(append) = append_join.as_deref() {
-            eprintln!("--- append ---\n{append}");
-        } else {
-            eprintln!("--- append: (none) ---");
-        }
-        if context_block.is_empty() {
-            eprintln!("--- context: (none) ---");
-        } else {
-            eprintln!("--- context ---{context_block}");
-        }
-        let visible_skills = skills
-            .iter()
-            .filter(|s| s.disable_model_invocation != Some(true))
-            .count();
-        eprintln!(
-            "--- skills: {} loaded ({} model-visible, {} hidden) ---",
-            skills.len(),
-            visible_skills,
-            skills.len() - visible_skills
+        print_debug_system_prompt(
+            args,
+            cwd,
+            &resources,
+            &discovered,
+            &base_prompt,
+            append_join.as_deref(),
+            &system_prompt,
         );
-        for s in &skills {
-            let hidden = if s.disable_model_invocation == Some(true) {
-                " [hidden]"
-            } else {
-                ""
-            };
-            eprintln!("    {}{hidden} — {}", s.name, s.description);
-        }
-        eprintln!("--- prompt templates: {} ---", prompt_templates.len());
-        for t in &prompt_templates {
-            eprintln!("    /{}", t.name);
-        }
-        // B5b: surface plugin-contributed discovery paths so a smoke can confirm
-        // the resources_discover round-trip fed the loaders; package themes are
-        // selected by the TUI rather than injected into the harness prompt.
-        eprintln!(
-            "--- discovered via resources_discover: {} skill(s), {} prompt(s), {} theme(s) ---",
-            discovered.skill_paths.len(),
-            discovered.prompt_paths.len(),
-            discovered.theme_paths.len(),
-        );
-        for p in &discovered.skill_paths {
-            eprintln!("    skill: {p}");
-        }
-        for p in &discovered.prompt_paths {
-            eprintln!("    prompt: {p}");
-        }
-        eprintln!(
-            "--- final composed base+append+context (skills listing added by harness) ---\n{system_prompt}"
-        );
-        eprintln!("=== end --debug-system-prompt ===");
     }
+    let StartupResources {
+        skills,
+        prompt_templates,
+        ..
+    } = resources;
 
     // ---- Options ----
     // Install a BroadcastEmitter so the caller (the interactive TUI) can drain
@@ -800,45 +638,11 @@ pub async fn build_prepared(
     // handler; a later reload rebuilds the hook state together with the
     // extension session.
     let extension_session_cell = Arc::new(Mutex::new(extension_session.clone()));
-    // Only install the approval hook when a plugin actually registered a
-    // tool-call handler. An extension session may contain flags/resources but
-    // no handler; dispatching through that empty session needlessly crosses
-    // the plugin bridge and can leave a headless RPC tool call waiting.
-    let before_tool_call = extension_session
-        .snapshot()
-        .filter(|snapshot| {
-            !snapshot
-                .handlers_for(evo_plugin_sdk::EventTag::ToolCall)
-                .is_empty()
-        })
-        .map(|_| {
-            extension_tool_call_hook(
-                Arc::clone(&extension_session_cell),
-                ui_dialog_mailbox.clone(),
-            )
-        });
-    // `PreToolUse` hooks run in front of it (block, ask, allow, rewrite).
-    let before_tool_call =
-        crate::hooks::before_tool_call(before_tool_call, ui_dialog_mailbox.clone());
-    // Before anything else: ask before a shell command stops this app or engine.
-    let before_tool_call =
-        crate::self_kill::before_tool_call(before_tool_call, ui_dialog_mailbox.clone());
-    // Last of all: the approval mode asks for edits and commands the links
-    // above let through (docs/features/approval-modes, FR-13).
-    let before_tool_call = crate::approval::before_tool_call(
-        before_tool_call,
-        ui_dialog_mailbox.clone(),
-        crate::approval::global().clone(),
+    let before_tool_call = session_tool_call_gate(
+        &extension_session,
+        &extension_session_cell,
+        &ui_dialog_mailbox,
     );
-    // After the approval gate: a file-changing call waits for its turn's
-    // start checkpoint (docs/features/source-control, FR-9; `checkpoints.rs`).
-    let before_tool_call = crate::checkpoints::before_tool_call(
-        before_tool_call,
-        crate::checkpoints::global().clone(),
-    );
-    // A read-only session (session_roles.rs, FR-13): its checker comes first,
-    // and a refused call reaches no hook and no approval prompt.
-    let before_tool_call = crate::session_roles::before_tool_call(before_tool_call);
     // `ask_user` puts its questions through the same dialog channel.
     crate::tools::interaction::set_mailbox(ui_dialog_mailbox.clone());
 
@@ -1221,4 +1025,316 @@ pub(super) fn compaction_from(
             settings
         }
     }
+}
+
+/// The texts appended to the system prompt at startup, each under a stable
+/// key: `--append-system-prompt` values (a literal or a readable file),
+/// the selection's instructions, else a discovered `APPEND_SYSTEM.md`, then
+/// the session role and memory blocks. Files read are added to
+/// `context_paths`.
+fn startup_append_texts(
+    args: &Args,
+    cwd: &Path,
+    project_trusted: bool,
+    resource_selection: Option<&crate::resource_selection::ResolvedSelection>,
+    context_paths: &mut Vec<String>,
+) -> Vec<(String, String)> {
+    let mut append_texts: Vec<(String, String)> = Vec::new();
+    for (index, extra) in args.append_system_prompt.iter().enumerate() {
+        let text = read_append_target(extra, context_paths).unwrap_or_else(|| extra.clone());
+        append_texts.push((format!("append:{index}"), text));
+    }
+    if let Some(selected) = resource_selection {
+        append_texts.extend(
+            selected
+                .instructions
+                .iter()
+                .enumerate()
+                .map(|(index, (_, _, text))| (format!("instructions:{index}"), text.clone())),
+        );
+    }
+    if args.append_system_prompt.is_empty() && resource_selection.is_none() {
+        if let Some(path) = project_trusted
+            .then(|| discover_append_system_prompt_file(cwd))
+            .flatten()
+        {
+            if let Some(text) = read_prompt_source(&path, context_paths) {
+                append_texts.push(("append:file".into(), text));
+            }
+        }
+    }
+    // Memory across chats: how to use it and its index (`memory.rs`). A chat
+    // started without memory gets no section (`--no-memory`).
+    // The role a nested session runs as (session_roles.rs, FR-1).
+    append_texts.extend(crate::session_roles::prompt_block().map(|text| ("role".into(), text)));
+    if resource_selection.is_none() && !args.no_memory {
+        append_texts.extend(crate::memory::prompt_block(cwd).map(|text| ("memory".into(), text)));
+    }
+    append_texts
+}
+
+/// What a session's prompt is built from: skills, prompt templates and the
+/// project context files.
+pub(super) struct StartupResources {
+    pub skills: Vec<evo_harness::types::Skill>,
+    pub prompt_templates: Vec<evo_harness::types::PromptTemplate>,
+    pub context_files_loaded: Vec<evo_harness::context_files::ContextFile>,
+    pub context_block: String,
+}
+
+/// Load the skills, prompt templates and context files a session starts
+/// with: from the resource selection when there is one, else from project
+/// (when trusted), global, explicit and plugin-discovered paths. Context
+/// files read are added to `context_paths`; with `--verbose`, discovery
+/// diagnostics go to stderr.
+#[allow(clippy::too_many_arguments)]
+async fn load_startup_resources(
+    args: &Args,
+    cwd: &Path,
+    project_trusted: bool,
+    resource_selection: Option<&crate::resource_selection::ResolvedSelection>,
+    env_dyn: &Arc<dyn evo_tools::ExecutionEnv>,
+    discovered: &evo_extensions::DiscoveredResources,
+    agent_dir: Option<&Path>,
+    context_paths: &mut Vec<String>,
+) -> Result<StartupResources, BuildError> {
+    let mut skills: Vec<evo_harness::types::Skill> = Vec::new();
+    let mut skill_diags: Vec<evo_harness::skills::SkillDiagnostic> = Vec::new();
+    let mut resource_diags: Vec<evo_harness::diagnostics::ResourceDiagnostic> = Vec::new();
+    if let Some(selected) = resource_selection {
+        // Consume the preflight's parsed resources, never rediscover or reread
+        // selected Skills after executable registration / writer opening.
+        skills = selected
+            .validated_skills()
+            .map_err(BuildError::HarnessCreate)?
+            .skills
+            .clone();
+    } else if !args.no_skills {
+        let mut dirs = if args.dev_local_only || args.project_only {
+            project_skill_dirs(cwd)
+        } else if project_trusted {
+            skill_dirs(cwd)
+        } else {
+            global_skill_dirs()
+        };
+        dirs.extend(args.skill.iter().cloned());
+        dirs.extend(discovered.skill_paths.iter().map(PathBuf::from));
+        let mut result = load_skills_with_precedence(env_dyn, &dirs).await;
+        // Enabled plugins' skills, named `plugin:skill`.
+        result.skills.extend(crate::plugins::skills(env_dyn).await);
+        skills = crate::customize::finish_skills(
+            cwd,
+            project_trusted && !(args.dev_local_only || args.project_only),
+            result.skills,
+        );
+        skill_diags = result.diagnostics;
+        resource_diags.extend(result.resource_diagnostics);
+    }
+
+    let mut prompt_templates: Vec<evo_harness::types::PromptTemplate> = Vec::new();
+    let mut prompt_diags: Vec<evo_harness::prompt_templates::PromptTemplateDiagnostic> = Vec::new();
+    if !args.no_prompt_templates && resource_selection.is_none() {
+        let mut dirs = if args.dev_local_only || args.project_only {
+            project_prompt_template_dirs(cwd)
+        } else if project_trusted {
+            prompt_template_dirs(cwd)
+        } else {
+            global_prompt_template_dirs()
+        };
+        dirs.extend(args.prompt_template.iter().cloned());
+        dirs.extend(discovered.prompt_paths.iter().map(PathBuf::from));
+        let result = load_prompt_templates_with_precedence(env_dyn, &dirs).await;
+        prompt_templates = result.prompt_templates;
+        prompt_diags = result.diagnostics;
+        resource_diags.extend(result.resource_diagnostics);
+    }
+
+    let mut context_files_loaded = Vec::new();
+    let context_block = if args.no_context_files || !project_trusted || resource_selection.is_some()
+    {
+        String::new()
+    } else {
+        // `load_project_context_files` walks the global agentDir first then
+        // ancestor-walks cwd→root (deepest last). It needs a real agent_dir; if
+        // none is resolvable, pass the cwd dir so only the ancestor-walk runs
+        // (the global step returns None anyway).
+        let agent_dir_path = agent_dir.map_or_else(|| cwd.to_path_buf(), Path::to_path_buf);
+        let files = load_project_context_files(env_dyn, cwd, &agent_dir_path).await;
+        context_paths.extend(
+            files
+                .iter()
+                .map(|file| file.path.to_string_lossy().into_owned()),
+        );
+        let block = format_project_context(&files);
+        context_files_loaded = files;
+        block
+    };
+
+    // Surface resource-discovery diagnostics as startup warnings (verbose-only).
+    if args.verbose {
+        for d in &skill_diags {
+            eprintln!(
+                "warning: skill {} ({}): {}",
+                d.path,
+                d.code.as_str(),
+                d.message
+            );
+        }
+        for d in &prompt_diags {
+            eprintln!(
+                "warning: prompt template {} ({}): {}",
+                d.path,
+                d.code.as_str(),
+                d.message
+            );
+        }
+        // Structured collisions: make the winner/loser explicit.
+        for d in &resource_diags {
+            if let evo_harness::diagnostics::ResourceDiagnostic::Collision(c) = d {
+                eprintln!(
+                    "warning: {} name \"{}\" collision: keeping {} (shadowed {})",
+                    c.resource_type.as_str(),
+                    c.name,
+                    c.winner_path,
+                    c.loser_path
+                );
+            }
+        }
+    }
+
+    Ok(StartupResources {
+        skills,
+        prompt_templates,
+        context_files_loaded,
+        context_block,
+    })
+}
+
+/// `--debug-system-prompt`: print the prompt's sections and resource counts
+/// to stderr, so a smoke test can see what reached the prompt without a
+/// provider round-trip. The harness adds the skills listing itself.
+fn print_debug_system_prompt(
+    args: &Args,
+    cwd: &Path,
+    resources: &StartupResources,
+    discovered: &evo_extensions::DiscoveredResources,
+    base_prompt: &str,
+    append: Option<&str>,
+    system_prompt: &str,
+) {
+    eprintln!("=== --debug-system-prompt ===");
+    let base_src = if args.system_prompt.is_some() {
+        "--system-prompt"
+    } else if discover_system_prompt_file(cwd).is_some() {
+        "SYSTEM.md"
+    } else {
+        "default"
+    };
+    eprintln!("[base source: {base_src}]");
+    eprintln!("--- base ---\n{base_prompt}");
+    if let Some(append) = append {
+        eprintln!("--- append ---\n{append}");
+    } else {
+        eprintln!("--- append: (none) ---");
+    }
+    if resources.context_block.is_empty() {
+        eprintln!("--- context: (none) ---");
+    } else {
+        eprintln!("--- context ---{}", resources.context_block);
+    }
+    let visible_skills = resources
+        .skills
+        .iter()
+        .filter(|s| s.disable_model_invocation != Some(true))
+        .count();
+    eprintln!(
+        "--- skills: {} loaded ({} model-visible, {} hidden) ---",
+        resources.skills.len(),
+        visible_skills,
+        resources.skills.len() - visible_skills
+    );
+    for s in &resources.skills {
+        let hidden = if s.disable_model_invocation == Some(true) {
+            " [hidden]"
+        } else {
+            ""
+        };
+        eprintln!("    {}{hidden} — {}", s.name, s.description);
+    }
+    eprintln!(
+        "--- prompt templates: {} ---",
+        resources.prompt_templates.len()
+    );
+    for t in &resources.prompt_templates {
+        eprintln!("    /{}", t.name);
+    }
+    // B5b: surface plugin-contributed discovery paths so a smoke can confirm
+    // the resources_discover round-trip fed the loaders; package themes are
+    // selected by the TUI rather than injected into the harness prompt.
+    eprintln!(
+        "--- discovered via resources_discover: {} skill(s), {} prompt(s), {} theme(s) ---",
+        discovered.skill_paths.len(),
+        discovered.prompt_paths.len(),
+        discovered.theme_paths.len(),
+    );
+    for p in &discovered.skill_paths {
+        eprintln!("    skill: {p}");
+    }
+    for p in &discovered.prompt_paths {
+        eprintln!("    prompt: {p}");
+    }
+    eprintln!(
+        "--- final composed base+append+context (skills listing added by harness) ---\n{system_prompt}"
+    );
+    eprintln!("=== end --debug-system-prompt ===");
+}
+
+/// The chain every tool call of the session's own agent passes before it
+/// runs, outermost first: the read-only role check, the turn's start
+/// checkpoint, the approval mode, the self-kill guard, `PreToolUse` hooks and
+/// plugins' `tool_call` handlers.
+fn session_tool_call_gate(
+    extension_session: &ExtensionSession,
+    extension_session_cell: &ExtensionSessionCell,
+    ui_dialog_mailbox: &evo_extensions::UiDialogMailbox,
+) -> Option<evo_agent::BeforeToolCall> {
+    // Only install the approval hook when a plugin actually registered a
+    // tool-call handler. An extension session may contain flags/resources but
+    // no handler; dispatching through that empty session needlessly crosses
+    // the plugin bridge and can leave a headless RPC tool call waiting.
+    let before_tool_call = extension_session
+        .snapshot()
+        .filter(|snapshot| {
+            !snapshot
+                .handlers_for(evo_plugin_sdk::EventTag::ToolCall)
+                .is_empty()
+        })
+        .map(|_| {
+            extension_tool_call_hook(
+                Arc::clone(extension_session_cell),
+                ui_dialog_mailbox.clone(),
+            )
+        });
+    // `PreToolUse` hooks run in front of it (block, ask, allow, rewrite).
+    let before_tool_call =
+        crate::hooks::before_tool_call(before_tool_call, ui_dialog_mailbox.clone());
+    // Before anything else: ask before a shell command stops this app or engine.
+    let before_tool_call =
+        crate::self_kill::before_tool_call(before_tool_call, ui_dialog_mailbox.clone());
+    // Last of all: the approval mode asks for edits and commands the links
+    // above let through (docs/features/approval-modes, FR-13).
+    let before_tool_call = crate::approval::before_tool_call(
+        before_tool_call,
+        ui_dialog_mailbox.clone(),
+        crate::approval::global().clone(),
+    );
+    // After the approval gate: a file-changing call waits for its turn's
+    // start checkpoint (docs/features/source-control, FR-9; `checkpoints.rs`).
+    let before_tool_call = crate::checkpoints::before_tool_call(
+        before_tool_call,
+        crate::checkpoints::global().clone(),
+    );
+    // A read-only session (session_roles.rs, FR-13): its checker comes first,
+    // and a refused call reaches no hook and no approval prompt.
+    crate::session_roles::before_tool_call(before_tool_call)
 }
