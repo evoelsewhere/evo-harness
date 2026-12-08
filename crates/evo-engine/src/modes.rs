@@ -526,21 +526,28 @@ where
             .unwrap_or("")
             .to_string();
 
-        if kind != "prompt"
-            && rpc_protocol::SUPPORTED_COMMANDS.contains(&kind.as_str())
-            && serde_json::from_value::<rpc_protocol::Request>(msg.clone()).is_err()
-        {
-            write_line(
-                &stdout,
-                &rpc_protocol::response(
-                    Some(id.clone()),
-                    &kind,
-                    Err("invalid command payload".to_string()),
-                ),
-            )
-            .await;
-            continue;
-        }
+        // Every frame but a prompt must parse as a command of the table
+        // (`rpc_protocol::Command`) before it is handled.
+        let command = if kind == "prompt" {
+            None
+        } else {
+            match serde_json::from_value::<rpc_protocol::Request>(msg.clone()) {
+                Ok(request) => Some(request.command),
+                Err(_) => {
+                    let error = if rpc_protocol::SUPPORTED_COMMANDS.contains(&kind.as_str()) {
+                        "invalid command payload".to_string()
+                    } else {
+                        format!("unknown command type: {kind}")
+                    };
+                    write_line(
+                        &stdout,
+                        &rpc_protocol::response(Some(id.clone()), &kind, Err(error)),
+                    )
+                    .await;
+                    continue;
+                }
+            }
+        };
 
         match kind.as_str() {
             "mesh" => {
@@ -1001,6 +1008,8 @@ where
             _ => {}
         }
 
+        // A prompt never gets here: the match above handles it.
+        let Some(command) = command else { continue };
         let result = commands::answer(
             commands::Answerer {
                 harness,
@@ -1014,6 +1023,7 @@ where
                 run_cancel: &run_cancel,
                 side_questions: &side_questions,
             },
+            command,
             &kind,
             &msg,
         )

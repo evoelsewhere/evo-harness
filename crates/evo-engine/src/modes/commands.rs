@@ -3,6 +3,7 @@
 //! commands the loop in [`super::rpc_with_io`] handles itself.
 
 use super::*;
+use crate::rpc::protocol::Command;
 
 /// What the answers read from the running loop.
 pub(super) struct Answerer<'a, 'p> {
@@ -18,9 +19,12 @@ pub(super) struct Answerer<'a, 'p> {
     pub side_questions: &'a crate::side_questions::SideQuestions,
 }
 
-/// The reply to one command: its result, or an error for an unknown one.
+/// The reply to one command. The match is exhaustive over [`Command`], so a
+/// command added to the table without an answer here or in the loop does not
+/// compile.
 pub(super) async fn answer(
     ctx: Answerer<'_, '_>,
+    command: Command,
     kind: &String,
     msg: &serde_json::Value,
 ) -> Result<serde_json::Value, String> {
@@ -36,8 +40,8 @@ pub(super) async fn answer(
         run_cancel,
         side_questions,
     } = ctx;
-    match kind.as_str() {
-        "abort" if run_active.load(std::sync::atomic::Ordering::Acquire) => {
+    match command {
+        Command::Abort { .. } if run_active.load(std::sync::atomic::Ordering::Acquire) => {
             // Keep wrapper cancellation for pre-admission aborts, but signal
             // an admitted harness run before retiring external broker waiters.
             run_cancel.cancel();
@@ -48,12 +52,12 @@ pub(super) async fn answer(
             // messages the user staged while the run was in flight.
             abort_result_reply(result)
         }
-        "abort" => {
+        Command::Abort { .. } => {
             let result = lane.abort().await;
             external_tools.abort();
             abort_result_reply(result)
         }
-        "configure_external_tools" => {
+        Command::ConfigureExternalTools { .. } => {
             rpc_configure_external_tools(
                 &lane,
                 harness,
@@ -64,21 +68,21 @@ pub(super) async fn answer(
             )
             .await
         }
-        "external_tool_response" => external_tools
+        Command::ExternalToolResponse { .. } => external_tools
             .respond(&msg)
             .map(|accepted| serde_json::json!({"accepted": accepted})),
-        "external_tool_waiting" => external_tools
+        Command::ExternalToolWaiting { .. } => external_tools
             .waiting(&msg)
             .map(|accepted| serde_json::json!({"accepted": accepted})),
-        "get_state" => Ok(rpc_get_state(&lane, harness).await),
-        "get_messages" => rpc_get_messages(&lane, harness, &msg).await,
-        "get_session_branch" => rpc_get_session_branch(harness, &msg).await,
+        Command::GetState { .. } => Ok(rpc_get_state(&lane, harness).await),
+        Command::GetMessages { .. } => rpc_get_messages(&lane, harness, &msg).await,
+        Command::GetSessionBranch { .. } => rpc_get_session_branch(harness, &msg).await,
         // Turn checkpoints (checkpoints.rs; docs/features/source-control).
-        "list_checkpoints" => match &checkpoints {
+        Command::ListCheckpoints { .. } => match &checkpoints {
             Some(checkpoints) => checkpoints.list(harness).await,
             None => Ok(serde_json::json!({ "checkpoints": [] })),
         },
-        "revert_turn" => {
+        Command::RevertTurn { .. } => {
             let running = run_active.load(std::sync::atomic::Ordering::Acquire);
             match &checkpoints {
                 Some(checkpoints) => checkpoints.revert(harness, &msg, running).await,
@@ -86,13 +90,15 @@ pub(super) async fn answer(
                 None => Err("this engine keeps no checkpoints".into()),
             }
         }
-        "queue_message" => rpc_queue_message(&lane, harness, &msg).await,
-        "cancel_queued" => rpc_cancel_queued(&lane, &msg).await,
-        "clear_queue" => rpc_clear_queue(&lane).await,
-        "navigate" => rpc_navigate(&lane, &msg).await,
-        "get_available_models" => Ok(rpc_get_available_models(&rpc_providers.snapshot())),
-        "oauth" => rpc_oauth(&oauth_snapshot, &msg),
-        "set_api_key" => match rpc_set_api_key(&msg).await {
+        Command::QueueMessage { .. } => rpc_queue_message(&lane, harness, &msg).await,
+        Command::CancelQueued { .. } => rpc_cancel_queued(&lane, &msg).await,
+        Command::ClearQueue { .. } => rpc_clear_queue(&lane).await,
+        Command::Navigate { .. } => rpc_navigate(&lane, &msg).await,
+        Command::GetAvailableModels { .. } => {
+            Ok(rpc_get_available_models(&rpc_providers.snapshot()))
+        }
+        Command::OAuth { .. } => rpc_oauth(&oauth_snapshot, &msg),
+        Command::SetApiKey { .. } => match rpc_set_api_key(&msg).await {
             Ok(mut result) => {
                 let reload = rpc_reload_providers(harness, &rpc_providers).await;
                 result["requiresRestart"] = serde_json::json!(rpc_providers.reload.is_none());
@@ -103,9 +109,11 @@ pub(super) async fn answer(
         },
         // Skills (incl. commands), templates and agent types for the
         // desktop's Customize view and the composer's `/` menu.
-        "list_customizations" => rpc_list_customizations(harness, &rpc_providers).await,
+        Command::ListCustomizations { .. } => {
+            rpc_list_customizations(harness, &rpc_providers).await
+        }
         // Switch a skill on or off (or limit it), then reload resources.
-        "set_skill_override" => {
+        Command::SetSkillOverride { .. } => {
             let name = msg
                 .get("name")
                 .and_then(serde_json::Value::as_str)
@@ -125,8 +133,12 @@ pub(super) async fn answer(
             }
         }
         // Customize → Code intelligence.
-        "list_language_servers" => Ok(crate::tools::lsp::describe(&rpc_cwd(&rpc_providers)).await),
-        "install_language_server" | "uninstall_language_server" | "set_language_server_enabled" => {
+        Command::ListLanguageServers { .. } => {
+            Ok(crate::tools::lsp::describe(&rpc_cwd(&rpc_providers)).await)
+        }
+        Command::InstallLanguageServer { .. }
+        | Command::UninstallLanguageServer { .. }
+        | Command::SetLanguageServerEnabled { .. } => {
             let id = msg
                 .get("server")
                 .and_then(serde_json::Value::as_str)
@@ -147,7 +159,7 @@ pub(super) async fn answer(
                 Err(error) => Err(error),
             }
         }
-        "set_code_intelligence_options" => {
+        Command::SetCodeIntelligenceOptions { .. } => {
             let flag = |key: &str| msg.get(key).and_then(serde_json::Value::as_bool);
             match crate::tools::lsp::set_options(flag("editDiagnostics"), flag("lspTool")) {
                 Ok(()) => Ok(crate::tools::lsp::describe(&rpc_cwd(&rpc_providers)).await),
@@ -155,12 +167,12 @@ pub(super) async fn answer(
             }
         }
         // Settings → Office: the LibreOffice runtime (`office.rs`).
-        "office_status"
-        | "office_install"
-        | "office_cancel_install"
-        | "office_dismiss_error"
-        | "office_uninstall" => crate::office::manage(kind.as_str()),
-        "office_convert" => {
+        Command::OfficeStatus { .. }
+        | Command::OfficeInstall { .. }
+        | Command::OfficeCancelInstall { .. }
+        | Command::OfficeDismissError { .. }
+        | Command::OfficeUninstall { .. } => crate::office::manage(kind.as_str()),
+        Command::OfficeConvert { .. } => {
             let path = msg
                 .get("path")
                 .and_then(serde_json::Value::as_str)
@@ -173,18 +185,18 @@ pub(super) async fn answer(
         }
         // The Memory panel. Changes re-read this chat's resources so its
         // prompt has the new index; the app reloads the other idle chats.
-        "list_memories" => {
+        Command::ListMemories { .. } => {
             crate::memory::describe(&rpc_cwd(&rpc_providers), rpc_chat_memory(&rpc_providers))
         }
         // The changes indexing made, and undoing one
         // (docs/features/memory-topics-and-chat-recall/spec.md, FR-29).
-        "list_memory_changes" => crate::memory::changes(
+        Command::ListMemoryChanges { .. } => crate::memory::changes(
             &rpc_cwd(&rpc_providers),
             msg.get("limit")
                 .and_then(serde_json::Value::as_u64)
                 .map_or(100, |limit| limit.min(200) as u32),
         ),
-        "undo_memory_change" => {
+        Command::UndoMemoryChange { .. } => {
             let cwd = rpc_cwd(&rpc_providers);
             let change = msg.get("change").and_then(serde_json::Value::as_i64);
             match change
@@ -201,7 +213,7 @@ pub(super) async fn answer(
         // **Reset memory** (FR-9): every topic in every scope goes.
         // A retro's card (learning-layers FR-21): a channel line, not a
         // message, so no mate is woken by it.
-        "channel_post_retro" => match crate::channel::coordinator::active() {
+        Command::ChannelPostRetro { .. } => match crate::channel::coordinator::active() {
             Some(channel) => {
                 channel
                     .post_retro(
@@ -214,7 +226,7 @@ pub(super) async fn answer(
         },
         // A board line from a mate's board tool (evo-mates-threads-board
         // FR-13): shown in the channel, never delivered to mates.
-        "channel_post_line" => match crate::channel::coordinator::active() {
+        Command::ChannelPostLine { .. } => match crate::channel::coordinator::active() {
             Some(channel) => {
                 let text = msg.get("text").and_then(|v| v.as_str()).unwrap_or_default();
                 let card = msg.get("card").and_then(|v| v.as_str()).unwrap_or_default();
@@ -231,7 +243,7 @@ pub(super) async fn answer(
         },
         // A membership line from the person's change of the channel
         // (evo-mates-team-work FR-11): shown, never delivered.
-        "channel_post_notice" => match crate::channel::coordinator::active() {
+        Command::ChannelPostNotice { .. } => match crate::channel::coordinator::active() {
             Some(channel) => {
                 let field = |key: &str| msg.get(key).and_then(|v| v.as_str()).unwrap_or_default();
                 let author = msg.get("author").and_then(|v| v.as_str());
@@ -244,7 +256,7 @@ pub(super) async fn answer(
         },
         // A mate's `share_to` into this channel (evo-mates-threads-board
         // FR-18): a share card, read as information, waking nobody.
-        "channel_post_share" => match crate::channel::coordinator::active() {
+        Command::ChannelPostShare { .. } => match crate::channel::coordinator::active() {
             Some(channel) => {
                 let field = |key: &str| {
                     msg.get(key)
@@ -268,7 +280,7 @@ pub(super) async fn answer(
             None => Err("this chat is not a channel".to_string()),
         },
         // Whether a line is a question a reaction answers (evo-mates-messaging FR-19).
-        "channel_open_question" => match crate::channel::coordinator::active() {
+        Command::ChannelOpenQuestion { .. } => match crate::channel::coordinator::active() {
             Some(channel) => {
                 channel.restore(harness).await;
                 let line = msg.get("line").and_then(|v| v.as_str()).unwrap_or_default();
@@ -277,7 +289,7 @@ pub(super) async fn answer(
             None => Err("this chat is not a channel".to_string()),
         },
         // A mate reacted: the open job weighs it as an answer (FR-20).
-        "channel_mate_reacted" => match crate::channel::coordinator::active() {
+        Command::ChannelMateReacted { .. } => match crate::channel::coordinator::active() {
             Some(channel) => {
                 let field = |key: &str| {
                     msg.get(key)
@@ -292,7 +304,7 @@ pub(super) async fn answer(
             None => Err("this chat is not a channel".to_string()),
         },
         // A channel line's author, for a mate's `react` (evo-mates-messaging FR-4).
-        "channel_line" => match crate::channel::coordinator::active() {
+        Command::ChannelLine { .. } => match crate::channel::coordinator::active() {
             Some(channel) => {
                 channel.restore(harness).await;
                 let line = msg.get("line").and_then(|v| v.as_str()).unwrap_or_default();
@@ -303,7 +315,7 @@ pub(super) async fn answer(
             }
             None => Err("this chat is not a channel".to_string()),
         },
-        "reset_memory" => {
+        Command::ResetMemory { .. } => {
             let cwd = rpc_cwd(&rpc_providers);
             match crate::memory::reset() {
                 Ok(deleted) => {
@@ -318,7 +330,10 @@ pub(super) async fn answer(
                 Err(error) => Err(error),
             }
         }
-        "save_memory" | "delete_memory" | "set_memory_enabled" | "set_memory_settings" => {
+        Command::SaveMemory { .. }
+        | Command::DeleteMemory { .. }
+        | Command::SetMemoryEnabled { .. }
+        | Command::SetMemorySettings { .. } => {
             let cwd = rpc_cwd(&rpc_providers);
             let mut conflict: Option<serde_json::Value> = None;
             let text = |key: &str| {
@@ -383,11 +398,11 @@ pub(super) async fn answer(
             }
         }
         // Customize → Instructions.
-        "list_instructions" => {
+        Command::ListInstructions { .. } => {
             let cwd = rpc_cwd(&rpc_providers);
             crate::instructions::describe(&cwd, crate::hooks::trusted())
         }
-        "save_instructions" => {
+        Command::SaveInstructions { .. } => {
             let cwd = rpc_cwd(&rpc_providers);
             let scope = msg
                 .get("scope")
@@ -407,7 +422,7 @@ pub(super) async fn answer(
             }
         }
         // Customize → Skills settings; reloads so the listing follows.
-        "set_skill_settings" => {
+        Command::SetSkillSettings { .. } => {
             let budget = msg.get("listingBudget").and_then(serde_json::Value::as_u64);
             let shell_off = msg
                 .get("shellDisabled")
@@ -419,13 +434,13 @@ pub(super) async fn answer(
         }
         // Re-read skills, templates and extensions (files changed on disk,
         // or another engine changed an override).
-        "reload_resources" => {
+        Command::ReloadResources { .. } => {
             crate::plugins::reload();
             crate::hooks::reload();
             Ok(rpc_reload_resources(harness, &rpc_providers).await)
         }
         // The plugin host API for plugins' hooks (plugin-settings FR-26).
-        "set_plugin_host" => {
+        Command::SetPluginHost { .. } => {
             let url = msg.get("url").and_then(serde_json::Value::as_str);
             let keys = msg.get("keys").and_then(serde_json::Value::as_object);
             match (url, keys) {
@@ -445,11 +460,11 @@ pub(super) async fn answer(
             }
         }
         // Customize → Hooks: the hooks in effect, problems, recent runs.
-        "list_hooks" => {
+        Command::ListHooks { .. } => {
             crate::hooks::reload();
             Ok(crate::hooks::describe())
         }
-        "set_hooks_disabled" => {
+        Command::SetHooksDisabled { .. } => {
             let disabled = msg
                 .get("disabled")
                 .and_then(serde_json::Value::as_bool)
@@ -459,7 +474,7 @@ pub(super) async fn answer(
         // Approval modes (docs/features/approval-modes): the mode applies
         // from the next tool call, even in the middle of a run.
         // Settings → Sandbox changed a limit (session-roles-and-mail FR-5).
-        "set_limits" => match msg
+        Command::SetLimits { .. } => match msg
             .get("maxRunningSubagents")
             .and_then(serde_json::Value::as_u64)
         {
@@ -471,7 +486,7 @@ pub(super) async fn answer(
             }
             None => Err("maxRunningSubagents must be a number".to_string()),
         },
-        "set_approval_mode" => {
+        Command::SetApprovalMode { .. } => {
             match msg
                 .get("mode")
                 .and_then(serde_json::Value::as_str)
@@ -489,54 +504,58 @@ pub(super) async fn answer(
         // is offered, or not, from the next model request.
         // The style and the declarations' budget come with it when the
         // person changed them (FR-24, FR-25); absent ones stay.
-        "set_code_mode" => match msg.get("enabled").and_then(serde_json::Value::as_bool) {
-            Some(on) => {
-                let style = match msg.get("style").and_then(serde_json::Value::as_str) {
-                    None => Ok(None),
-                    Some(text) => crate::code_mode::Style::parse(text)
-                        .map(Some)
-                        .ok_or_else(|| "style must be on or only".to_string()),
-                };
-                match style {
-                    Err(error) => Err(error),
-                    Ok(style) => {
-                        crate::code_mode::set(on);
-                        if let Some(style) = style {
-                            crate::code_mode::set_style(style);
-                        }
-                        if let Some(tokens) =
-                            msg.get("inlineBudget").and_then(serde_json::Value::as_u64)
-                        {
-                            crate::code_mode::set_inline_budget(tokens as usize);
-                        }
-                        crate::code_mode::apply(harness).await.map(|()| {
-                            serde_json::json!({
-                                "codeMode": on,
-                                "codeModeStyle": crate::code_mode::style().as_str(),
-                                "codeInlineBudget": crate::code_mode::inline_budget(),
+        Command::SetCodeMode { .. } => {
+            match msg.get("enabled").and_then(serde_json::Value::as_bool) {
+                Some(on) => {
+                    let style = match msg.get("style").and_then(serde_json::Value::as_str) {
+                        None => Ok(None),
+                        Some(text) => crate::code_mode::Style::parse(text)
+                            .map(Some)
+                            .ok_or_else(|| "style must be on or only".to_string()),
+                    };
+                    match style {
+                        Err(error) => Err(error),
+                        Ok(style) => {
+                            crate::code_mode::set(on);
+                            if let Some(style) = style {
+                                crate::code_mode::set_style(style);
+                            }
+                            if let Some(tokens) =
+                                msg.get("inlineBudget").and_then(serde_json::Value::as_u64)
+                            {
+                                crate::code_mode::set_inline_budget(tokens as usize);
+                            }
+                            crate::code_mode::apply(harness).await.map(|()| {
+                                serde_json::json!({
+                                    "codeMode": on,
+                                    "codeModeStyle": crate::code_mode::style().as_str(),
+                                    "codeInlineBudget": crate::code_mode::inline_budget(),
+                                })
                             })
-                        })
+                        }
                     }
                 }
+                None => Err("enabled must be true or false".to_string()),
             }
-            None => Err("enabled must be true or false".to_string()),
-        },
+        }
         // Auto-compact (docs/features/auto-compact-threshold/spec.md, FR-3):
         // a run in progress keeps its settings; the next run uses these.
         // Web settings (web-search-and-fetch FR-11): saved in
         // settings.json and applied to this chat from its next request.
-        "get_web_settings" => Ok(rpc_web_settings()),
-        "set_web_settings" => match msg.get("nativeSearch").and_then(serde_json::Value::as_bool) {
-            Some(on) => crate::settings::update_settings_value(|settings| {
-                settings.insert("webNativeSearch".into(), serde_json::Value::Bool(on));
-            })
-            .map(|()| {
-                harness.set_native_web(on);
-                rpc_web_settings()
-            }),
-            None => Err("set_web_settings requires `nativeSearch`".to_string()),
-        },
-        "set_compaction" => {
+        Command::GetWebSettings { .. } => Ok(rpc_web_settings()),
+        Command::SetWebSettings { .. } => {
+            match msg.get("nativeSearch").and_then(serde_json::Value::as_bool) {
+                Some(on) => crate::settings::update_settings_value(|settings| {
+                    settings.insert("webNativeSearch".into(), serde_json::Value::Bool(on));
+                })
+                .map(|()| {
+                    harness.set_native_web(on);
+                    rpc_web_settings()
+                }),
+                None => Err("set_web_settings requires `nativeSearch`".to_string()),
+            }
+        }
+        Command::SetCompaction { .. } => {
             crate::settings::apply_compaction_change(harness.compaction_settings(), &msg).map(
                 |applied| {
                     harness.set_compaction(applied);
@@ -547,48 +566,48 @@ pub(super) async fn answer(
                 },
             )
         }
-        "get_approval_state" => Ok(crate::approval::global().snapshot()),
-        "clear_approval_grants" => {
+        Command::GetApprovalState { .. } => Ok(crate::approval::global().snapshot()),
+        Command::ClearApprovalGrants { .. } => {
             let state = crate::approval::global();
             state.clear_grants();
             Ok(state.snapshot())
         }
-        "get_context_breakdown" => {
+        Command::GetContextBreakdown { .. } => {
             Ok(crate::context_breakdown::breakdown(&lane, harness, oauth_snapshot.as_ref()).await)
         }
         // Another engine (a parallel chat in the desktop) changed the
         // credentials or provider settings: rebuild provider runtimes from
         // what is saved now.
-        "reload_providers" => Ok(rpc_reload_providers(harness, &rpc_providers).await),
-        "get_providers" => Ok(crate::provider_settings::list(&rpc_package_manifests(
+        Command::ReloadProviders { .. } => Ok(rpc_reload_providers(harness, &rpc_providers).await),
+        Command::GetProviders { .. } => Ok(crate::provider_settings::list(&rpc_package_manifests(
             oauth_snapshot.as_ref(),
         ))),
-        "set_provider" => {
+        Command::SetProvider { .. } => {
             rpc_set_provider(harness, &rpc_providers, oauth_snapshot.as_ref(), &msg).await
         }
-        "remove_provider" => {
+        Command::RemoveProvider { .. } => {
             rpc_remove_provider(harness, &rpc_providers, oauth_snapshot.as_ref(), &msg).await
         }
-        "provider_login" => match rpc_provider_id(&msg) {
+        Command::ProviderLogin { .. } => match rpc_provider_id(&msg) {
             Ok(provider) => crate::provider_login::begin(provider)
                 .await
                 .map(|state| serde_json::json!({"provider": provider, "login": state})),
             Err(error) => Err(error),
         },
-        "get_provider_usage" => match rpc_provider_id(&msg) {
+        Command::GetProviderUsage { .. } => match rpc_provider_id(&msg) {
             Ok(provider) => crate::provider_usage::get(provider)
                 .await
                 .and_then(|usage| serde_json::to_value(usage).map_err(|e| e.to_string())),
             Err(error) => Err(error),
         },
-        "provider_login_cancel" => match rpc_provider_id(&msg) {
+        Command::ProviderLoginCancel { .. } => match rpc_provider_id(&msg) {
             Ok(provider) => {
                 crate::provider_login::cancel(provider);
                 Ok(serde_json::json!({"provider": provider}))
             }
             Err(error) => Err(error),
         },
-        "refresh_models_catalog" => match crate::models_dev::refresh(true).await {
+        Command::RefreshModelsCatalog { .. } => match crate::models_dev::refresh(true).await {
             Ok(changed) => {
                 let reload = if changed {
                     rpc_reload_providers(harness, &rpc_providers).await
@@ -603,22 +622,24 @@ pub(super) async fn answer(
             }
             Err(error) => Err(error),
         },
-        "refresh_provider_models" => {
+        Command::RefreshProviderModels { .. } => {
             rpc_refresh_provider_models(harness, &rpc_providers, oauth_snapshot.as_ref(), &msg)
                 .await
         }
-        "set_model" if run_active.load(std::sync::atomic::Ordering::Acquire) => {
+        Command::SetModel { .. } if run_active.load(std::sync::atomic::Ordering::Acquire) => {
             Err("cannot set model while a run or prompt validation is active".into())
         }
-        "set_model" => rpc_set_model(&lane, &rpc_providers.snapshot(), &msg).await,
-        "get_default_model" => rpc_get_default_model(),
-        "set_default_model" => rpc_set_default_model(&rpc_providers.snapshot(), &msg),
-        "get_available_thinking_levels" => Ok(rpc_get_available_thinking_levels(&lane).await),
-        "set_thinking_level" => rpc_set_thinking_level(&lane, &msg).await,
-        "ping" => Ok(serde_json::json!({"pong": true})),
+        Command::SetModel { .. } => rpc_set_model(&lane, &rpc_providers.snapshot(), &msg).await,
+        Command::GetDefaultModel { .. } => rpc_get_default_model(),
+        Command::SetDefaultModel { .. } => rpc_set_default_model(&rpc_providers.snapshot(), &msg),
+        Command::GetAvailableThinkingLevels { .. } => {
+            Ok(rpc_get_available_thinking_levels(&lane).await)
+        }
+        Command::SetThinkingLevel { .. } => rpc_set_thinking_level(&lane, &msg).await,
+        Command::Ping { .. } => Ok(serde_json::json!({"pong": true})),
         // Side chat: `op` is start | new | status | cancel | clear (see side_questions.rs).
         // Answers stream into the thread; the host polls `status` for the snapshot.
-        "side_question" => {
+        Command::SideQuestion { .. } => {
             let args = serde_json::json!({
                 "op": msg.get("op").cloned().unwrap_or(serde_json::Value::Null),
                 "question": msg.get("question").cloned().unwrap_or(serde_json::Value::Null),
@@ -634,6 +655,15 @@ pub(super) async fn answer(
         }
         // Subagents report, wake their parent and are cancelled through
         // the session mesh (`mesh` above, crate::mesh).
-        other => Err(format!("unknown command type: {other}")),
+        // Handled by the RPC loop itself, which never passes them here.
+        Command::Prompt { .. }
+        | Command::Compact { .. }
+        | Command::Mesh { .. }
+        | Command::UiDialogResponse { .. }
+        | Command::OfficePreview { .. }
+        | Command::DocumentVersionsGet { .. }
+        | Command::DocumentVersionsAct { .. }
+        | Command::DraftCommitMessage { .. }
+        | Command::Stop { .. } => Err(format!("{kind} is handled by the RPC loop")),
     }
 }

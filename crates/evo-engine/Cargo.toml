@@ -34,6 +34,7 @@ futures = { workspace = true }
 fs2 = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
+strum = { version = "0.28", features = ["derive"] }
 semver = { workspace = true }
 schemars = { workspace = true }
 thiserror = { workspace = true }

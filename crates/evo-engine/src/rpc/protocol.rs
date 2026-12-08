@@ -32,11 +32,14 @@ pub struct Request {
     pub command: Command,
 }
 
-/// Payload schema for `Request`. Only deserialization matters: the dispatcher
-/// matches on the raw `type` string, so the parsed fields are never read.
+/// Every command the RPC loop takes, and its payload schema: the one table.
+/// A frame is checked against it before it is handled, the dispatcher matches
+/// on it, and its variant names are [`SUPPORTED_COMMANDS`] in `ready`. Handlers
+/// still read the raw frame, so most parsed fields are never read.
 #[allow(dead_code)]
-#[derive(Debug, serde::Deserialize)]
+#[derive(Debug, serde::Deserialize, strum::VariantNames)]
 #[serde(tag = "type", rename_all = "snake_case")]
+#[strum(serialize_all = "snake_case")]
 pub enum Command {
     Prompt {
         #[serde(flatten)]
@@ -77,6 +80,7 @@ pub enum Command {
     },
     GetAvailableModels,
     #[serde(rename = "oauth")]
+    #[strum(serialize = "oauth")]
     OAuth {
         provider: String,
         action: String,
@@ -394,6 +398,32 @@ pub enum Command {
         subjects: Vec<String>,
     },
     Stop,
+    /// An Office document's preview or its saved versions (`office.rs` reads
+    /// the rest of the frame).
+    OfficePreview,
+    DocumentVersionsGet,
+    DocumentVersionsAct,
+    /// Settings → Office: the LibreOffice runtime (`office::manage`).
+    OfficeStatus,
+    OfficeInstall,
+    OfficeCancelInstall,
+    OfficeDismissError,
+    OfficeUninstall,
+    /// Convert an Office file at `path`.
+    OfficeConvert {
+        #[serde(default)]
+        path: Option<String>,
+    },
+    /// Change the auto-compaction settings (`settings::apply_compaction_change`
+    /// reads the frame).
+    SetCompaction,
+    /// The side chat: `op` is start | new | status | cancel | clear.
+    SideQuestion {
+        #[serde(default)]
+        op: Option<Value>,
+        #[serde(default)]
+        question: Option<Value>,
+    },
 }
 
 /// Shape-only deserialization; pixel validation belongs to the owned run worker.
@@ -436,82 +466,7 @@ pub const SUPPORTED_EVENTS: &[&str] = &[
     "mesh",
 ];
 
-pub const SUPPORTED_COMMANDS: &[&str] = &[
-    "get_state",
-    "get_messages",
-    "get_session_branch",
-    "queue_message",
-    "cancel_queued",
-    "clear_queue",
-    "navigate",
-    "prompt",
-    "compact",
-    "abort",
-    "get_available_models",
-    "oauth",
-    "set_api_key",
-    "set_model",
-    "get_default_model",
-    "set_default_model",
-    "get_context_breakdown",
-    "get_providers",
-    "set_provider",
-    "remove_provider",
-    "refresh_provider_models",
-    "provider_login",
-    "provider_login_cancel",
-    "refresh_models_catalog",
-    "reload_providers",
-    "get_provider_usage",
-    "get_available_thinking_levels",
-    "set_thinking_level",
-    "configure_external_tools",
-    "external_tool_response",
-    "external_tool_waiting",
-    "ui_dialog_response",
-    "ping",
-    "mesh",
-    "list_customizations",
-    "set_skill_override",
-    "set_skill_settings",
-    "list_instructions",
-    "list_memories",
-    "list_language_servers",
-    "install_language_server",
-    "uninstall_language_server",
-    "set_language_server_enabled",
-    "set_code_intelligence_options",
-    "save_memory",
-    "delete_memory",
-    "set_memory_enabled",
-    "set_memory_settings",
-    "reset_memory",
-    "list_memory_changes",
-    "undo_memory_change",
-    "channel_post_retro",
-    "channel_line",
-    "channel_post_line",
-    "channel_post_share",
-    "channel_post_notice",
-    "channel_open_question",
-    "channel_mate_reacted",
-    "save_instructions",
-    "reload_resources",
-    "set_plugin_host",
-    "list_hooks",
-    "set_hooks_disabled",
-    "set_approval_mode",
-    "set_code_mode",
-    "get_web_settings",
-    "set_web_settings",
-    "set_limits",
-    "get_approval_state",
-    "clear_approval_grants",
-    "list_checkpoints",
-    "revert_turn",
-    "draft_commit_message",
-    "stop",
-];
+pub const SUPPORTED_COMMANDS: &[&str] = <Command as strum::VariantNames>::VARIANTS;
 
 pub fn response(id: Option<Value>, command: &str, result: Result<Option<Value>, String>) -> Value {
     let mut out = json!({
@@ -592,9 +547,8 @@ pub fn model_descriptor(model: &evo_ai::Model) -> Value {
 mod tests {
     use super::*;
 
-    // Every advertised command has a variant: a listed command with none is
-    // refused as "invalid command payload" before its handler runs (the
-    // shell's channel calls were, until the product owner's e2e run).
+    // The advertised names (strum) are the names a frame parses by (serde):
+    // a renamed variant needs the same name in both attributes.
     #[test]
     fn every_advertised_command_has_a_request_variant() {
         for name in SUPPORTED_COMMANDS {
