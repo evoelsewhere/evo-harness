@@ -198,4 +198,8 @@ pub use system_prompt::*;
 mod transcript_file_tests;
 
 #[cfg(test)]
+mod storage_tests;
+#[cfg(test)]
+mod system_prompt_tests;
+#[cfg(test)]
 mod tests;
