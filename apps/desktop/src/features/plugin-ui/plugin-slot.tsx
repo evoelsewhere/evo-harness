@@ -257,6 +257,9 @@ export function PluginSlot({ plugin, pluginName, slot, view, title, icon, data, 
     const resize = new ResizeObserver(measure);
     resize.observe(element);
     resize.observe(document.documentElement);
+    // In a transcript, what grows above the slot moves it without a scroll.
+    const thread = element.closest("[data-slot=message-scroller-content]");
+    if (thread) resize.observe(thread);
     const unwatch = watchOverlayMutations(measure, OVERLAYS, ["data-open", "data-closed", "style", "class"]);
     window.addEventListener("resize", measure);
     // Any scroll area may move the slot.

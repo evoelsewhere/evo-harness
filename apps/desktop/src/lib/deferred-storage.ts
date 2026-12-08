@@ -44,6 +44,12 @@ export function deferredStorage(getStorage: () => StateStorage): () => StateStor
       window.addEventListener("pagehide", flush);
       window.addEventListener("beforeunload", flush);
     }
+    if (typeof document !== "undefined" && typeof document.addEventListener === "function") {
+      // A window closed to the tray only hides; quitting from there may not unload it.
+      document.addEventListener("visibilitychange", () => {
+        if (document.visibilityState === "hidden") flush();
+      });
+    }
 
     return {
       getItem: (key) => (pending.has(key) ? (pending.get(key) ?? null) : storage.getItem(key)),

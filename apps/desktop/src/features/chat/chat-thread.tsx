@@ -237,7 +237,10 @@ function ThreadScroller() {
   }, [openTarget?.at]);
   React.useEffect(() => {
     const turn = pendingJump.current;
-    if (!turn) return;
+    const area = viewport.current;
+    // The turn mounts with the next render: the effect asking for it may run
+    // in the same commit as this one (a chat that opens at a turn).
+    if (!turn || !area || !promptElement(area, turn)) return;
     pendingJump.current = null;
     const frame = requestAnimationFrame(() => jumpTo(turn, "auto"));
     return () => cancelAnimationFrame(frame);
