@@ -118,6 +118,8 @@ fn checked_scope_tail_component(component: &std::ffi::OsStr) -> Result<()> {
     reserved_identity(name)
 }
 
+/// A DOS device name (`CON`, `NUL`, `COM1`…), which Windows resolves to a device.
+#[cfg(windows)]
 fn reserved_identity(s: &str) -> Result<()> {
     let stem = s.split('.').next().unwrap().to_ascii_uppercase();
     if matches!(stem.as_str(), "CON" | "PRN" | "AUX" | "NUL")
