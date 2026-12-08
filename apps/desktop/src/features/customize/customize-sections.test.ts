@@ -1,7 +1,8 @@
 // Evo Mates' Customize shows the sections about mates only
 // (docs/features/connected-apps/spec.md, FR-3; evo-mates History 2026-11-28).
 import { describe, expect, test } from "bun:test";
-import { MATES_SECTIONS, sectionShown } from "./customize-page";
+import { sectionShown } from "./customize-page";
+import { MATES_SECTIONS } from "./mates-sections";
 
 describe("Customize sections", () => {
   test("Evo Mates shows instructions, skills, connectors and plugins", () => {
