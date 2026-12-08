@@ -1,19 +1,11 @@
-//! Output modes. Mirrors the v1-relevant slice of the TS
-//! `packages/coding-agent/src/modes/{print-mode,json-event,rpc-mode}.ts` — the
-//! three run shapes a harness-backed CLI needs:
+//! How the engine runs a session.
 //!
-//! - [`print`] — single-shot: send the prompt(s), print the final assistant
-//!   text (or the error) to stdout, exit. Mirrors TS `runPrintMode` (text mode).
-//! - [`json`] — single-shot streaming: emit each harness event as a JSON line
-//!   on stdout, then the final outcome. Mirrors TS `runPrintMode`
-//!   (`mode === "json"`) + [`json_event::toJsonEvent`].
-//! - [`interactive`] — a minimal line-oriented REPL: read prompts from stdin,
-//!   run each, print the assistant text, loop until EOF / `/exit`. v1 does NOT
-//!   port the TS `InteractiveMode` TUI (`modes/interactive/*` — a full terminal
-//!   UI with Ink/React components); this is a deliberately minimal replacement,
-//!   documented in the initial port notes (retired).
-//!
-//! All three drive the same `AgentHarness` via `AgentLane::prompt_text`.
+//! - [`rpc`] — the JSONL command loop the desktop shell drives: one command
+//!   per line on stdin, events and responses on stdout. Commands that answer
+//!   once are in [`commands`]; a prompt runs in its own task
+//!   ([`prompt::run_prompt`]) so the loop keeps reading.
+//! - [`print`], [`json`] and [`interactive_repl`] — the one-shot command-line
+//!   modes ([`cli`]).
 
 use std::cmp::Reverse;
 use std::collections::HashSet;
@@ -35,24 +27,6 @@ use crate::args::Args;
 use crate::rpc::protocol as rpc_protocol;
 use crate::rpc::writer::{start_rpc_writer, write_agent_event, write_line, RpcWriter};
 
-/// `rpc` mode: a headless JSONL command loop (the server-side agent).
-///
-/// Reads one JSON command per line from stdin (`{id?, type, ...}`), drives the
-/// `main` lane, and writes one JSON object per line to stdout:
-/// - fine-grained `AgentEvent`s via [`agent_event_json`] (each carries `type`),
-/// - a `{"type":"response","id":<id>,"status":"ok"|"error",...}` per command.
-///
-/// Commands: `prompt` and `compact` (drive the lane),
-/// `abort`, `get_state`, `set_model`,
-/// `set_thinking_level`, `ping`, `stop`. `stop` (or stdin
-/// EOF) ends the loop. This is the process `evo-server` spawns and that
-/// `evo --connect` talks to. Mirrors TS `runRpcMode` / `modes/rpc`.
-///
-/// The extension `UiDialog` mailbox is bridged over the same channel: the host
-/// emits `{"type":"ui_dialog_request","requestId","toolCallId","ui"}`, and the
-/// client answers with `{"type":"ui_dialog_response","requestId","answer"}` (or
-/// `"cancelled":true`). A `prompt` runs in its own task so this loop keeps
-/// reading — that is what lets `abort` and dialog answers arrive mid-run.
 /// The model catalog an RPC session serves and, for a live engine, the
 /// context that hot-swaps provider runtimes when credentials change.
 pub struct RpcProviders<'a> {
@@ -85,6 +59,17 @@ impl RpcProviders<'_> {
     }
 }
 
+/// The JSONL command loop: reads one command per line from stdin
+/// (`{id?, type, ...}`), drives the `main` lane, and writes one JSON object per
+/// line to stdout — agent events (each with a `type`) and one
+/// `{"type":"response","id":<id>,"status":"ok"|"error",...}` per command. The
+/// commands are [`rpc_protocol::Command`]; `stop` or EOF ends the loop.
+///
+/// Plugin dialogs go over the same channel: the engine emits
+/// `{"type":"ui_dialog_request","requestId","toolCallId","ui"}` and the client
+/// answers `{"type":"ui_dialog_response","requestId","answer"}` (or
+/// `"cancelled":true`). A prompt runs in its own task, so `abort` and dialog
+/// answers arrive mid-run.
 pub async fn rpc(
     harness: &AgentHarness,
     mut agent_events: Option<tokio::sync::broadcast::Receiver<AgentEvent>>,

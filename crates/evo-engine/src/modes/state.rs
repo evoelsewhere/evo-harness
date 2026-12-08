@@ -659,7 +659,6 @@ pub(super) async fn rpc_get_messages(
         .into_iter()
         .map(|(_, value)| value)
         .collect::<Vec<_>>();
-    let pending_resume = lane.has_pending_resume().await;
     Ok(serde_json::json!({
         "messages": messages,
         "total": total,
@@ -670,7 +669,6 @@ pub(super) async fn rpc_get_messages(
         "hasMore": has_more,
         "beforeId": before_id,
         "leafId": leaf_id,
-        "pendingResume": pending_resume,
     }))
 }
 

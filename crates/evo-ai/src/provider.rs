@@ -203,6 +203,7 @@ pub fn set_http_header(headers: &mut BTreeMap<String, String>, name: &str, value
 /// - `Copilot-Vision-Request: true` must accompany any request with an image.
 ///
 /// Applies only to the `copilot` provider; other models are left untouched.
+#[cfg(feature = "providers")]
 pub(crate) fn apply_copilot_request_headers(
     model: &Model,
     ctx: &Context,

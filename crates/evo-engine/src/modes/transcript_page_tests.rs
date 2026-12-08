@@ -198,7 +198,6 @@ async fn rpc_transcript_jsonl_matches_legacy_limits_cursors_and_projection() {
         assert_eq!(optimized, get(&legacy, &args).await.unwrap(), "{args}");
         assert_eq!(optimized["total"], 405);
         assert_eq!(optimized["leafId"], "metadata-404");
-        assert_eq!(optimized["pendingResume"], false);
         assert_eq!(optimized["truncated"], optimized["hasMore"]);
     }
     let default_page = get(&jsonl, &json!({})).await.unwrap();

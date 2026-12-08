@@ -560,11 +560,6 @@ pub(super) async fn run_prompt(job: PromptJob) {
         }
         Err(ref error) => ("failed".to_string(), false, Some(error.clone())),
     };
-    // Recovery may leave a continuable run behind an abort, so the
-    // settlement carries what the client needs to offer "continue".
-    let resume_timing = RpcPhaseTiming::start(phase_diagnostics, "pending_resume");
-    let pending_resume = lane_task.has_pending_resume().await;
-    resume_timing.finish();
     let summary = result
         .as_ref()
         .ok()
@@ -666,7 +661,6 @@ pub(super) async fn run_prompt(job: PromptJob) {
         // A `compact` command's run: it has no turn of its
         // own, so its outcome says nothing about the last one.
         "compact": compact,
-        "pendingResume": pending_resume,
         // Present when this settlement also aborted a run:
         // the queue the abort reclaimed, so nothing staged
         // is silently swallowed.

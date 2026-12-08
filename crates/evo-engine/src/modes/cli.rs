@@ -254,10 +254,8 @@ pub(super) fn emit_agent_event(event: &AgentEvent) {
     println!("{}", agent_event_json(event));
 }
 
-/// Stable JSON projection for the fine-grained agent lifecycle stream.
-///
-/// Delegates to the shared [`crate::remote::protocol::RemoteEvent`] so the
-/// server and the `--connect` client agree on the wire shape by construction.
+/// Stable JSON projection for the fine-grained agent lifecycle stream, the
+/// same one the RPC loop writes (`rpc::events::project`).
 pub(super) fn agent_event_json(event: &AgentEvent) -> serde_json::Value {
     crate::rpc::events::project(event)
 }
