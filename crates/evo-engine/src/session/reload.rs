@@ -95,16 +95,6 @@ pub struct ReloadContext {
     /// A detached mailbox makes `ask_user` fail with "requires an interactive
     /// UI" (headless contract).
     pub ui_dialog: evo_extensions::UiDialogMailbox,
-    /// Active `evo dev` extension builder. `/reload` rebuilds it before
-    /// swapping plugin sessions; its watcher signals `mailbox` after a
-    /// successful background build.
-    pub dev_extension: Option<Arc<crate::dev_extension::DevExtension>>,
-    /// One-line notices the host should show at startup (a session directory
-    /// that fell back, an untrusted adopted directory). Filled by the CLI after
-    /// the build and rendered as transcript notes in the TUI; headless modes
-    /// print them to stderr. Kept as data — never `eprintln!`d from here, which
-    /// would corrupt the alternate screen (issue #115).
-    pub startup_notices: Vec<String>,
 }
 
 impl ReloadContext {
@@ -187,11 +177,6 @@ pub struct ReloadOutcome {
     /// settings reload errored) and the previous resources were kept. Soft
     /// diagnostics (skill shadowing, name validation) do not set this.
     pub had_errors: bool,
-    /// The project-trust policy this reload actually resolved and applied.
-    /// `None` when the reload failed hard and kept the previous resources, so
-    /// consumers (e.g. theme discovery) should stay on the snapshot they
-    /// already match instead of re-reading a stale startup bool.
-    pub project_trusted: Option<bool>,
 }
 
 pub(super) struct PreparedReloadInputs {
@@ -255,31 +240,9 @@ where
             had_warnings: true,
             details: Vec::new(),
             had_errors: true,
-            project_trusted: None,
         };
     }
-    // Resolve the arguments once for this reload. `evo dev` may append its
-    // freshly staged extension directory; every subsequent loader and policy
-    // decision must observe that same effective set rather than falling back
-    // to the pre-dev snapshot held in `ctx.args`.
-    let mut effective_args = ctx.args.clone();
-    if let Some(dev) = &ctx.dev_extension {
-        if let Err(error) = dev
-            .rebuild()
-            .and_then(|_| dev.apply_to_args(&mut effective_args))
-        {
-            return ReloadOutcome {
-                summary: format!(
-                    "Extension build failed for {}: {error}. Keeping the currently loaded version.",
-                    dev.package_name()
-                ),
-                had_warnings: true,
-                details: Vec::new(),
-                had_errors: true,
-                project_trusted: None,
-            };
-        }
-    }
+    let effective_args = ctx.args.clone();
     let cwd_str = ctx.cwd.to_string_lossy().to_string();
     let project_trusted = resolve_project_trust(&effective_args, &ctx.cwd);
     let prepared = match prepare_reload_inputs(&effective_args, &ctx.cwd, project_trusted) {
@@ -292,7 +255,6 @@ where
                 had_warnings: true,
                 details: Vec::new(),
                 had_errors: true,
-                project_trusted: None,
             };
         }
     };
@@ -318,7 +280,6 @@ where
             had_warnings: true,
             details: vec![reason],
             had_errors: true,
-            project_trusted: None,
         };
     }
 
@@ -418,7 +379,6 @@ where
                         current.provider
                     )],
                     had_errors: true,
-                    project_trusted: None,
                 };
             }
             args.provider = Some(current.provider.clone());
@@ -441,7 +401,6 @@ where
                     had_warnings: true,
                     details: vec![error.to_string()],
                     had_errors: true,
-                    project_trusted: None,
                 }
             }
         }
@@ -777,7 +736,6 @@ where
         // Reload completed; any diagnostics here are soft (shadowing / name
         // validation / skipped optional resources), not hard failures.
         had_errors: false,
-        project_trusted: Some(project_trusted),
     }
 }
 

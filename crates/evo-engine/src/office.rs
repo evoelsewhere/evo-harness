@@ -227,11 +227,6 @@ pub fn versions() -> &'static DocumentVersions {
     VERSIONS.get_or_init(|| DocumentVersions::new(agent_dir().join("document-versions")))
 }
 
-/// Delete a chat's document versions (call when the chat is deleted).
-pub fn delete_chat_versions(chat: &str) -> std::io::Result<()> {
-    versions().delete_chat(chat)
-}
-
 /// v3's message for a type the native renderer does not open.
 pub fn unsupported_message(path: &Path) -> Option<String> {
     if preview::supports(path) {

@@ -283,40 +283,6 @@ pub fn prepare_extensions(
     })
 }
 
-/// Build the `AgentHarness` from the resolved model + parsed args + cwd.
-///
-/// This is the v1 equivalent of TS `createAgentSession`. It:
-/// 1. Builds the `OsExecutionEnv` rooted at `cwd`.
-/// 2. Constructs the built-in tools (optionally filtered by `--tools`/
-///    `--exclude-tools`/`--no-tools`/`--no-builtin-tools`).
-/// 3. Resolves the session storage (ephemeral vs fresh JSONL vs restore-error).
-/// 4. Assembles `AgentHarnessOptions` and calls `AgentHarness::create`.
-///
-/// Returns the harness plus a `broadcast::Receiver<AgentEvent>` carrying the
-/// live `AgentEvent` stream from every run (backed by a `BroadcastEmitter`
-/// installed on the harness). Interactive mode drains this to render streaming
-/// responses; the non-interactive modes simply drop it.
-/// Returns the harness, the live `AgentEvent` broadcast receiver, and a
-/// [`ReloadContext`] the interactive TUI holds to drive `/reload` (and a
-/// plugin's `runtime_action(Reload)` via the mailbox). Non-interactive modes
-/// drop the context (no `/reload` surface in print/json mode).
-pub async fn build(
-    resolved: &ResolvedModel,
-    args: &Args,
-    cwd: &Path,
-    project_trusted: bool,
-) -> Result<
-    (
-        AgentHarness,
-        tokio::sync::broadcast::Receiver<evo_agent::AgentEvent>,
-        ReloadContext,
-    ),
-    BuildError,
-> {
-    let prepared = prepare_extensions(args, cwd, project_trusted)?;
-    build_prepared(resolved, args, cwd, project_trusted, prepared).await
-}
-
 pub async fn build_prepared(
     resolved: &ResolvedModel,
     args: &Args,
@@ -902,8 +868,6 @@ pub async fn build_prepared(
         ui_dialog: ui_dialog_mailbox,
         ext_status: ext_status_mailbox,
         editor_text: editor_text_mailbox,
-        dev_extension: None,
-        startup_notices: Vec::new(),
     };
 
     Ok((harness, event_rx, reload_context))

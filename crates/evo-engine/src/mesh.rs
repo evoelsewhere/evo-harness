@@ -28,8 +28,8 @@ use serde_json::{json, Value};
 use tokio::sync::{broadcast, mpsc, oneshot};
 
 pub use evo_protocol::mesh::{
-    Address, Deliver, Envelope, ErrorCode, Kind, Level, ListScope, MailBody, MailKind, MeshCommand,
-    MeshError, MeshEvent, MeshUsage, Node, NodeKind, NodeState, Origin, RunStatus, ToolRow,
+    Address, Deliver, Envelope, ErrorCode, Level, ListScope, MailKind, MeshCommand, MeshError,
+    MeshEvent, MeshUsage, Node, NodeKind, NodeState, Origin, RunStatus, ToolRow,
 };
 
 /// A model call's usage in mesh terms.
@@ -237,10 +237,6 @@ pub struct Subscriber<'a> {
 }
 
 impl Subscriber<'_> {
-    pub fn level(&self) -> Level {
-        level_of(self.level.load(Ordering::Acquire))
-    }
-
     /// A handle to this subscriber's level, for the task that writes its events.
     pub fn level_handle(&self) -> Arc<AtomicU8> {
         self.level.clone()
@@ -907,13 +903,6 @@ impl LocalRouter {
         );
     }
 
-    /// The nodes whose messages wait for `session`'s next turn.
-    pub fn pending_wake(&self, session: &Address) -> Vec<String> {
-        self.get(session)
-            .and_then(|node| serde_json::from_value(node.meta["wake"].clone()).ok())
-            .unwrap_or_default()
-    }
-
     /// A node's cumulative usage. Announces it and the new subtree totals of
     /// every node above it (summary level).
     pub fn usage(&self, id: &Address, usage: MeshUsage) {
@@ -1567,57 +1556,6 @@ mod tests {
         let other = router.subscriber();
         let (_, replay) = router.subscribe(&other, Level::State, None);
         assert!(replay.iter().all(|e| e.op != "node_activity"));
-    }
-
-    #[test]
-    fn wake_requests_live_on_the_session_until_its_next_run() {
-        let router = LocalRouter::default();
-        let mut rx = router.feed();
-        let sub = router.subscriber();
-        router.subscribe(&sub, Level::State, None);
-        let root = router.set_root("S", "chat");
-        let a = agent(&router, &root, "1", None);
-        let b = agent(&router, &root, "2", None);
-        drain(&mut rx);
-
-        router.request_wake(&root, &a, None);
-        router.request_wake(&root, &a, None); // once per node
-        router.request_wake(&root, &b, Some("B"));
-        assert_eq!(router.pending_wake(&root), [a.to_string(), b.to_string()]);
-        let events = drain(&mut rx);
-        assert_eq!(events.len(), 2);
-        let MeshEvent::NodeState { node, prev } = &events[1] else {
-            panic!()
-        };
-        assert_eq!(
-            (node.id.clone(), node.state, *prev),
-            (root.clone(), NodeState::Idle, Some(NodeState::Idle))
-        );
-        assert_eq!(node.meta["wake"], json!([a.as_str(), b.as_str()]));
-
-        // A message, then a report from the same node: the upgrade is
-        // announced; a later message does not downgrade it.
-        let c = agent(&router, &root, "3", None);
-        drain(&mut rx);
-        router.request_wake_for(&root, &c, None, "mail");
-        assert_eq!(drain(&mut rx).len(), 1);
-        router.request_wake_for(&root, &c, None, "report");
-        let MeshEvent::NodeState { node, .. } = drain(&mut rx).pop().expect("announced") else {
-            panic!()
-        };
-        assert_eq!(node.meta["wakeReasons"][c.as_str()], "report");
-        router.request_wake_for(&root, &c, None, "mail");
-        assert!(drain(&mut rx).is_empty());
-        assert_eq!(
-            router.get(&root).unwrap().meta["wakeReasons"][c.as_str()],
-            "report"
-        );
-
-        // A session the router has not seen is tracked, not made the root.
-        let other = Address::session("T");
-        router.request_wake(&other, &a, None);
-        assert_eq!(router.pending_wake(&other), [a.to_string()]);
-        assert_eq!(router.root(), Some(root.clone()));
     }
 
     #[test]

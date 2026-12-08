@@ -3,7 +3,9 @@ use super::tests::{rpc_test_harness, start_test_rpc};
 use super::*;
 use base64::{engine::general_purpose::STANDARD, Engine};
 use evo_ai::providers::faux::{faux_assistant_message, FauxProvider, FauxScript, FauxStep};
+use evo_ai::types::StopReason;
 use serde_json::{json, Value};
+use std::sync::Mutex;
 use tokio::io::AsyncWriteExt;
 
 async fn send(client: &mut tokio::io::DuplexStream, value: Value) {

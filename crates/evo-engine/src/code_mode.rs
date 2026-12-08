@@ -236,11 +236,6 @@ pub fn namespaces() -> Vec<Namespace> {
     read().namespaces.clone()
 }
 
-/// A tool's exposure; Direct unless the app said otherwise.
-pub fn exposure(name: &str) -> Exposure {
-    read().exposure.get(name).copied().unwrap_or_default()
-}
-
 /// The On-search tools named in `names` that are not loaded yet are now
 /// (FR-33); the next request declares them.
 pub fn load(names: &[String]) {

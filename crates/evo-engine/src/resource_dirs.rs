@@ -48,11 +48,6 @@ pub fn project_dir(cwd: &Path, sub: &str) -> PathBuf {
     cwd.join(PROJECT_CONFIG_DIR_NAME).join(sub)
 }
 
-/// Resolve project-local resource dirs. Only `.evo` is read.
-pub fn project_dirs(cwd: &Path, sub: &str) -> Vec<PathBuf> {
-    vec![project_dir(cwd, sub)]
-}
-
 /// Resolve the global resource subdir `<agent_dir>/<sub>` (e.g.
 /// `~/.evo/agent/skills`). Returns `None` if the agent dir can't be resolved
 /// (no home dir + no `EVO_CODING_AGENT_DIR`) — callers then proceed project-only.
@@ -504,12 +499,6 @@ mod tests {
     fn project_dir_uses_evo_name() {
         let d = project_dir(Path::new("/proj"), "skills");
         assert_eq!(d, PathBuf::from("/proj/.evo/skills"));
-    }
-
-    #[test]
-    fn project_dirs_only_use_evo_dirs() {
-        let dirs = project_dirs(Path::new("/proj"), "extensions");
-        assert_eq!(dirs, vec![PathBuf::from("/proj/.evo/extensions")]);
     }
 
     #[test]

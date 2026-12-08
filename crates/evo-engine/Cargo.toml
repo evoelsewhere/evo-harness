@@ -35,7 +35,6 @@ fs2 = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 strum = { version = "0.28", features = ["derive"] }
-semver = { workspace = true }
 schemars = { workspace = true }
 thiserror = { workspace = true }
 tracing = { workspace = true }
@@ -48,8 +47,6 @@ chrono = { version = "0.4", default-features = false, features = ["clock", "std"
 percent-encoding = "2"
 # X25519 + AES-256-GCM for the Xiaomi MiMo sign-in (already in the tree via rustls).
 ring = "0.17"
-flate2 = "1"
-tar = "0.4"
 zip = { version = "9", default-features = false, features = ["deflate"] }
 dirs = { workspace = true }
 rpassword = { workspace = true }
@@ -65,13 +62,4 @@ rquickjs = { version = "0.14", default-features = false, features = ["std"] }
 # ReadDirectoryChangesW, FSEvents, inotify. No polling.
 notify = "8.2.2"
 
-[target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.59", features = [
-    "Win32_Foundation",
-    "Win32_Security",
-    "Win32_System_JobObjects",
-    "Win32_System_Pipes",
-    "Win32_System_SystemInformation",
-    "Win32_System_Threading",
-] }
 

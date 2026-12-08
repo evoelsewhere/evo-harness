@@ -2,8 +2,6 @@
 use serde_json::{json, Value};
 
 pub const MAX_FRAME_BYTES: usize = 1_048_576;
-pub const TOOL_PROGRAM_CHILD_EVENT_MAX_BYTES: usize =
-    evo_harness::session::session::NATIVE_JOURNAL_EVENT_MAX_BYTES;
 pub const EVO_BASELINE: &str = "1.2.0";
 
 #[allow(dead_code)]
@@ -26,7 +24,9 @@ pub struct ExternalToolEntry {
 
 #[derive(Debug, serde::Deserialize)]
 pub struct Request {
+    /// Checked with the rest of the frame; the loop answers with the raw `id`.
     #[serde(default)]
+    #[allow(dead_code)]
     pub id: Option<Value>,
     #[serde(flatten)]
     pub command: Command,

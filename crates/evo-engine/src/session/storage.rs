@@ -346,15 +346,6 @@ impl std::fmt::Display for OpenError {
     }
 }
 
-/// List the JSONL session metadata under the default session dir, newest
-/// first. Shared by startup restore and the TUI `/session` hot-switch.
-pub async fn list_session_metadata(
-    cwd: &str,
-) -> Result<Vec<evo_harness::session::jsonl::JsonlSessionMetadata>, BuildError> {
-    let dir = default_session_dir(Path::new(cwd));
-    list_session_metadata_in_dir(cwd, &dir).await
-}
-
 pub(crate) async fn list_session_metadata_in_dir(
     cwd: &str,
     dir: &Path,
@@ -551,78 +542,6 @@ pub(super) fn apply_summary_line(line: &str, summary: &mut SessionSummary) {
     summary.preview = Some(collapsed.chars().take(SUMMARY_PREVIEW_CHARS).collect());
 }
 
-/// The human label for a session row: its recorded name, else the first user
-/// prompt, else a marker that says the file has no transcript to show. Shared
-/// by the startup picker and the in-TUI `/session` selector.
-pub fn session_display_label(summary: &SessionSummary) -> String {
-    if let Some(name) = summary.name.as_deref().map(str::trim) {
-        if !name.is_empty() {
-            return name.to_string();
-        }
-    }
-    match summary.preview.as_deref().map(str::trim) {
-        Some(preview) if !preview.is_empty() => preview.to_string(),
-        _ => "(no messages)".to_string(),
-    }
-}
-
-/// Compact byte count (1.2MB / 34KB / 512B), shared by the startup picker and
-/// the in-TUI `/session` selector.
-pub fn format_session_bytes(bytes: u64) -> String {
-    if bytes >= 1_048_576 {
-        format!("{:.1}MB", bytes as f64 / 1_048_576.0)
-    } else if bytes >= 1024 {
-        format!("{}KB", bytes / 1024)
-    } else {
-        format!("{bytes}B")
-    }
-}
-
-/// The first 8 characters of a session id, enough to disambiguate two rows that
-/// share a timestamp without shouting the whole UUID.
-pub fn short_session_id(id: &str) -> &str {
-    &id[..id.len().min(8)]
-}
-
-/// Synchronously list every JSONL session file under `dir`, newest-first by
-/// modification time.
-///
-/// The repo's [`list_session_metadata`] is async and scans one cwd-encoded
-/// subdirectory level; the in-TUI `/session` selector runs on the blocking key
-/// thread and cannot await it, so this walks the same layout directly. Both
-/// `.jsonl` files directly under `dir` and one level of subdirectories are
-/// accepted.
-pub fn list_session_files_sync(dir: &Path) -> Vec<PathBuf> {
-    let mut files: Vec<(PathBuf, std::time::SystemTime)> = Vec::new();
-    let mut visit = |path: PathBuf| {
-        if path.extension().and_then(|e| e.to_str()) != Some("jsonl")
-            || path.to_string_lossy().ends_with(".progress.jsonl")
-        {
-            return;
-        }
-        let modified = std::fs::metadata(&path)
-            .and_then(|m| m.modified())
-            .unwrap_or(std::time::UNIX_EPOCH);
-        files.push((path, modified));
-    };
-    if let Ok(entries) = std::fs::read_dir(dir) {
-        for entry in entries.flatten() {
-            let path = entry.path();
-            if path.is_dir() {
-                if let Ok(inner) = std::fs::read_dir(&path) {
-                    for child in inner.flatten() {
-                        visit(child.path());
-                    }
-                }
-            } else {
-                visit(path);
-            }
-        }
-    }
-    files.sort_by(|a, b| b.1.cmp(&a.1));
-    files.into_iter().map(|(path, _)| path).collect()
-}
-
 /// Pick the session `--continue`/`-c` should open: the newest session that has
 /// content (a header-only session resumes to an empty transcript). Falls back to
 /// the newest overall when every session is empty, and `None` only when the
@@ -634,16 +553,6 @@ pub(super) fn first_resumable_session(
         .iter()
         .find(|meta| !summarize_session_file(Path::new(&meta.path)).empty)
         .or_else(|| metas.first())
-}
-
-/// Open a session whose id matches exactly or by file-name containment
-/// (so `--session 01a02…` / a partial id / a full file name all work). The
-/// TUI `/session` hot-switch calls this with the selector's item value.
-pub async fn open_session_by_id(id: &str, cwd: &str) -> Result<Session, OpenError> {
-    let dir = default_session_dir(Path::new(cwd));
-    open_session_by_id_in_dir(id, cwd, &dir)
-        .await
-        .map(|restored| restored.session)
 }
 
 pub(crate) async fn open_session_by_id_in_dir(
@@ -777,162 +686,6 @@ pub(crate) async fn fork_session_storage(
     Ok(Session::new(Arc::new(fork_storage), None))
 }
 
-/// Validate a private copy before publishing it in the repo's normal cwd
-/// directory. Keep the imported identity/history and never overwrite a saved
-/// session (including when the source is already inside this repository).
-pub async fn import_session_file(source: &Path, cwd: &str, dir: &Path) -> Result<Session, String> {
-    use evo_harness::session::jsonl::{
-        JsonlSessionCreateOptions, JsonlSessionRepo, JsonlSessionRepoOptions, JsonlSessionStorage,
-    };
-    use evo_harness::session::types::SessionStorage;
-    use evo_tools::FileSystem;
-
-    let dir = if dir.is_absolute() {
-        dir.to_path_buf()
-    } else {
-        Path::new(cwd).join(dir)
-    };
-    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-    // External writers must be closed. This process deliberately retains locks
-    // for previously opened sessions, so its own copies additionally verify a
-    // stable history around the sidecar snapshot (bind/entry before retirement).
-    let source_progress = PathBuf::from(format!("{}.progress.jsonl", source.display()));
-    let source_lock_path = PathBuf::from(format!("{}.lock", source.display()));
-    let canonical_lock = std::fs::canonicalize(&source_lock_path).ok();
-    let owned_here = SESSION_LOCK_PATHS.get().is_some_and(|paths| {
-        paths.lock().unwrap().iter().any(|path| {
-            path == &source_lock_path
-                || canonical_lock.as_ref().is_some_and(|canonical| {
-                    std::fs::canonicalize(path).ok().as_ref() == Some(canonical)
-                })
-        })
-    });
-    let _source_lock = if !owned_here && source_progress.try_exists().map_err(|e| e.to_string())? {
-        let lock = std::fs::OpenOptions::new()
-            .create(true)
-            .write(true)
-            .open(format!("{}.lock", source.display()))
-            .map_err(|e| format!("lock import source: {e}"))?;
-        fs2::FileExt::try_lock_exclusive(&lock).map_err(|_| {
-            "close the source session before importing its recovery pair".to_owned()
-        })?;
-        Some(lock)
-    } else {
-        None
-    };
-    let staging = tempfile::tempdir_in(&dir).map_err(|e| e.to_string())?;
-    let staged = staging.path().join("history.stage");
-    let staged_progress = PathBuf::from(format!("{}.progress.jsonl", staged.display()));
-    let mut attempts = 0;
-    let has_progress = loop {
-        std::fs::copy(source, &staged).map_err(|e| format!("copy import: {e}"))?;
-        let copied_history = std::fs::read(&staged).map_err(|e| e.to_string())?;
-        let has_progress = match std::fs::copy(&source_progress, &staged_progress) {
-            Ok(_) => true,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                let _ = std::fs::remove_file(&staged_progress);
-                false
-            }
-            Err(error) => return Err(format!("copy progress import: {error}")),
-        };
-        if copied_history == std::fs::read(source).map_err(|e| e.to_string())? {
-            break has_progress;
-        }
-        attempts += 1;
-        if attempts >= 4 {
-            return Err(
-                "source history changed during import; retry when the session is idle".into(),
-            );
-        }
-        tokio::task::yield_now().await;
-    };
-    let fs: Arc<dyn FileSystem> = Arc::new(OsExecutionEnv::with_cwd(PathBuf::from(cwd)));
-    let validated = JsonlSessionStorage::load(
-        fs.clone(),
-        &staged.to_string_lossy(),
-        Arc::new(SystemClock),
-        Arc::new(DefaultIdGenerator::new()),
-    )
-    .await
-    .map_err(|e| format!("invalid session import: {e}"))?;
-    validated
-        .read_progress("")
-        .await
-        .map_err(|e| format!("invalid recovery import: {e}"))?;
-    let mut metadata = validated.jsonl_metadata().clone();
-    drop(validated);
-    let text = std::fs::read_to_string(&staged).map_err(|e| e.to_string())?;
-    let (first, rest) = text
-        .split_once('\n')
-        .ok_or_else(|| "import has no complete header".to_owned())?;
-    let mut header =
-        evo_harness::session::jsonl::codec::parse_header(first).map_err(|e| e.to_string())?;
-    if has_progress && header.progress_format.is_none() {
-        return Err("history-only artifact has an undeclared recovery companion".into());
-    }
-    // An imported history-only artifact receives the destination's empty store.
-    // Imports of live-format sessions retain their validated companion instead.
-    header.progress_format = Some("assistant-progress-v1".into());
-    std::fs::write(
-        &staged,
-        format!(
-            "{}{}",
-            evo_harness::session::jsonl::codec::encode_header(&header),
-            rest
-        ),
-    )
-    .map_err(|e| e.to_string())?;
-    if list_session_metadata_in_dir(cwd, &dir)
-        .await
-        .map_err(|e| e.to_string())?
-        .iter()
-        .any(|saved| saved.id == metadata.id)
-    {
-        return Err(format!(
-            "session {} already exists in {}",
-            metadata.id,
-            dir.display()
-        ));
-    }
-    let repo = JsonlSessionRepo::with_env_cwd(JsonlSessionRepoOptions {
-        fs,
-        sessions_root: dir.to_string_lossy().into_owned(),
-        clock: Arc::new(SystemClock),
-        ids: Arc::new(DefaultIdGenerator::new()),
-    });
-    // Let the repository validate the id and choose its canonical destination.
-    let destination = repo
-        .create_typed(&JsonlSessionCreateOptions {
-            id: Some(metadata.id.clone()),
-            parent_session_id: metadata.parent_session_id.clone(),
-            cwd: cwd.to_string(),
-            metadata: metadata.metadata.clone(),
-        })
-        .await
-        .map_err(|e| e.to_string())?;
-    let path = destination.jsonl_metadata().path.clone();
-    drop(destination);
-    claim_session_lock(&path)?;
-    let destination_progress = format!("{path}.progress.jsonl");
-    let publish = (|| -> std::io::Result<()> {
-        if has_progress {
-            std::fs::rename(&staged_progress, &destination_progress)?;
-        }
-        std::fs::rename(&staged, &path)
-    })();
-    if let Err(error) = publish {
-        let _ = std::fs::remove_file(&path);
-        let _ = std::fs::remove_file(&destination_progress);
-        return Err(format!("publish import: {error}"));
-    }
-    metadata.path = path;
-    let storage = repo
-        .open_by_jsonl_metadata(&metadata)
-        .await
-        .map_err(|e| e.to_string())?;
-    Ok(Session::new(Arc::new(storage), None))
-}
-
 /// Session logs this process has claimed, so re-claiming is a no-op.
 pub(super) static SESSION_LOCK_PATHS: OnceLock<Mutex<HashSet<PathBuf>>> = OnceLock::new();
 /// The held lock handles. Kept alive for the process lifetime — dropping the
@@ -999,6 +752,7 @@ pub struct RestoredSession {
     pub session: Session,
     /// The directory recorded in the session header, when it still exists.
     /// `None` when the record is empty or the path is gone (or is a file).
+    #[allow(dead_code)]
     pub recorded_cwd: Option<PathBuf>,
 }
 

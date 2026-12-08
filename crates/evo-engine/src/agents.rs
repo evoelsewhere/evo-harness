@@ -178,11 +178,6 @@ pub fn builtin() -> Vec<AgentType> {
     ]
 }
 
-/// The agent folders for `cwd`, project first.
-pub fn dirs(cwd: &Path) -> Vec<PathBuf> {
-    sourced_dirs(cwd).into_iter().map(|(dir, _)| dir).collect()
-}
-
 /// The agent folders for `cwd` with where each comes from, in load order.
 pub fn sourced_dirs(cwd: &Path) -> Vec<(PathBuf, &'static str)> {
     let trusted = crate::config::project_trust_decision(cwd)
@@ -267,11 +262,6 @@ pub fn load(cwd: &Path) -> Vec<AgentType> {
         }
     }
     types
-}
-
-pub fn load_from(dirs: &[PathBuf]) -> Vec<AgentType> {
-    let sourced: Vec<_> = dirs.iter().map(|dir| (dir.clone(), "user")).collect();
-    load_sourced(&sourced)
 }
 
 /// Every type in `dirs` (first name wins), then the built-ins.
@@ -501,95 +491,6 @@ mod tests {
     }
 
     #[test]
-    fn files_define_types_and_project_wins() {
-        let root = tempfile::tempdir().unwrap();
-        let project = root.path().join("project");
-        let user = root.path().join("user");
-        write(
-            &project,
-            "reviewer.md",
-            "---\ndescription: Reviews changes.\ntools: [read, bash]\nmodel: some-model\nisolation: worktree\n---\nYou review code.\n",
-        );
-        write(
-            &user,
-            "reviewer.md",
-            "---\ndescription: The user's reviewer.\n---\nUser version.\n",
-        );
-        write(&user, "writer.md", "---\nname: docs-writer\ndescription: Writes docs.\ntools: read, write\n---\nWrite docs.\n");
-        write(
-            &user,
-            "broken.md",
-            "---\nname: Bad Name\ndescription: x\n---\n",
-        );
-        write(&user, "nodesc.md", "no frontmatter at all\n");
-
-        let types = load_from(&[project, user]);
-        let reviewer = types.iter().find(|t| t.name == "reviewer").unwrap();
-        assert_eq!(reviewer.description, "Reviews changes.");
-        assert_eq!(
-            reviewer.tools.as_deref(),
-            Some(&["read".to_string(), "bash".to_string()][..])
-        );
-        assert_eq!(reviewer.model.as_deref(), Some("some-model"));
-        assert!(reviewer.worktree);
-        assert_eq!(reviewer.prompt, "You review code.");
-        let writer = types.iter().find(|t| t.name == "docs-writer").unwrap();
-        assert_eq!(
-            writer.tools.as_deref(),
-            Some(&["read".to_string(), "write".to_string()][..])
-        );
-        assert!(writer.model.is_none());
-        // Invalid files are skipped; built-ins are always there.
-        assert!(!types
-            .iter()
-            .any(|t| t.name == "Bad Name" || t.name == "nodesc"));
-        for name in ["general", "explore", "plan"] {
-            assert!(types.iter().any(|t| t.name == name), "missing {name}");
-        }
-    }
-
-    #[test]
-    fn access_thinking_and_turns_are_read_and_checked() {
-        let root = tempfile::tempdir().unwrap();
-        write(
-            root.path(),
-            "auditor.md",
-            "---\ndescription: Audits.\naccess: read-only\nthinking: high\nmaxTurns: 60\n---\nAudit.\n",
-        );
-        write(
-            root.path(),
-            "plain.md",
-            "---\ndescription: Plain.\nthinking: inherit\n---\nPlain.\n",
-        );
-        let types = load_from(&[root.path().to_path_buf()]);
-        let auditor = types.iter().find(|t| t.name == "auditor").unwrap();
-        assert!(auditor.read_only);
-        assert_eq!(auditor.thinking, Some(ThinkingLevel::High));
-        assert_eq!(auditor.max_turns(), 60);
-        let plain = types.iter().find(|t| t.name == "plain").unwrap();
-        assert!(!plain.read_only);
-        assert_eq!(plain.thinking, None);
-        assert_eq!(plain.max_turns(), DEFAULT_MAX_TURNS);
-
-        for (file, front) in [
-            ("access.md", "access: sometimes"),
-            ("thinking.md", "thinking: galaxy-brain"),
-            ("turns.md", "maxTurns: 0"),
-            ("many.md", "maxTurns: 1000"),
-        ] {
-            write(
-                root.path(),
-                file,
-                &format!("---\ndescription: x\n{front}\n---\nx\n"),
-            );
-            assert!(
-                parse(&root.path().join(file)).is_err(),
-                "{front} was accepted"
-            );
-        }
-    }
-
-    #[test]
     fn explore_and_plan_are_read_only_and_general_is_not() {
         let types = builtin();
         let get = |name: &str| types.iter().find(|t| t.name == name).unwrap();
@@ -620,24 +521,6 @@ mod tests {
             explore.contains("`rg` when it is installed, otherwise `git grep` or `grep -rn`")
                 && explore.contains("`rg --files`, otherwise `git ls-files` or `find`"),
             "{explore}"
-        );
-    }
-
-    #[test]
-    fn a_file_can_replace_a_builtin() {
-        let root = tempfile::tempdir().unwrap();
-        write(
-            root.path(),
-            "explore.md",
-            "---\ndescription: My explorer.\nmodel: inherit\n---\nMine.\n",
-        );
-        let types = load_from(&[root.path().to_path_buf()]);
-        let explore: Vec<_> = types.iter().filter(|t| t.name == "explore").collect();
-        assert_eq!(explore.len(), 1);
-        assert_eq!(explore[0].description, "My explorer.");
-        assert!(
-            explore[0].model.is_none(),
-            "`inherit` means the parent's model"
         );
     }
 }

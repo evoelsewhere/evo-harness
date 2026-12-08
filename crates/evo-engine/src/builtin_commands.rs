@@ -20,12 +20,6 @@ pub struct BuiltinCommands {
 
 static PROVIDER: OnceLock<BuiltinCommands> = OnceLock::new();
 
-/// Install the front end's built-in commands. The first call wins; later calls
-/// are ignored so a process cannot swap its command set mid-session.
-pub fn install(commands: BuiltinCommands) {
-    let _ = PROVIDER.set(commands);
-}
-
 /// Visible built-ins, or none when no front end has installed a list.
 pub fn entries() -> Vec<(String, String)> {
     PROVIDER.get().map(|p| (p.entries)()).unwrap_or_default()

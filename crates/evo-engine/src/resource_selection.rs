@@ -887,26 +887,6 @@ mod tests {
         }
     }
 
-    #[test]
-    fn configuration_instruction_and_registry_reads_are_bounded() {
-        let temp = tempfile::tempdir().unwrap();
-        let root = temp.path();
-        let input = root.join("input.md");
-        std::fs::write(&input, vec![b'x'; MAX_SELECTION_BYTES]).unwrap();
-        assert_eq!(read_limited(&input).unwrap().len(), MAX_SELECTION_BYTES);
-        std::fs::write(&input, vec![b'x'; MAX_SELECTION_BYTES + 1]).unwrap();
-        assert!(read_limited(&input).unwrap_err().contains("exceeds 64 KiB"));
-        std::fs::create_dir(root.join(".evo")).unwrap();
-        std::fs::write(
-            root.join(".evo/packages.json"),
-            vec![b' '; MAX_STATE_BYTES + 1],
-        )
-        .unwrap();
-        assert!(crate::packages::selected_project_package(root, "valid")
-            .unwrap_err()
-            .contains("exceeds 256 KiB"));
-    }
-
     #[tokio::test]
     async fn real_storage_v1_reopen_and_complete_committed_retry_never_double_revision() {
         use evo_harness::session::jsonl::{JsonlSessionStorage, JsonlV4Header};

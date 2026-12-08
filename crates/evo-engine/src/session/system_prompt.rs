@@ -2,9 +2,6 @@
 
 use super::*;
 
-/// The coding tools registered by the CLI by default.
-pub const BUILTIN_TOOL_NAMES: &[&str] = crate::tools::info::DEFAULT_PROMPT_TOOLS;
-
 /// The default coding system prompt for the CLI's built-in tools.
 ///
 /// This retains the two-argument API for library callers. Session startup and
@@ -47,30 +44,6 @@ pub(crate) fn prompt_parts(
         )
     }));
     parts
-}
-
-pub fn default_system_prompt(cwd: &str, prior_reasoning_replayed: bool) -> String {
-    let tools = BUILTIN_TOOL_NAMES
-        .iter()
-        .map(|name| (*name).to_owned())
-        .collect::<Vec<_>>();
-    default_system_prompt_with_tools(cwd, prior_reasoning_replayed, &tools)
-}
-
-/// A coding system prompt for the selected tools. A condensed port of the TS
-/// `packages/coding-agent/src/core/system-prompt.ts` base prompt.
-///
-/// `tools` is the active tool set after `--tools`/`--exclude-tools` and
-/// extension merging. Like evo, the text list includes only tools with an
-/// explicit prompt snippet; other active tools remain available through their
-/// provider-facing schemas. Tool-specific guidelines still follow the full
-/// active set, so restricted runs get no guidance for unavailable tools.
-pub fn default_system_prompt_with_tools(
-    cwd: &str,
-    prior_reasoning_replayed: bool,
-    tools: &[String],
-) -> String {
-    default_system_prompt_with_tool_prompts(cwd, prior_reasoning_replayed, tools, &BTreeMap::new())
 }
 
 /// Render evo-style explicit prompt contributions for the active tool set.

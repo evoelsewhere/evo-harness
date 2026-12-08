@@ -93,28 +93,6 @@ pub enum Mode {
 /// RPC message-update wire representation; defined by the wire protocol.
 pub use evo_protocol::RpcMessageUpdates;
 
-/// Interactive TUI presentation mode. `fullscreen` uses the alternate screen
-/// buffer; `regular` renders into the terminal's normal scrollback.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum TuiMode {
-    Fullscreen,
-    Regular,
-}
-
-const fn default_tui_mode_for(is_macos: bool) -> TuiMode {
-    if is_macos {
-        TuiMode::Regular
-    } else {
-        TuiMode::Fullscreen
-    }
-}
-
-impl Default for TuiMode {
-    fn default() -> Self {
-        default_tui_mode_for(cfg!(target_os = "macos"))
-    }
-}
-
 /// The parsed argument set. Mirrors TS `Args`. Unknown long flags are retained
 /// for extension consumption; unknown short flags remain hard errors.
 #[derive(Debug, Clone, Default)]
@@ -140,10 +118,6 @@ pub struct Args {
     pub print: bool,
     pub mode: Mode,
     pub rpc_message_updates: RpcMessageUpdates,
-    /// `--tui-mode regular|fullscreen` controls the interactive terminal
-    /// buffer. macOS defaults to regular so native selection and terminal
-    /// scrollback remain available together; other platforms use fullscreen.
-    pub tui_mode: TuiMode,
 
     /// `--list-models [search]`: list the merged model catalog and exit.
     /// `Some("")` represents the bare flag; `None` means absent.
@@ -428,20 +402,6 @@ pub fn parse_args(args: &[String]) -> Args {
                     }
                 }
             }
-            "--tui-mode" => {
-                if let Some(v) = take_value(&mut result, "--tui-mode") {
-                    result.tui_mode = match v.to_ascii_lowercase().as_str() {
-                        "regular" => TuiMode::Regular,
-                        "fullscreen" => TuiMode::Fullscreen,
-                        other => {
-                            result.errors.push(format!(
-                                "Invalid --tui-mode \"{other}\". Valid: regular, fullscreen"
-                            ));
-                            TuiMode::Fullscreen
-                        }
-                    };
-                }
-            }
             "--continue" | "-c" => result.continue_session = true,
             "--resume" | "-r" => result.resume = true,
             "--no-session" => result.no_session = true,
@@ -688,48 +648,14 @@ fn split_csv(v: &str) -> Vec<String> {
         .collect()
 }
 
-/// Resolve the effective output [`Mode`]. Mirrors TS `resolveAppMode`:
-/// `rpc`→rpc, `json`→json, `print` or piped-stdin/redirected-stdout→print,
-/// else interactive. Here `stdin_is_tty`/`stdout_is_tty` come from
-/// `std::io::IsTerminal`.
-pub fn resolve_mode(parsed: &Args, stdin_is_tty: bool, stdout_is_tty: bool) -> RunMode {
-    // Check for --server flag (unknown flag stored in unknown_flags map)
-    if parsed.unknown_flags.contains_key("server") {
-        return RunMode::Rpc;
-    }
-    if parsed.mode == Mode::Rpc {
-        return RunMode::Rpc;
-    }
-    if parsed.mode == Mode::Json {
-        return RunMode::Json;
-    }
-    if parsed.print || !stdin_is_tty || !stdout_is_tty {
-        RunMode::Print
-    } else {
-        RunMode::Interactive
-    }
-}
-
-/// The concrete run mode [`resolve_mode`] picks. Mirrors TS `AppMode`
-/// (`interactive`/`print`/`json`/`rpc`). Distinguished from [`Mode`] (the raw
-/// `--mode` flag value) because the effective mode also folds in `-p` + TTY
-/// detection.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum RunMode {
-    Interactive,
-    Print,
-    Json,
-    Rpc,
-}
-
 /// Print the help text to stdout. Mirrors TS `printHelp`, scoped to v1 flags.
 pub fn print_help() {
     let builtin = "read, bash, edit, write, docs";
     println!(
-        "{name} - AI coding assistant with read, bash, edit, write, docs tools
+        "{name} - the Evo app's agent engine. The app starts it; it has no chat of its own.
 
 {u}Usage:{r}
-  {name} [options] [@files...] [messages...]
+  {name} --mode rpc|index|learn|plugin-ai [options]
 
 {u}Options:{r}
   --provider <name>              Provider name (built-in, installed package, or models.json id)
@@ -745,18 +671,9 @@ pub fn print_help() {
   --system-prompt <text>         Replace the default system prompt
   --append-system-prompt <text>  Append text to the system prompt (repeatable)
   --thinking <level>             off, minimal, low, medium, high, xhigh, max
-  --mode <mode>                  Output mode: text (default), json, or rpc
+  --mode <mode>                  rpc (a chat's JSONL loop), index, learn or plugin-ai
   --rpc-message-updates <mode>   RPC updates: compact-deltas (default) or snapshot (legacy)
-  --server [--port <n>] [--bind <ip>]
-                                 Headless server: serve a remote-connectable agent (no TUI)
-  --connect <host:port>          Remote client: connect to a `--server` instance and run the TUI
-                                 (no local provider/tools/session; all agent work is remote)
-  --token <token>                Auth token for `--connect` (printed by `--server`; may also
-                                 be provided via the EVO_SERVER_TOKEN env var)
-  --tui-mode <mode>              TUI buffer: regular or fullscreen (macOS default: regular)
-  --list-models [search]         List available models (with optional fuzzy search)
   --offline                      Disable startup network operations (same as EVO_OFFLINE=1)
-  --export <file>                Export a JSONL session to HTML and exit
   --approve, -a                  Force-enable current-project resources
   --no-approve, -na              Disable current-project resources
   --print, -p                    Non-interactive: process prompt(s) and exit
@@ -787,48 +704,8 @@ pub fn print_help() {
   --help, -h                     Show this help
   --version, -v                  Show version
 
-{u}Subcommands:{r}
-  update                       Update the evo CLI from crates.io
-  auth login|check|logout        Manage persisted credentials in ~/.evo/auth.json
-                                (see `evo auth --help`)
-  events path|tail               Inspect the extension event journal (needs
-                                EVO_EVENT_LOG=1; see `evo events --help`)
-  install <crate>                Install a prebuilt Rust extension (--build for source)
-                                (see `evo install --help`)
-  uninstall <crate>              Remove an installed Rust cdylib extension
-  extension update [name]        Update project and global installed Rust extensions
-                                (see `evo extension update --help`)
-  package link|list|update|unlink Manage project-local Rust extension packages
-                                (update is a legacy alias; see `evo package --help`)
-  dev [options]                  Build, watch, and hot-reload a Rust extension
-                                (see `evo dev --help`)
-  dev-local [options]            Debug only the current Rust extension
-                                (shortcut for `evo dev --local-only`)
-
 {u}Built-in Tools:{r}
   {builtin}  (enabled by default)
-
-{u}Examples:{r}
-  # Interactive with an initial prompt
-  {name} \"List all .rs files in src/\"
-
-  # Single-shot print mode
-  {name} -p \"Summarize this project\"
-
-  # Include a file in the initial message
-  {name} @README.md \"What does this project do?\"
-
-  # Continue the previous session
-  {name} -c \"What did we discuss?\"
-
-  # Use a specific model + thinking level
-  {name} --model claude-sonnet-5 --thinking high \"Refactor this\"
-
-  # JSON event stream (one JSON object per line on stdout)
-  {name} --mode json -p \"Inspect the code\"
-
-  # Read-only: no file-modifying tools
-  {name} --tools read,bash -p \"Review the code in src/\"
 
 {u}Environment:{r}
   ANTHROPIC_API_KEY              Anthropic API key (x-api-key) — fallback when no stored credential
@@ -841,12 +718,7 @@ pub fn print_help() {
   EVO_NO_EMOJI                   Render the brand lockup without the crab (1/true/yes)
 
 {u}Notes:{r}
-  Supported HTTP protocols are Anthropic Messages and OpenAI Chat Completions.
-  Define custom model catalogs and provider apiKey values in
-  ~/.evo/agent/models.json. The interactive TUI, Rust extensions, skills,
-  prompt templates, themes, model cycling, session fork/export, and trust
-  commands are available in the current build. OAuth, RPC, and full model
-  cycling remain outside the current implementation.
+  Custom model catalogs and provider keys live in ~/.evo/agent/models.json.
 ",
         name = crate::APP_NAME,
         builtin = builtin,
@@ -1275,53 +1147,5 @@ mod tests {
         let a = parse_args(&s(&["--no-themes"]));
         assert!(a.no_themes);
         assert!(a.ignored.is_empty());
-    }
-
-    #[test]
-    fn tui_mode_parses_and_validates() {
-        assert_eq!(
-            parse_args(&s(&["--tui-mode", "regular"])).tui_mode,
-            TuiMode::Regular
-        );
-        assert_eq!(
-            parse_args(&s(&["--tui-mode=fullscreen"])).tui_mode,
-            TuiMode::Fullscreen
-        );
-        let invalid = parse_args(&s(&["--tui-mode", "split"]));
-        assert!(!invalid.errors.is_empty());
-    }
-
-    #[test]
-    fn tui_mode_default_preserves_native_macos_scrollback() {
-        assert_eq!(default_tui_mode_for(true), TuiMode::Regular);
-        assert_eq!(default_tui_mode_for(false), TuiMode::Fullscreen);
-    }
-
-    #[test]
-    fn resolve_mode_interactive_when_tty() {
-        let a = Args {
-            print: true,
-            ..Args::default()
-        };
-        assert_eq!(resolve_mode(&a, true, true), RunMode::Print);
-        let a = Args::default();
-        assert_eq!(resolve_mode(&a, true, true), RunMode::Interactive);
-        let a = Args {
-            mode: Mode::Json,
-            ..Args::default()
-        };
-        assert_eq!(resolve_mode(&a, true, true), RunMode::Json);
-        let a = Args {
-            mode: Mode::Rpc,
-            ..Args::default()
-        };
-        assert_eq!(resolve_mode(&a, true, true), RunMode::Rpc);
-    }
-
-    #[test]
-    fn piped_stdout_forces_print() {
-        let a = Args::default();
-        // stdout not a TTY ⇒ print even without -p (mirrors TS).
-        assert_eq!(resolve_mode(&a, true, false), RunMode::Print);
     }
 }

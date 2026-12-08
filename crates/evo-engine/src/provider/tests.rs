@@ -590,29 +590,6 @@ mod package_oauth_refresh {
     }
 
     #[tokio::test(flavor = "multi_thread")]
-    async fn manual_refresh_renews_even_a_fresh_credential() {
-        let _env = TestEnv::new();
-        let session = session(true);
-        config::upsert_oauth_token(
-            "acme",
-            "current-access".into(),
-            "refresh-1".into(),
-            FRESH_EXPIRY,
-        )
-        .unwrap();
-        let args = ["refresh".into(), "--provider".into(), "acme".into()];
-        assert_eq!(
-            crate::auth::run_with_extensions(&args, session.snapshot_arc()).await,
-            0
-        );
-        assert_eq!(refreshes(), 1);
-        assert_eq!(
-            stored(),
-            ("fresh-access".into(), "refresh-2".into(), FRESH_EXPIRY)
-        );
-    }
-
-    #[tokio::test(flavor = "multi_thread")]
     async fn save_failure_does_not_send_credentials_or_expose_them() {
         let _env = TestEnv::new();
         let session = session(true);

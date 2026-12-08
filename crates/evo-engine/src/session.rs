@@ -74,7 +74,7 @@ pub enum SessionSelection {
     /// `--no-session`: ephemeral, in-memory, nothing persisted.
     Ephemeral,
     /// Fresh durable JSONL session under `--session-dir` (or the default dir).
-    New { dir: PathBuf, name: Option<String> },
+    New { dir: PathBuf },
     /// `-c` / `-r`: restore the most recent session in the default dir.
     Latest { dir: PathBuf },
     /// `--session <id|path>`: restore the session whose id matches, or whose
@@ -155,10 +155,7 @@ pub(crate) fn select_session_in_dir(args: &Args, dir: PathBuf) -> SessionSelecti
     if let Some(s) = &args.session {
         return SessionSelection::ById { id: s.clone(), dir };
     }
-    SessionSelection::New {
-        dir,
-        name: args.name.clone(),
-    }
+    SessionSelection::New { dir }
 }
 
 /// The default session directory: `EVO_CODING_AGENT_SESSION_DIR` when set,
@@ -179,8 +176,6 @@ pub fn default_session_dir(cwd: &Path) -> PathBuf {
 
 mod build;
 mod extensions;
-#[cfg(test)]
-mod goal_outbox_smoke_tests;
 #[cfg(test)]
 mod memory_flags_tests;
 mod reload;

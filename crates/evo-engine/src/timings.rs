@@ -24,14 +24,12 @@ pub fn enabled() -> bool {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum TimingNamespace {
     Main,
-    Extensions,
 }
 
 impl TimingNamespace {
     fn label(self) -> &'static str {
         match self {
             Self::Main => "main",
-            Self::Extensions => "extensions",
         }
     }
 }

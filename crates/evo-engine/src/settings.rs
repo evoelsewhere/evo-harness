@@ -88,19 +88,6 @@ pub struct CompactionSettingsJson {
     pub model_overrides: Option<serde_json::Value>,
 }
 
-/// `branchSummary` — upstream's `BranchSummarySettings`.
-#[derive(serde::Serialize, serde::Deserialize, Clone, Debug, Default)]
-#[serde(rename_all = "camelCase")]
-pub struct BranchSummarySettings {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub reserve_tokens: Option<i64>,
-    /// When true, upstream skips its "Summarize branch?" prompt and defaults to
-    /// *no* summary. evo has no such prompt, so this is what makes the key mean
-    /// something: `Some(true)` suppresses the summary.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub skip_prompt: Option<bool>,
-}
-
 /// `steeringMode` / `followUpMode` — upstream's queue drain modes.
 #[derive(serde::Serialize, serde::Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
@@ -149,13 +136,6 @@ pub struct Settings {
     #[serde(default)]
     pub session_dir: Option<PathBuf>,
 
-    /// Custom shell binary. upstream's `shellPath`. Parsed for fidelity, but
-    /// **not consumed yet**: nothing in evo-tools carries a shell binary, so
-    /// honouring it means plumbing one through `BashToolOptions` /
-    /// `ShellCaptureOptions` first.
-    #[serde(default)]
-    pub shell_path: Option<String>,
-
     /// Prefix prepended to every bash command (upstream's `shellCommandPrefix`,
     /// e.g. `shopt -s expand_aliases`).
     #[serde(default)]
@@ -175,16 +155,6 @@ pub struct Settings {
     /// `modelOverrides`, which the harness has no equivalent for).
     #[serde(default)]
     pub compaction: Option<CompactionSettingsJson>,
-
-    /// Branch-summary settings. Mirrors upstream `branchSummary`.
-    ///
-    /// Parsed for shape fidelity, but **nothing consumes it yet**: evo's
-    /// `navigate_tree` ignores its `summarize` argument outright (`_summarize`),
-    /// and `generate_branch_summary` has no production caller. Until
-    /// navigation-with-summary is wired, these keys cannot change behaviour — see
-    /// the doc comment on the accessors.
-    #[serde(default)]
-    pub branch_summary: Option<BranchSummarySettings>,
 
     /// How queued steering messages are drained. upstream default:
     /// `"one-at-a-time"` (matches the harness's `QueueMode` default).
@@ -313,11 +283,6 @@ pub struct Settings {
     /// [`TerminalSettings`] also accepts (see [`Settings::show_images`]).
     #[serde(default)]
     pub show_images: Option<bool>,
-    /// upstream's nested `terminal` settings block. evo keeps its own flat
-    /// keys for the settings it has always written, but reads this block so a
-    /// native `settings.json` is honored.
-    #[serde(default)]
-    pub terminal: Option<TerminalSettings>,
     /// How long idle pooled HTTP connections are kept before being closed.
     /// Accepts a millisecond number or the string `"disabled"`.
     /// `httpIdleTimeout`. evo surface: `httpIdleTimeout`.
@@ -332,22 +297,6 @@ pub struct Settings {
     /// built-in budgets.
     #[serde(default)]
     pub thinking_budgets: Option<evo_ai::ThinkingBudgets>,
-}
-
-/// upstream's `terminal` settings block (`TerminalSettings`). Only the fields
-/// evo can honor are modeled; unknown keys are ignored.
-#[derive(serde::Deserialize, Clone, Debug, Default)]
-#[serde(rename_all = "camelCase")]
-pub struct TerminalSettings {
-    /// `terminal.showImages` — render images inline.
-    #[serde(default)]
-    pub show_images: Option<bool>,
-    /// `terminal.showTerminalProgress` — OSC 9;4 terminal progress indicator.
-    #[serde(default)]
-    pub show_terminal_progress: Option<bool>,
-    /// `terminal.clearOnShrink` — clear empty rows when content shrinks.
-    #[serde(default)]
-    pub clear_on_shrink: Option<bool>,
 }
 
 impl Settings {
@@ -408,26 +357,6 @@ impl Settings {
         settings
     }
 
-    /// Tokens reserved for a branch summary's prompt + output.
-    ///
-    /// Not consumed yet: `AgentLane::navigate_tree` ignores `summarize`, so no
-    /// branch summary is ever generated from this path. Wiring it means
-    /// implementing navigation-with-summary in the harness, not reading a key.
-    pub fn branch_summary_reserve_tokens(&self) -> Option<i64> {
-        self.branch_summary.as_ref().and_then(|s| s.reserve_tokens)
-    }
-
-    /// Whether branch summaries are suppressed (upstream's `skipPrompt`).
-    ///
-    /// Not consumed yet, for the same reason as
-    /// [`Self::branch_summary_reserve_tokens`].
-    pub fn branch_summary_skipped(&self) -> bool {
-        self.branch_summary
-            .as_ref()
-            .and_then(|s| s.skip_prompt)
-            .unwrap_or(false)
-    }
-
     /// Steering-queue drain mode. Default `all`: every message sent while the
     /// agent works reaches it at its next step, not one per step.
     pub fn steering_mode(&self) -> evo_agent::QueueMode {
@@ -441,23 +370,6 @@ impl Settings {
         self.follow_up_mode
             .map(Into::into)
             .unwrap_or(evo_agent::QueueMode::OneAtATime)
-    }
-
-    /// Render images inline. evo's flat `showImages` wins; upstream's nested
-    /// `terminal.showImages` is the fallback.
-    pub fn show_images(&self) -> Option<bool> {
-        self.show_images
-            .or_else(|| self.terminal.as_ref().and_then(|t| t.show_images))
-    }
-
-    /// Terminal progress indicator. evo's flat `showTerminalProgress` wins;
-    /// upstream's nested `terminal.showTerminalProgress` is the fallback.
-    pub fn show_terminal_progress(&self) -> Option<bool> {
-        self.show_terminal_progress.or_else(|| {
-            self.terminal
-                .as_ref()
-                .and_then(|t| t.show_terminal_progress)
-        })
     }
 }
 
@@ -474,15 +386,6 @@ pub fn load_settings() -> Result<Settings, ConfigError> {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Settings::default()),
         Err(e) => Err(ConfigError::Read { path, source: e }),
     }
-}
-
-/// Load the single active project settings document. `.evo/settings.json`
-/// is the only project settings file evo reads.
-pub fn load_project_settings(cwd: &Path) -> Vec<Settings> {
-    load_project_settings_with_paths(cwd)
-        .into_iter()
-        .map(|(_, settings)| settings)
-        .collect()
 }
 
 /// Load the active project settings together with its source path.
@@ -534,13 +437,6 @@ pub fn load_effective_model_settings(
         }
     }
     Ok(effective)
-}
-
-/// Load the project settings document that evo may safely update.
-pub fn load_project_settings_for_write(cwd: &Path) -> Result<Settings, ConfigError> {
-    Ok(load_active_project_settings(cwd)?
-        .map(|(_, settings)| settings)
-        .unwrap_or_default())
 }
 
 fn load_settings_file(path: &Path) -> Result<Settings, ConfigError> {
@@ -636,11 +532,6 @@ pub fn update_settings_value(
 pub fn save_settings(settings: &Settings) -> Result<(), String> {
     let path = config::settings_path().map_err(|e| e.to_string())?;
     save_settings_to_path(settings, &path, None)
-}
-
-/// Persist project-scoped settings under `.evo/settings.json`.
-pub fn save_project_settings(cwd: &Path, settings: &Settings) -> Result<(), String> {
-    save_settings_to_path(settings, &cwd.join(".evo/settings.json"), None)
 }
 
 fn save_settings_to_path(
@@ -920,28 +811,6 @@ mod tests {
     }
 
     #[test]
-    fn project_settings_only_use_evo() {
-        let tmp = tempfile::tempdir().unwrap();
-        std::fs::create_dir_all(tmp.path().join(".evo")).unwrap();
-        std::fs::write(
-            tmp.path().join(".evo/settings.json"),
-            r#"{"skillDirs":["evo-skills"],"extensions":["evo-ext"]}"#,
-        )
-        .unwrap();
-
-        let settings = load_project_settings(tmp.path());
-        assert_eq!(settings.len(), 1);
-        assert_eq!(
-            settings[0].skill_dirs.as_deref(),
-            Some(["evo-skills".to_string()].as_slice())
-        );
-        assert_eq!(
-            settings[0].extension_dirs.as_deref(),
-            Some(["evo-ext".to_string()].as_slice())
-        );
-    }
-
-    #[test]
     fn malformed_evo_project_settings_are_not_read() {
         let tmp = tempfile::tempdir().unwrap();
         std::fs::create_dir_all(tmp.path().join(".evo")).unwrap();
@@ -1036,22 +905,6 @@ mod scoped_tests {
         );
         // Absent ⇒ the caller falls back to its built-in default.
         assert_eq!(Settings::default().session_dir, None);
-    }
-
-    /// The bash-facing keys must reach the tool options.
-    #[test]
-    fn shell_command_prefix_reaches_the_bash_tool() {
-        let settings: Settings =
-            serde_json::from_str(r#"{"shellCommandPrefix": "shopt -s expand_aliases"}"#).unwrap();
-        assert_eq!(
-            settings.shell_command_prefix.as_deref(),
-            Some("shopt -s expand_aliases")
-        );
-        // `shellPath` is parsed (native's shape round-trips) but nothing consumes
-        // it yet — see its doc comment for why.
-        let with_shell: Settings =
-            serde_json::from_str(r#"{"shellPath": "/usr/bin/zsh"}"#).unwrap();
-        assert_eq!(with_shell.shell_path.as_deref(), Some("/usr/bin/zsh"));
     }
 
     /// `httpProxy` is stored in native's shape for the client setup to apply.
@@ -1183,35 +1036,6 @@ mod scoped_tests {
         assert_eq!(retry.base_delay_ms, default_retry.base_delay_ms);
     }
 
-    /// upstream's key names must be accepted, not only evo's.
-    ///
-    /// A user copying upstream's `settings.json` writes `enabledModels` and
-    /// `httpIdleTimeoutMs`; before this they were silently ignored because evo
-    /// spelled them differently.
-    #[test]
-    fn native_settings_key_names_are_accepted() {
-        let settings: Settings = serde_json::from_str(
-            r#"{
-                "enabledModels": ["a", "b"],
-                "httpIdleTimeoutMs": 1500,
-                "branchSummary": { "reserveTokens": 4242, "skipPrompt": true }
-            }"#,
-        )
-        .expect("native key names parse");
-
-        assert_eq!(
-            settings.scoped_models,
-            Some(vec!["a".to_string(), "b".to_string()]),
-            "native's `enabledModels` must map onto evo's scoped models"
-        );
-        assert_eq!(
-            settings.http_idle_timeout_ms(),
-            Some(1500),
-            "native's `httpIdleTimeoutMs` must be read"
-        );
-        assert_eq!(settings.branch_summary_reserve_tokens(), Some(4242));
-        assert!(settings.branch_summary_skipped());
-    }
     #[test]
     fn skill_command_discovery_setting_roundtrips_evo_key() {
         let (_tmp, _guard) = with_temp_env();
@@ -1312,69 +1136,6 @@ mod scoped_tests {
             path.file_name().and_then(|name| name.to_str()).unwrap()
         ));
         assert!(!temp.exists(), "atomic staging file should not remain");
-    }
-
-    #[test]
-    fn save_preserves_unknown_fields_and_writes_the_tui_settings() {
-        // Regression: `fullscreenCopyOnSelect` and `httpIdleTimeout` used to be
-        // read but never written back, so `/settings` changes silently
-        // vanished. The newer `/settings` rows (showImages,
-        // showCacheMissNotices, outputPad) must round-trip too.
-        let (_tmp, _guard) = with_temp_env();
-        let path = config::settings_path().unwrap();
-        let mut settings = Settings::default();
-        settings.show_images = Some(false);
-        settings.show_cache_miss_notices = Some(true);
-        settings.output_pad = Some(0);
-        settings.fullscreen_copy_on_select = Some(false);
-        settings.http_idle_timeout = Some(serde_json::json!(30_000));
-        settings.show_terminal_progress = Some(false);
-        save_settings(&settings).unwrap();
-
-        let raw: serde_json::Value =
-            serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
-        assert_eq!(raw["showImages"], false);
-        assert_eq!(raw["showCacheMissNotices"], true);
-        assert_eq!(raw["outputPad"], 0);
-        assert_eq!(raw["fullscreenCopyOnSelect"], false);
-        assert_eq!(raw["httpIdleTimeout"], 30_000);
-        assert_eq!(raw["showTerminalProgress"], false);
-
-        // And they load back.
-        let reloaded = load_settings().unwrap();
-        assert_eq!(reloaded.show_images(), Some(false));
-        assert_eq!(reloaded.show_cache_miss_notices, Some(true));
-        assert_eq!(reloaded.output_pad, Some(0));
-        assert_eq!(reloaded.fullscreen_copy_on_select, Some(false));
-        assert_eq!(reloaded.http_idle_timeout_ms(), Some(30_000));
-        assert_eq!(reloaded.show_terminal_progress(), Some(false));
-    }
-
-    #[test]
-    fn nested_terminal_block_is_accepted_as_a_fallback() {
-        // upstream nests `showImages` / `showTerminalProgress` under
-        // `terminal`; evo's flat keys win when both are present.
-        let (_tmp, _guard) = with_temp_env();
-        let path = config::settings_path().unwrap();
-        std::fs::write(
-            &path,
-            r#"{ "terminal": { "showImages": false, "showTerminalProgress": false } }"#,
-        )
-        .unwrap();
-        let settings = load_settings().unwrap();
-        assert_eq!(settings.show_images(), Some(false));
-        assert_eq!(settings.show_terminal_progress(), Some(false));
-
-        std::fs::write(
-            &path,
-            r#"{
-                "showImages": true,
-                "terminal": { "showImages": false }
-            }"#,
-        )
-        .unwrap();
-        let settings = load_settings().unwrap();
-        assert_eq!(settings.show_images(), Some(true));
     }
 
     #[test]

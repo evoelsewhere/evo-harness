@@ -9,21 +9,19 @@
 
 use std::cmp::Reverse;
 use std::collections::HashSet;
-use std::io::{BufRead, IsTerminal, Write};
-use std::sync::{Arc, Mutex};
+use std::io::Write;
+use std::sync::Arc;
 
 use evo_agent::events::AgentEvent;
-use evo_ai::types::{AssistantMessage, Content, ImageContent, StopReason, UserMessage};
+use evo_ai::types::{AssistantMessage, Content, UserMessage};
 use evo_harness::agent_harness::{
     AgentHarness, AgentLane, CompactionOutcome, CompactionResult, HarnessRunOutcome,
 };
-use evo_harness::events::{HarnessEvent, RunEndOutcome};
 use evo_harness::session::session::SessionEntryCommit;
 use evo_harness::session::types::{
     BranchBounds, Entry, EntryCursor, EntryOrder, EntryQuery, LaneRecord, RecordQuery,
 };
 
-use crate::args::Args;
 use crate::rpc::protocol as rpc_protocol;
 use crate::rpc::writer::{start_rpc_writer, write_agent_event, write_line, RpcWriter};
 
@@ -914,7 +912,6 @@ use prompt::*;
 use settings::*;
 use state::*;
 
-pub use cli::{interactive_repl, json, print};
 pub(crate) use state::{branch_entry_query, branch_snapshot};
 
 #[cfg(test)]
@@ -940,9 +937,6 @@ mod tests;
 
 #[cfg(test)]
 mod page_window_tests;
-
-#[cfg(test)]
-mod session_storage_notice_tests;
 
 #[cfg(test)]
 mod set_model_mode_tests;

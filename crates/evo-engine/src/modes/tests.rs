@@ -1,8 +1,7 @@
 use super::*;
 use evo_agent::events::AgentEvent;
-use evo_agent::types::AgentToolResult;
 use evo_ai::types::{AssistantMessage, Content, StopReason, TextContent, TextContentType, Usage};
-use evo_harness::session::types::OperationError;
+use std::sync::Mutex;
 #[derive(Clone, Default)]
 pub(super) struct RpcOutput(Arc<Mutex<Vec<u8>>>);
 
@@ -1233,62 +1232,6 @@ fn a_turns_text_keeps_every_message() {
 fn assistant_text_concatenates_text_blocks() {
     let m = assistant("hello", StopReason::Stop);
     assert_eq!(assistant_text(&m), "hello");
-}
-
-#[test]
-fn outcome_exit_code_maps_failed_aborted_to_1() {
-    let failed = HarnessRunOutcome::Failed {
-        leaf_id: "l".into(),
-        error: OperationError {
-            code: "boom".into(),
-            message: "boom".into(),
-        },
-        final_entry_id: None,
-        final_message: None,
-    };
-    assert_eq!(outcome_exit_code(&failed), 1);
-    let completed = HarnessRunOutcome::Completed {
-        leaf_id: "l".into(),
-        final_entry_id: "e".into(),
-        final_message: assistant("ok", StopReason::Stop),
-    };
-    assert_eq!(outcome_exit_code(&completed), 0);
-}
-
-#[test]
-fn run_end_outcome_str_roundtrip() {
-    assert_eq!(run_end_outcome_str(RunEndOutcome::Completed), "completed");
-    assert_eq!(run_end_outcome_str(RunEndOutcome::Aborted), "aborted");
-    assert_eq!(run_end_outcome_str(RunEndOutcome::Failed), "failed");
-}
-
-#[test]
-fn agent_event_projection_keeps_terminal_and_tool_payloads() {
-    let end = agent_event_json(&AgentEvent::AgentEnd { messages: vec![] });
-    assert_eq!(end["type"], "agent_end");
-    assert_eq!(end["messages"], serde_json::json!([]));
-
-    let tool = agent_event_json(&AgentEvent::ToolExecutionEnd {
-        tool_call_id: "call-1".into(),
-        tool_name: "read".into(),
-        result: AgentToolResult::text("hello"),
-        is_error: false,
-    });
-    assert_eq!(tool["type"], "tool_execution_end");
-    assert_eq!(tool["result"]["content"][0]["text"], "hello");
-    assert_eq!(tool["result"]["terminate"], false);
-
-    let retry = agent_event_json(&AgentEvent::RetryScheduled {
-        attempt: 3,
-        max_retries: 10,
-        delay_ms: 8_000,
-        error: "503 service unavailable".into(),
-    });
-    assert_eq!(retry["type"], "retry_scheduled");
-    assert_eq!(retry["attempt"], 3);
-    assert_eq!(retry["maxRetries"], 10);
-    assert_eq!(retry["delayMs"], 8_000);
-    assert_eq!(retry["error"], "503 service unavailable");
 }
 
 include!("../rpc/external_tools_configuration_tests.rs");
