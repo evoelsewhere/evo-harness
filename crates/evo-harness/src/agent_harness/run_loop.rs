@@ -270,101 +270,17 @@ impl AgentHarness {
             return Ok(RunResult { run_id, outcome });
         }
 
-        // Pre-run compaction evaluation. Build the same context that the run
-        // will use, but retain it when no compaction is needed. The old path
-        // loaded and projected the complete branch here and then rebuilt it
-        // again immediately below.
-        let mut prebuilt_context: Option<crate::session::context::SessionContext> = None;
-        if snap.compaction.enabled && snap.model.context_window > 0 {
-            let ctx = if build_opts.entry_transforms.is_empty()
-                && build_opts.entry_projectors.is_empty()
-            {
-                self.branch_context_default().await?
-            } else {
-                let path = self.branch_path_oldest_first().await?;
-                build_session_context(&path, &build_opts)
-            };
-            let ctx_tokens = estimate_context_tokens(&ctx.messages).tokens;
-            let window = snap.model.context_window as i64;
-            if !should_compact(ctx_tokens, window, &snap.compaction) {
-                if build_opts.entry_transforms.is_empty() && build_opts.entry_projectors.is_empty()
-                {
-                    prebuilt_context = Some(ctx);
-                }
-            } else {
-                // Only materialize the full entry path when the cheap context
-                // check says compaction may actually be necessary.
-                let path = self.branch_path_oldest_first().await?;
-                let mut compaction_applied = false;
-                if let Ok(Some(prep)) = prepare_compaction(&path, snap.compaction) {
-                    let compaction_provider = Self::resolve_provider(&snap.models, &snap.model)
-                        .or_else(|_| {
-                            // Fall back to first provider if the model's
-                            // provider isn't registered but others are.
-                            snap.models
-                                .first()
-                                .cloned()
-                                .ok_or_else(|| HarnessError::agent("No provider for compaction"))
-                        });
-                    if let Ok(provider) = compaction_provider {
-                        let llm_opts = CompactionLlmOptions {
-                            provider,
-                            model: snap.model.clone(),
-                            api_key: None,
-                            signal: signal.clone(),
-                            thinking_level: Some(snap.thinking_level),
-                            retry: if snap.retry.enabled {
-                                Some(snap.retry.clone())
-                            } else {
-                                None
-                            },
-                            custom_instructions: None,
-                            stream_options: snap.stream_options.clone(),
-                        };
-                        match {
-                            let _progress = crate::events::CompactionProgressGuard::new(
-                                &self.bus, &self.lane, false,
-                            );
-                            compact(&prep, &llm_opts).await
-                        } {
-                            Ok(result) => {
-                                let _ = self
-                                    .persist_compaction_entry(
-                                        &run_id,
-                                        &result,
-                                        // The pre-run check fires when the context
-                                        // crosses the configured threshold, i.e.
-                                        // proactively, not in reaction to a provider
-                                        // overflow error.
-                                        CompactionReason::Threshold,
-                                    )
-                                    .await?;
-                                compaction_applied = true;
-                            }
-                            Err(e) => {
-                                let mut outcome = HarnessRunOutcome::Failed {
-                                    leaf_id: String::new(),
-                                    error: OperationError {
-                                        code: "compaction_failed".into(),
-                                        message: e.message.clone(),
-                                    },
-                                    final_entry_id: None,
-                                    final_message: None,
-                                };
-                                self.finish_run_result(&run_id, &mut outcome).await?;
-                                return Ok(RunResult { run_id, outcome });
-                            }
-                        }
-                    }
-                }
-                if !compaction_applied
-                    && build_opts.entry_transforms.is_empty()
-                    && build_opts.entry_projectors.is_empty()
-                {
-                    prebuilt_context = Some(ctx);
-                }
+        // Pre-run compaction evaluation; a context it built and kept is reused.
+        let prebuilt_context = match self
+            .pre_run_compaction(&snap, &build_opts, &run_id, &signal)
+            .await?
+        {
+            Ok(context) => context,
+            Err(mut outcome) => {
+                self.finish_run_result(&run_id, &mut outcome).await?;
+                return Ok(RunResult { run_id, outcome });
             }
-        }
+        };
 
         let ctx = if let Some(ctx) = prebuilt_context {
             ctx
@@ -417,33 +333,7 @@ impl AgentHarness {
         // turn budget and the user's `StopRound` request share it. Either one
         // being true ends the run at the turn boundary.
         //
-        let stop_round_flag = Arc::clone(&self.stop_round);
-        let budget_enabled = run_budget.lock().unwrap().is_enabled();
-        let should_stop_after_turn: Option<evo_agent::ShouldStopAfterTurn> = if budget_enabled {
-            let budget = Arc::clone(&run_budget);
-            Some(Arc::new(
-                move |_ctx: ShouldStopAfterTurnContext<'_>| -> BoxFuture<'static, bool> {
-                    let budget = Arc::clone(&budget);
-                    let flag = Arc::clone(&stop_round_flag);
-                    Box::pin(async move {
-                        // The user's "stop after this round" wins and is
-                        // **one-shot**: consume the flag, or the next prompt
-                        // would stop immediately too.
-                        let requested = flag.swap(false, std::sync::atomic::Ordering::SeqCst);
-                        requested || budget.lock().unwrap().observe_turn().is_some()
-                    })
-                },
-            ))
-        } else {
-            // No turn ceiling, but the hook must still exist — without it
-            // `StopRound` has nowhere to take effect.
-            Some(Arc::new(
-                move |_ctx: ShouldStopAfterTurnContext<'_>| -> BoxFuture<'static, bool> {
-                    let flag = Arc::clone(&stop_round_flag);
-                    Box::pin(async move { flag.swap(false, std::sync::atomic::Ordering::SeqCst) })
-                },
-            ))
-        };
+        let should_stop_after_turn = turn_stop_hook(Arc::clone(&self.stop_round), &run_budget);
 
         let retry_policy = snap.retry.clone();
         let mut retry_attempt = 0u32;
@@ -474,49 +364,13 @@ impl AgentHarness {
         // durable source entry, never by searching for matching text/content
         // and never by re-appending it or inventing an assistant identity.
         if from_assistant {
-            let entry_id = source_leaf.as_deref().ok_or_else(|| {
-                HarnessError::agent("resumed assistant has no durable source entry")
-            })?;
-            let Some(Entry::Message(entry)) = self.get_entry(entry_id).await? else {
-                return Err(HarnessError::agent(
-                    "resumed assistant source entry is missing",
-                ));
-            };
-            let AgentMessage::Assistant(assistant) = &entry.message else {
-                return Err(HarnessError::agent(
-                    "resumed source entry is not an assistant",
-                ));
-            };
-            let Some(AgentMessage::Assistant(context_assistant)) = agent_context.messages.last()
-            else {
-                return Err(HarnessError::agent(
-                    "resumed context does not end in an assistant",
-                ));
-            };
-            // Tools execute in content-block order. A context transform must
-            // not silently reassign a durable call to a different slot.
-            let call_slots = |message: &AssistantMessage| {
-                message
-                    .content
-                    .iter()
-                    .enumerate()
-                    .filter_map(|(index, block)| {
-                        if let Content::ToolCall(call) = block {
-                            Some((index, call.id.clone(), call.name.clone()))
-                        } else {
-                            None
-                        }
-                    })
-                    .collect::<Vec<_>>()
-            };
-            if call_slots(assistant) != call_slots(context_assistant) {
-                return Err(HarnessError::agent(
-                    "resumed tool call slots differ from durable assistant",
-                ));
-            }
-            self.write_step_attempt(&run_id, StepKind::Assistant, 1, entry_id, None)
-                .await?;
-            settle_state.record_tool_calls(entry_id, assistant);
+            self.seed_resumed_assistant(
+                &run_id,
+                source_leaf.as_deref(),
+                &agent_context,
+                &settle_state,
+            )
+            .await?;
         }
         // Shared fail-closed exit for execution checkpoints and context writes.
         let context_write_error = Arc::new(Mutex::new(None));
@@ -870,97 +724,18 @@ impl AgentHarness {
         // Persist new messages + derive outcome.
         let mut outcome = match result {
             Ok(new_messages) => {
-                let cut = post_compaction_cut.load(Ordering::Acquire);
-                let start = cut.min(new_messages.len());
-                let (leaf, final_id) = self
-                    .persist_new_messages(&new_messages[start..], start, &settle_state)
-                    .await?;
-                // A refused final ACK held AgentEnd at the settle barrier. All
-                // loop messages are durable now; release through the original
-                // recorder, without handling/settling the event a second time.
-                settle_state
-                    .release_pending_agent_end(frame_recorder.as_ref())
-                    .await;
-                // A budget stop ends the run "Completed" (the loop's normal exit
-                // path), which would otherwise look like a finished task. Record
-                // *why* it stopped so the user sees it in the transcript and the
-                // next turn's context knows the work was cut short.
-                // Bind the reason before awaiting: the `MutexGuard` is not
-                // `Send`, and holding it across `append_message` would make the
-                // whole run future non-`Send`.
-                let budget_stop = run_budget.lock().unwrap().stop();
-                if let Some(stop) = budget_stop {
-                    let notice = crate::messages::create_custom_message(
-                        "runBudget",
-                        UserContent::Text(stop.message()),
-                        true,
-                        None,
-                        now_ms(),
-                    );
-                    if let Err(error) = self.session.view(&self.lane).append_message(notice).await {
-                        tracing::warn!(
-                            lane = %self.lane,
-                            %error,
-                            "could not record the run-budget stop notice"
-                        );
-                        self.record_write_failure("the run-budget stop notice", &error);
-                    }
-                }
-                let outcome = Self::derive_outcome(&new_messages, leaf.clone(), final_id.clone());
-                // The run's messages are durable now, so its frames are no
-                // longer needed as progress. Retiring them here (rather than at
-                // each `MessageEnd`) is what keeps a *failed retry attempt*'s
-                // frames from being salvaged as if they were real history.
-                if let Err(error) = frame_recorder.clear().await {
-                    tracing::warn!(lane = %self.lane, %error, "could not clear assistant frames");
-                }
-                outcome
-            }
-            Err(e) => {
-                // A broken stream may leave its last deltas in the writer's
-                // queue without ever emitting MessageEnd. Join that writer
-                // before reading progress; otherwise terminal history could
-                // seal the run before those deltas become recoverable. If the
-                // flush fails, leave the operation open instead.
-                frame_recorder
-                    .flush_with_reason(crate::frame_progress::FrameFlushReason::ErrorRecovery)
-                    .await?;
-                // Settled messages may already be durable. Repair only the
-                // remaining streams, pairing unresolved calls with synthetic
-                // error results so the transcript stays a valid request.
-                let recovery_tools = self.recovery_tools();
-                Self::repair_interrupted_run(
-                    &self.session,
-                    &self.lane,
-                    frame_recorder.run_id(),
-                    &recovery_tools,
-                    &signal,
-                    true,
+                self.settle_completed_run(
+                    &new_messages,
+                    post_compaction_cut.load(Ordering::Acquire),
+                    &settle_state,
+                    &frame_recorder,
+                    &run_budget,
                 )
-                .await?;
-                // Every recovered entry is durable now. Retirement failure is
-                // safe here: startup/switch cleanup can retry it using the
-                // OperationFinished proof written below, without replaying.
-                if let Err(error) = frame_recorder.clear().await {
-                    tracing::warn!(lane = %self.lane, %error, "could not clear recovered assistant frames");
-                }
-                let leaf_after_salvage = self
-                    .session
-                    .view(&self.lane)
-                    .get_leaf_id()
-                    .await
-                    .map_err(session_to_harness_err)?
-                    .unwrap_or_default();
-                let error = OperationError {
-                    code: "agent_error".into(),
-                    message: e.to_string(),
-                };
-                HarnessRunOutcome::Failed {
-                    leaf_id: leaf_after_salvage,
-                    error,
-                    final_entry_id: None,
-                    final_message: None,
-                }
+                .await?
+            }
+            Err(error) => {
+                self.settle_failed_run(error, &frame_recorder, &signal)
+                    .await?
             }
         };
 
@@ -1140,5 +915,313 @@ impl AgentHarness {
         }
         self.finish_context_writes(&run_id, None).await?;
         Ok(CompactionResult { run_id, outcome })
+    }
+
+    /// Pre-run compaction: when the branch's context crosses the threshold,
+    /// compact it before the run. Builds the same context the run will use and
+    /// hands it back when nothing changed it (no compaction, no entry
+    /// transforms), so the run does not build it twice. `Err` is the outcome
+    /// of a run whose compaction failed.
+    async fn pre_run_compaction(
+        &self,
+        snap: &ConfigSnapshot,
+        build_opts: &SessionContextBuildOptions,
+        run_id: &str,
+        signal: &CancellationToken,
+    ) -> HarnessResult<Result<Option<crate::session::context::SessionContext>, HarnessRunOutcome>>
+    {
+        let mut prebuilt_context: Option<crate::session::context::SessionContext> = None;
+        if snap.compaction.enabled && snap.model.context_window > 0 {
+            let ctx = if build_opts.entry_transforms.is_empty()
+                && build_opts.entry_projectors.is_empty()
+            {
+                self.branch_context_default().await?
+            } else {
+                let path = self.branch_path_oldest_first().await?;
+                build_session_context(&path, build_opts)
+            };
+            let ctx_tokens = estimate_context_tokens(&ctx.messages).tokens;
+            let window = snap.model.context_window as i64;
+            if !should_compact(ctx_tokens, window, &snap.compaction) {
+                if build_opts.entry_transforms.is_empty() && build_opts.entry_projectors.is_empty()
+                {
+                    prebuilt_context = Some(ctx);
+                }
+            } else {
+                // Only materialize the full entry path when the cheap context
+                // check says compaction may actually be necessary.
+                let path = self.branch_path_oldest_first().await?;
+                let mut compaction_applied = false;
+                if let Ok(Some(prep)) = prepare_compaction(&path, snap.compaction) {
+                    let compaction_provider = Self::resolve_provider(&snap.models, &snap.model)
+                        .or_else(|_| {
+                            // Fall back to first provider if the model's
+                            // provider isn't registered but others are.
+                            snap.models
+                                .first()
+                                .cloned()
+                                .ok_or_else(|| HarnessError::agent("No provider for compaction"))
+                        });
+                    if let Ok(provider) = compaction_provider {
+                        let llm_opts = CompactionLlmOptions {
+                            provider,
+                            model: snap.model.clone(),
+                            api_key: None,
+                            signal: signal.clone(),
+                            thinking_level: Some(snap.thinking_level),
+                            retry: if snap.retry.enabled {
+                                Some(snap.retry.clone())
+                            } else {
+                                None
+                            },
+                            custom_instructions: None,
+                            stream_options: snap.stream_options.clone(),
+                        };
+                        match {
+                            let _progress = crate::events::CompactionProgressGuard::new(
+                                &self.bus, &self.lane, false,
+                            );
+                            compact(&prep, &llm_opts).await
+                        } {
+                            Ok(result) => {
+                                let _ = self
+                                    .persist_compaction_entry(
+                                        run_id,
+                                        &result,
+                                        // The pre-run check fires when the context
+                                        // crosses the configured threshold, i.e.
+                                        // proactively, not in reaction to a provider
+                                        // overflow error.
+                                        CompactionReason::Threshold,
+                                    )
+                                    .await?;
+                                compaction_applied = true;
+                            }
+                            Err(e) => {
+                                let outcome = HarnessRunOutcome::Failed {
+                                    leaf_id: String::new(),
+                                    error: OperationError {
+                                        code: "compaction_failed".into(),
+                                        message: e.message.clone(),
+                                    },
+                                    final_entry_id: None,
+                                    final_message: None,
+                                };
+                                return Ok(Err(outcome));
+                            }
+                        }
+                    }
+                }
+                if !compaction_applied
+                    && build_opts.entry_transforms.is_empty()
+                    && build_opts.entry_projectors.is_empty()
+                {
+                    prebuilt_context = Some(ctx);
+                }
+            }
+        }
+        Ok(Ok(prebuilt_context))
+    }
+
+    /// A deferred poll resumes from an assistant that is already history but
+    /// that this fresh run has not seen end: seed its tool-call registrations
+    /// from the durable source entry, after checking the context still holds
+    /// the same calls in the same slots. Never matches by text and never
+    /// re-appends the assistant.
+    async fn seed_resumed_assistant(
+        &self,
+        run_id: &str,
+        source_leaf: Option<&str>,
+        agent_context: &AgentContext,
+        settle_state: &crate::settle::SettleState,
+    ) -> HarnessResult<()> {
+        let entry_id = source_leaf
+            .ok_or_else(|| HarnessError::agent("resumed assistant has no durable source entry"))?;
+        let Some(Entry::Message(entry)) = self.get_entry(entry_id).await? else {
+            return Err(HarnessError::agent(
+                "resumed assistant source entry is missing",
+            ));
+        };
+        let AgentMessage::Assistant(assistant) = &entry.message else {
+            return Err(HarnessError::agent(
+                "resumed source entry is not an assistant",
+            ));
+        };
+        let Some(AgentMessage::Assistant(context_assistant)) = agent_context.messages.last() else {
+            return Err(HarnessError::agent(
+                "resumed context does not end in an assistant",
+            ));
+        };
+        // Tools execute in content-block order. A context transform must
+        // not silently reassign a durable call to a different slot.
+        let call_slots = |message: &AssistantMessage| {
+            message
+                .content
+                .iter()
+                .enumerate()
+                .filter_map(|(index, block)| {
+                    if let Content::ToolCall(call) = block {
+                        Some((index, call.id.clone(), call.name.clone()))
+                    } else {
+                        None
+                    }
+                })
+                .collect::<Vec<_>>()
+        };
+        if call_slots(assistant) != call_slots(context_assistant) {
+            return Err(HarnessError::agent(
+                "resumed tool call slots differ from durable assistant",
+            ));
+        }
+        self.write_step_attempt(run_id, StepKind::Assistant, 1, entry_id, None)
+            .await?;
+        settle_state.record_tool_calls(entry_id, assistant);
+        Ok(())
+    }
+
+    /// A run whose loop finished: make its messages durable, release a held
+    /// `AgentEnd`, note a turn-budget stop in the transcript, then retire its
+    /// progress frames. `cut` skips messages a mid-run compaction already
+    /// folded away.
+    async fn settle_completed_run(
+        &self,
+        new_messages: &[AgentMessage],
+        cut: usize,
+        settle_state: &crate::settle::SettleState,
+        frame_recorder: &crate::frame_progress::FrameRecordingEmitter,
+        run_budget: &Mutex<crate::run_budget::RunBudget>,
+    ) -> HarnessResult<HarnessRunOutcome> {
+        let start = cut.min(new_messages.len());
+        let (leaf, final_id) = self
+            .persist_new_messages(&new_messages[start..], start, settle_state)
+            .await?;
+        // A refused final ACK held AgentEnd at the settle barrier. All
+        // loop messages are durable now; release through the original
+        // recorder, without handling/settling the event a second time.
+        settle_state.release_pending_agent_end(frame_recorder).await;
+        // A budget stop ends the run "Completed" (the loop's normal exit
+        // path), which would otherwise look like a finished task. Record
+        // *why* it stopped so the user sees it in the transcript and the
+        // next turn's context knows the work was cut short.
+        // Bind the reason before awaiting: the `MutexGuard` is not
+        // `Send`, and holding it across `append_message` would make the
+        // whole run future non-`Send`.
+        let budget_stop = run_budget.lock().unwrap().stop();
+        if let Some(stop) = budget_stop {
+            let notice = crate::messages::create_custom_message(
+                "runBudget",
+                UserContent::Text(stop.message()),
+                true,
+                None,
+                now_ms(),
+            );
+            if let Err(error) = self.session.view(&self.lane).append_message(notice).await {
+                tracing::warn!(
+                    lane = %self.lane,
+                    %error,
+                    "could not record the run-budget stop notice"
+                );
+                self.record_write_failure("the run-budget stop notice", &error);
+            }
+        }
+        let outcome = Self::derive_outcome(new_messages, leaf.clone(), final_id.clone());
+        // The run's messages are durable now, so its frames are no
+        // longer needed as progress. Retiring them here (rather than at
+        // each `MessageEnd`) is what keeps a *failed retry attempt*'s
+        // frames from being salvaged as if they were real history.
+        if let Err(error) = frame_recorder.clear().await {
+            tracing::warn!(lane = %self.lane, %error, "could not clear assistant frames");
+        }
+        Ok(outcome)
+    }
+
+    /// A run whose loop failed: flush and repair what its streams left, keep
+    /// the recovered entries, and fail the run at the branch's new leaf.
+    async fn settle_failed_run(
+        &self,
+        error: impl std::fmt::Display,
+        frame_recorder: &crate::frame_progress::FrameRecordingEmitter,
+        signal: &CancellationToken,
+    ) -> HarnessResult<HarnessRunOutcome> {
+        // A broken stream may leave its last deltas in the writer's
+        // queue without ever emitting MessageEnd. Join that writer
+        // before reading progress; otherwise terminal history could
+        // seal the run before those deltas become recoverable. If the
+        // flush fails, leave the operation open instead.
+        frame_recorder
+            .flush_with_reason(crate::frame_progress::FrameFlushReason::ErrorRecovery)
+            .await?;
+        // Settled messages may already be durable. Repair only the
+        // remaining streams, pairing unresolved calls with synthetic
+        // error results so the transcript stays a valid request.
+        let recovery_tools = self.recovery_tools();
+        Self::repair_interrupted_run(
+            &self.session,
+            &self.lane,
+            frame_recorder.run_id(),
+            &recovery_tools,
+            signal,
+            true,
+        )
+        .await?;
+        // Every recovered entry is durable now. Retirement failure is
+        // safe here: startup/switch cleanup can retry it using the
+        // OperationFinished proof written below, without replaying.
+        if let Err(error) = frame_recorder.clear().await {
+            tracing::warn!(lane = %self.lane, %error, "could not clear recovered assistant frames");
+        }
+        let leaf_after_salvage = self
+            .session
+            .view(&self.lane)
+            .get_leaf_id()
+            .await
+            .map_err(session_to_harness_err)?
+            .unwrap_or_default();
+        let failure = OperationError {
+            code: "agent_error".into(),
+            message: error.to_string(),
+        };
+        Ok(HarnessRunOutcome::Failed {
+            leaf_id: leaf_after_salvage,
+            error: failure,
+            final_entry_id: None,
+            final_message: None,
+        })
+    }
+}
+
+/// The run's turn-boundary stop hook. Only one hook fits, so the turn
+/// ceiling (`EVO_MAX_TURNS_PER_RUN`, off unless set) and the user's one-shot
+/// "stop after this round" share it; either ends the run at the boundary.
+/// The hook always exists, or `StopRound` would have nowhere to take effect.
+fn turn_stop_hook(
+    stop_round_flag: Arc<std::sync::atomic::AtomicBool>,
+    run_budget: &Arc<Mutex<crate::run_budget::RunBudget>>,
+) -> Option<evo_agent::ShouldStopAfterTurn> {
+    let budget_enabled = run_budget.lock().unwrap().is_enabled();
+    if budget_enabled {
+        let budget = Arc::clone(run_budget);
+        Some(Arc::new(
+            move |_ctx: ShouldStopAfterTurnContext<'_>| -> BoxFuture<'static, bool> {
+                let budget = Arc::clone(&budget);
+                let flag = Arc::clone(&stop_round_flag);
+                Box::pin(async move {
+                    // The user's "stop after this round" wins and is
+                    // **one-shot**: consume the flag, or the next prompt
+                    // would stop immediately too.
+                    let requested = flag.swap(false, std::sync::atomic::Ordering::SeqCst);
+                    requested || budget.lock().unwrap().observe_turn().is_some()
+                })
+            },
+        ))
+    } else {
+        // No turn ceiling, but the hook must still exist — without it
+        // `StopRound` has nowhere to take effect.
+        Some(Arc::new(
+            move |_ctx: ShouldStopAfterTurnContext<'_>| -> BoxFuture<'static, bool> {
+                let flag = Arc::clone(&stop_round_flag);
+                Box::pin(async move { flag.swap(false, std::sync::atomic::Ordering::SeqCst) })
+            },
+        ))
     }
 }
