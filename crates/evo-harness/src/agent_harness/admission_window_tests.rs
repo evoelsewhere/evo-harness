@@ -1,4 +1,3 @@
-
 use super::*;
 
 /// A `StopRound` issued after the run is admitted but before the loop starts
