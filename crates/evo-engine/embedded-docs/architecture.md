@@ -91,8 +91,8 @@ evo-harness/
     evo-ai/                → evo-agent
     evo-agent/             → evo-tools  (optional dep; tools are pluggable)
     evo-tools/             → evo-harness
-    evo-harness/           → evo-cli
-    evo-cli/               (future binary; reserved)
+    evo-harness/
+    evo-engine/            (the engine binary the app runs per chat)
   examples/
     minimal/  tools/  persistent/
   docs/
@@ -102,7 +102,7 @@ evo-harness/
 **Dependency direction is strictly one-way** (left arrows = "depends on"):
 
 ```
-evo-telemetry ◀ evo-ai ◀ evo-agent ◀ evo-tools ◀ evo-harness ◀ evo-cli
+evo-ai ◀ evo-agent ◀ evo-tools ◀ evo-harness ◀ evo-engine
 ```
 
 ### Why these crate boundaries
@@ -111,7 +111,7 @@ evo-telemetry ◀ evo-ai ◀ evo-agent ◀ evo-tools ◀ evo-harness ◀ evo-cli
 - **`evo-agent`** depends only on `evo-ai`. It owns the loop, `Agent`, `AgentTool`, events, hooks, queues. No filesystem, no shell — those live in tools.
 - **`evo-tools`** owns the `ExecutionEnv` trait (file/shell abstraction, mirrors `harness/types.ts`) and built-in tools `read`/`write`/`edit`/`bash`. Apps that bring their own tools skip this crate entirely.
 - **`evo-harness`** owns session tree/compaction/JSONL. Heavy and optional; only for agents that need durable branching.
-- **`evo-cli`** is the future command-line coding agent. Having it as a separate crate means the library crates never link argparse/TUI/prompt handling.
+- **`evo-engine`** is the binary the Evo app runs for each chat (`--mode rpc`). Keeping it separate means the library crates never link argument parsing or the RPC protocol.
 
 ### Async runtime
 
@@ -417,41 +417,14 @@ Mirror `harness/agent-harness.ts` + `session/` + `compaction/`. Spec is in `.ref
 
 The harness is genuinely complex (the 2941-line spec exists precisely because the state machine is subtle). Keeping it out of `evo-agent` means a user building a simple agent links only ~3 crates and gets the stateless loop. Only agents that need durable sessions, branching, or compaction pay for it.
 
-## 7. Telemetry (`evo-telemetry`)
+## 7. The engine (`evo-engine`)
 
-Minimal: `TelemetryContext` trait with a `Noop` impl (mirrors `NOOP_TELEMETRY_CONTEXT`) and an `InMemory` impl for tests. `start_span`/`start_event` return RAII guards. The TS telemetry schemas (`AiSpan`, `HarnessSpan`) become typed newtypes in `evo-agent`/`evo-harness` that call into the context. Full OTLP export is out of scope.
+The binary the Evo app runs for each chat (`evo-engine --mode rpc`): it builds the
+harness for the chat's session, loads extensions and plugins, and serves the app's
+JSONL commands (`crates/evo-engine/src/rpc/protocol.rs` lists them). Library crates
+never depend on it.
 
-## 8. `evo-cli` (future, reserved)
-
-Empty crate with a `Cargo.toml` and a stub `main.rs` so the workspace compiles. When built, it will depend on `evo-harness` + `evo-tools` and provide the interactive coding agent. Library crates never depend on it.
-
-## 9. Build order
-
-**Phase 1 — minimal end-to-end (CRATE 1-3):**
-1. `evo-telemetry` noop.
-2. `evo-ai`: types, `Schema`, `validate_tool_arguments`+coerce, `AssistantMessageEventStream`, `faux` provider. No real network yet.
-3. `evo-agent`: `AgentTool` trait, `Agent`, loop, events, hooks, queues. All tests against faux.
-
-→ Deliverable: an agent that runs against a scripted provider, executes custom tools, streams events. This alone is "conveniently build your own agent."
-
-**Phase 2 — real provider (CRATE 2):**
-4. `evo-ai/providers/anthropic`: SSE streaming → `AssistantMessageEvent`, thinking/tool-use, `cache_control`, image input. Reqwest + `tokio` SSE.
-
-→ Deliverable: real Claude agent with tools.
-
-**Phase 3 — built-in tools (CRATE 4):**
-5. `evo-tools`: `ExecutionEnv` + `NodejsEnv`, `read`/`write`/`edit`/`bash`. `InMemoryEnv` for tests.
-
-→ Deliverable: coding-agent-capable library.
-
-**Phase 4 — harness + persistence (CRATE 5):**
-6. `evo-harness`: session tree, JSONL, compaction, `AgentHarness`. Follow `harness.md` spec directly.
-
-**Phase 5 — more providers:** openai family, google, bedrock. Each is additive behind the `Provider` trait.
-
-**Phase 6 — `evo-cli`:** the interactive binary.
-
-## 10. Conventions
+## 8. Conventions
 
 - Every Rust module's first doc comment names the TS file it mirrors: `//! Mirrors `packages/ai/src/types.ts`.`
 - Public API names keep the TS spelling where idiomatic (`prompt`, `continue_run`, `steer`, `follow_up`, `agent_loop`, `stream_simple`). `snake_case` for Rust-style exported fns per rustfmt.

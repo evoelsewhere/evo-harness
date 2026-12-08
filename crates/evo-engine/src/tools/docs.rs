@@ -1,8 +1,6 @@
 //! Built-in `docs` tool for looking up evo usage documentation.
 //!
-//! Evo ships its coding-agent documentation with the CLI and lets the model
-//! reach it through the normal read/documentation flow. evo keeps the same
-//! model-facing behavior with a small, read-only topic index. The selected
+//! A small, read-only topic index of Evo's own documentation for the agent. The selected
 //! Markdown pages are embedded at compile time so an installed binary does
 //! not depend on the source checkout being present.
 
@@ -30,45 +28,21 @@ struct DocPage {
 static DOCS: &[DocPage] = &[
     DocPage {
         topic: "authoring",
-        description: "Rust cdylib extension authoring best practices: unified C ABI entry point, tool lifecycle, event handlers, resource discovery, evo dev workflow, evo-extcore reuse boundaries and release checklist",
+        description: "Rust cdylib extension authoring: unified C ABI entry point, tool lifecycle, event handlers, resource discovery, provider packages and release checklist",
         content: include_str!("../../embedded-docs/extension-authoring.md"),
         aliases: &["package-authoring", "extension-authoring", "create-package", "create-extension"],
     },
     DocPage {
-        topic: "guide",
-        description: "Complete user guide: installation, models, CLI, .evo resources, Rust extensions, SDK, troubleshooting and releasing",
-        content: include_str!("../../embedded-docs/user-guide.md"),
-        aliases: &["manual", "user-guide", "cli", "quickstart", "package", "packages", "extension", "extensions"],
-    },
-    DocPage {
         topic: "overview",
-        description: "evo installation, built-in tools, configuration, extensions, and release basics",
-        content: include_str!("../../embedded-docs/README.md"),
-        aliases: &["readme", "getting-started", "start", "usage"],
-    },
-    DocPage {
-        topic: "agent",
-        description: "Default structure and conventions for building your own Agent project with the evo SDK: directory layout, embedded Agent, cdylib adapter, single tool registration point, prompts/skills, configuration and dev loop",
-        content: include_str!("../../embedded-docs/agent-project.md"),
-        aliases: &[
-            "agent-project",
-            "project-layout",
-            "create-agent",
-            "scaffold",
-            "project-structure",
-        ],
+        description: "How this agent runs in the Evo app: where the system prompt, AGENTS.md context, skills, prompt templates, settings, plugins and memory come from",
+        content: include_str!("../../embedded-docs/overview.md"),
+        aliases: &["readme", "getting-started", "start", "usage", "guide", "manual", "skills", "settings"],
     },
     DocPage {
         topic: "architecture",
         description: "evo crate layering, agent loop, provider, harness, sessions, and extension boundaries",
         content: include_str!("../../embedded-docs/architecture.md"),
         aliases: &["design", "crates", "sdk"],
-    },
-    DocPage {
-        topic: "debugging",
-        description: "Writing Rust cdylib extensions (unified C ABI, tool lifecycle, event handlers) and debugging agents/extensions (event log, evo dev-local, locating common failures)",
-        content: include_str!("../../embedded-docs/rust-debugging.md"),
-        aliases: &["rust", "rust-debug", "extension-debug", "troubleshoot", "debug"],
     },
 ];
 
@@ -252,60 +226,33 @@ mod tests {
     async fn lists_topics() {
         let output = execute(serde_json::json!({})).await;
         assert!(output.contains("overview"));
-        assert!(output.contains("guide"));
         assert!(output.contains("authoring"));
-        assert!(output.contains("- agent:"));
-        assert!(output.contains("debugging"));
+        assert!(output.contains("architecture"));
         assert!(output.contains("unified C ABI"));
-        assert!(!output.contains("ABI v3/v2"));
-        assert!(!output.contains("- extensions:"));
-        assert!(!output.contains("- compatibility:"));
+        assert!(!output.contains("- guide:"));
+        assert!(!output.contains("- debugging:"));
     }
 
     #[tokio::test]
-    async fn returns_rust_debugging_guide() {
-        let output = execute(serde_json::json!({"topic": "debugging", "query": "evo dev"})).await;
-        assert!(output.contains("evo dev"));
-        assert!(output.contains("cdylib"));
+    async fn the_overview_answers_where_instructions_come_from() {
+        let output = execute(serde_json::json!({"topic": "overview", "query": "AGENTS.md"})).await;
+        assert!(output.contains("AGENTS.md"));
+        assert!(output.contains("Matches for"));
     }
 
     #[tokio::test]
-    async fn returns_runtime_diagnostics_guide() {
-        let output = execute(serde_json::json!({
-            "topic": "debugging",
-            "query": "EVO_FRAME_DIAGNOSTICS"
-        }))
-        .await;
-        assert!(output.contains("EVO_FRAME_DIAGNOSTICS"));
-        assert!(output.contains("frame writer"));
-    }
-
-    #[tokio::test]
-    async fn returns_runtime_diagnostics_from_overview() {
-        let output = execute(serde_json::json!({
-            "topic": "overview",
-            "query": "EVO_AGENT_DIAGNOSTICS"
-        }))
-        .await;
-        assert!(output.contains("EVO_AGENT_DIAGNOSTICS"));
-        assert!(output.contains("latencies"));
-    }
-
-    #[tokio::test]
-    async fn returns_complete_user_guide() {
-        let output = execute(serde_json::json!({"topic": "guide", "query": "cdylib"})).await;
-        assert!(output.contains("cdylib"));
-        assert!(output.contains("Rust"));
+    async fn old_topic_names_open_the_overview() {
+        for topic in ["guide", "manual", "readme", "GUIDE"] {
+            let output = execute(serde_json::json!({"topic": topic})).await;
+            assert!(output.starts_with("# evo docs: overview"), "{topic}");
+        }
     }
 
     #[tokio::test]
     async fn returns_extension_authoring_practices() {
-        let output = execute(serde_json::json!({"topic": "authoring", "query": "evo dev"})).await;
-        assert!(output.contains("evo dev"));
-
-        // The cdylib build contract is a separate section from the `evo`
-        // dev workflow text, so query for it directly rather than relying
-        // on both terms co-occurring in one excerpt window.
+        let output =
+            execute(serde_json::json!({"topic": "authoring", "query": "extensionDirs"})).await;
+        assert!(output.contains("extensionDirs"));
         let cdylib = execute(serde_json::json!({"topic": "authoring", "query": "cdylib"})).await;
         assert!(cdylib.contains("cdylib"));
     }
@@ -319,32 +266,6 @@ mod tests {
         .await;
         assert!(output.contains("evo-extcore"));
         assert!(output.contains("evo-plugin-sdk"));
-    }
-
-    #[tokio::test]
-    async fn returns_agent_project_guide() {
-        let output = execute(serde_json::json!({
-            "topic": "agent",
-            "query": "AgentBuilder"
-        }))
-        .await;
-        assert!(output.contains("AgentBuilder"));
-        assert!(output.contains("Matches for"));
-    }
-
-    #[tokio::test]
-    async fn agent_aliases_resolve() {
-        let output = execute(serde_json::json!({"topic": "create-agent"})).await;
-        assert!(output.contains("evo Agent Project Structure Guide"));
-    }
-
-    #[tokio::test]
-    async fn package_and_extension_aliases_resolve() {
-        for topic in ["package", "packages", "extension", "extensions", "PACKAGES"] {
-            let output = execute(serde_json::json!({"topic": topic, "query": "packages"})).await;
-            assert!(output.starts_with("# evo docs: guide"));
-            assert!(output.contains("Matches for"));
-        }
     }
 
     #[tokio::test]

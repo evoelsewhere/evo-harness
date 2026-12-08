@@ -2,29 +2,20 @@
 
 This document is the model-readable specification for creating Rust `cdylib` extensions for evo.
 Extensions are native Rust dynamic libraries that register tools, event handlers, resource
-discovery, Providers and renderers through a stable C ABI (`evo-plugin-sdk`); the host (the
-`evo` CLI) is responsible for loading and lifecycle. For the default structure of a complete
-Agent project, see the `agent` topic of `docs`; this guide focuses on the ABI and lifecycle of
-the extension itself.
+discovery, Providers and renderers through a stable C ABI (`evo-plugin-sdk`); the engine that
+runs each chat is responsible for loading and lifecycle. This guide covers the ABI and lifecycle
+of the extension itself.
 
 ## 1. Extension Model Overview
 
 | Item | Native Rust extension |
 | --- | --- |
-| Install | `evo install crate-name` (prebuilt protocol); `--build` / `--path` (from source) |
+| Install | Put the built library in `.evo/extensions` (project) or `~/.evo/agent/extensions`, or list its folder in `extensionDirs` |
 | Entry point | `evo_plugin_register` C ABI symbol |
-| Development feedback | `evo dev` watch + hot reload; `evo dev-local` isolated debugging |
+| Development feedback | Rebuild, then start a new chat or reload the chat's resources |
 | Static resources | `resources_discover`, or ship them with the project in `.evo` |
 | Runtime environment | Native dynamic library on the local machine, current user's privileges |
 | Use cases | Local tools, system integration, performance-sensitive or pure-Rust projects |
-
-Use `evo extension update [name]` to update extensions: with no name it updates all
-project-linked extensions and global registry/prebuilt extensions; with a name it updates only
-the matching ones. Updates keep the original Cargo build backend or explicit GitHub source;
-development extensions installed globally via `--path` are not updated.
-The old command `evo package update [name]` is still supported; the project link management
-commands remain `evo package link`, `evo package list` and `evo package unlink` and have not
-been renamed.
 
 Extensions should follow capability detection: only call capabilities the host explicitly
 provides, and check whether the corresponding registration slot in `PluginApi` is `Some`. When a
@@ -34,7 +25,7 @@ pointers, or rely on `undefined` semantics.
 ### Choose the Reuse Layer First
 
 When writing a Rust `cdylib` plugin that `evo` loads directly, use `evo-plugin-sdk` for the ABI
-entry point and tool/event registration. Do not link `evo-extensions`, `evo-cli` or
+entry point and tool/event registration. Do not link `evo-extensions` or
 harness-private modules into the plugin; they belong to the host side.
 
 If the plugin project also needs the session, workspace, RPC, event replay and run-state logic
@@ -49,7 +40,7 @@ evo-extcore = "0.1" # add only when you need native RPC / session / workspace se
 `evo-extcore` is an ordinary Rust library; it is not a `cdylib` plugin entry point and does not
 replace `evo-plugin-sdk`. It provides adapters with reusable modules such as `service::Service`,
 `host::HostSession`, event subscription, session/workspace operations and
-`durable::DurableCoordinator`; at runtime it needs a compatible `evo --mode rpc` executable. It
+`durable::DurableCoordinator`; at runtime it needs a compatible `evo-engine --mode rpc` executable. It
 does not start a server on its own, manage credentials or provide an HTTP/ACP frontend, and it
 does not create a second transcript. Projects that need it can initialize the shared service
 like this:
@@ -107,7 +98,7 @@ serde_json = "1"
 
 `cdylib` is the artifact the host loads; also keep `rlib` so that Rust integration tests are
 easy to write. At the extension boundary, depend only on `evo-plugin-sdk`; do not depend on
-`evo-cli`, `evo-extensions` or harness-internal modules, otherwise the plugin becomes coupled to
+`evo-extensions` or harness-internal modules, otherwise the plugin becomes coupled to
 the host implementation.
 
 ## 3. ABI Entry Point
@@ -584,49 +575,7 @@ You can copy one skeleton each from `on_provider_stream_request` (no polling) an
 7. Return nonzero when plugin registration fails; when a single tool execution fails, return a structured error rather than making the whole host exit.
 8. The README documents the tool schema, permission boundaries, persisted files, network access, supported platforms and how to uninstall.
 
-## 7. Developing with evo dev
-
-Run in the extension crate directory:
-
-```bash
-evo dev
-```
-
-evo identifies the current `cdylib` through Cargo metadata, places a versioned copy in the
-workspace's `.evo/extensions/.dev/` after the first build, starts the normal TUI, and watches
-`src/`, `build.rs`, the package/workspace `Cargo.toml` and `Cargo.lock`. When source files
-change, it rebuilds automatically and goes through the existing reload flow; if the build fails,
-the currently loaded version is kept.
-
-A workspace with multiple extensions must select the package explicitly:
-
-```bash
-evo dev --package evo-todo
-evo dev -P evo-webfetch
-```
-
-Other modes:
-
-```bash
-evo dev --release
-evo dev --no-watch
-evo dev-local
-evo dev --package evo-todo -- --model gateway/model
-```
-
-Use `evo dev-local` (equivalent to `evo dev --local-only`) when debugging a single extension. It
-loads only the currently built extension, the skills/prompts in the current project directory,
-and the skills/prompts discovered by that extension; it does not scan global extensions,
-installed Evo packages or other project resources, so same-named or unrelated commands do not
-interfere with debugging. Built-in commands (including `/reload`) remain available. Without a
-Cargo cdylib, it degrades gracefully to skills-only mode.
-
-Running `/reload` in the TUI forces Cargo build to run again and then loads the newly staged
-artifact. On Windows a loaded DLL cannot be overwritten in place, so do not manually copy the
-Cargo target DLL to a fixed filename; the versioned staging of `evo dev` performs the switch
-safely and cleans up after the session exits and the loader releases the DLL.
-
-## 8. Resource and Configuration Conventions
+## 7. Resource and Configuration Conventions
 
 Project-level resources go in `.evo/`. Precedence for resources with the same name: definitions
 within the project take precedence over `.evo`, project over global, and packages last:
@@ -667,41 +616,29 @@ respectively. The global `~/.evo/agent/settings.json` supports the same `skillDi
 directory. Project configuration takes precedence over global configuration; `.evo` resources
 and settings are ordered before `.evo`.
 
-A single run can append paths explicitly:
-
-```bash
-evo --skill ./extra-skills
-evo --prompt-template ./extra-prompts
-evo --extension ./target/debug/my_extension.dll
-evo --extensions-dir ./target/debug
-```
-
-`--skill`, `--prompt-template`, `--extension` and `--extensions-dir` can all be repeated.
 Additional Rust extension directories can also be configured through `EVO_EXTENSIONS_DIR`;
-entries are separated by semicolons on Windows and by colons on Linux/macOS. The command line and
-environment variables are suited to local development, CI and troubleshooting; for configuration
+entries are separated by semicolons on Windows and by colons on Linux/macOS. The environment variable suits local development, CI and troubleshooting; for configuration
 shared by a team, use the project's `.evo/settings.json`.
 
-## 9. Release Checklist
+## 8. Release Checklist
 
 - `cargo fmt --check`, `cargo clippy --all-targets` and `cargo test` pass.
 - `crate-type` includes `cdylib`, and `evo_plugin_register` is exported with
   `export_plugin!`.
 - The crate depends on a compatible published version of `evo-plugin-sdk` and does not link
   host-private crates.
-- `evo dev --no-watch` can build, load and register the expected tools.
-- The clean install path `evo install <crate> --build --force` succeeds.
+- Placed in an extension folder, it loads in a new chat and registers the expected tools.
 - Linux/macOS/Windows builds are verified by CI, and the README states the support matrix.
 
-## 10. Model Execution Rules
+## 9. Model Execution Rules
 
 When the model receives a task to "create an evo Rust plugin or extension tool":
 
-1. First call `docs` to look up `authoring` (extension development) or `debugging` (debugging).
+1. First call `docs` to look up `authoring`.
 2. Read the current repository's existing manifest, SDK version and the conventions of neighboring extensions; do not guess APIs.
 3. Prefer copying the minimal skeleton from `examples/plugin-stub`.
 4. Implement the domain logic and boundary tests first, then wire up the loader/ABI.
-5. Use `evo dev --no-watch` and `evo install <crate> --build --force` for a real smoke test.
+5. For a real smoke test, build it, put it in an extension folder and start a new chat.
 6. Do not claim that unverified Evo capabilities are fully compatible; document degraded behavior explicitly.
 
 ## Provider Integration Specification
@@ -750,7 +687,7 @@ parser. This helper returns a `Result`; propagate client configuration errors th
 The host-private `ProviderFactory` selects between extension and built-in protocols uniformly;
 it is not an interface that plugins need to implement.
 At runtime, depend on `evo-ai` and on `evo-plugin-sdk` with the `provider` feature enabled, not
-on `evo-cli`; the host loader can be used as a test dependency.
+on the engine; the host loader can be used as a test dependency.
 
 The descriptions returned by the public catalog, by the current model, and by
 `Provider::models()` after configuration carry no request headers.
@@ -764,31 +701,20 @@ hardcoded endpoint or to a key from the process environment variables.
 
 ### Authentication and Reload
 
-Default credentials are resolved by the host per provider ID: the selected provider's
-`--api-key` → a valid key / OAuth in `auth.json` → `models.json` → the declared `apiKeyEnv` →
+Default credentials are resolved by the host per provider ID: a valid key / OAuth in `auth.json` → `models.json` → the declared `apiKeyEnv` →
 explicitly allowed anonymous access.
 The protocol name does not determine authentication, and `OPENAI_API_KEY` is not inherited;
 blank values, unresolved references and expired tokens that cannot be refreshed do not count as
 usable. The catalog must not contain credentials; request parameters, tokens and private request
 headers must not appear in logs, ordinary events or error text.
 OAuth vendor flows are integrated separately through `register_oauth_provider`; the host is
-responsible for the generic commands and storage.
+responsible for sign-in and storage.
 
 When a matching OAuth extension is loaded and the stored entry contains a refresh token, the host
 can select the provider for an expired login, and before each request it automatically refreshes
 tokens that have expired or expire within 60 seconds, saving the new token before using it; if
 the refresh fails, the old token is not sent.
-`auth check` only checks for unexpired local credentials; it does not contact the server or
-refresh tokens, so it may report missing credentials even though requests could still refresh
-automatically. Its exit codes are 0 for ready, 1 for missing credentials, and 2 for a
-configuration error.
-`/provider <id>` and selecting from the list switch the current session immediately and save the
-default model; if authentication is missing or the switch fails, the original session and
-defaults are kept. `/model` selects a specific model; `/provider remove` deletes the
-configuration; to uninstall a package, use `evo package unlink`. API-key logout does not clear
-environment variables or models.json.
-
-A `/reload` that involves a provider package rebinds the runtime, credentials, endpoints and
+A reload that involves a provider package rebinds the runtime, credentials, endpoints and
 public catalog; if the current package has disappeared or cannot be re-resolved, it returns an
 error and keeps the old session. Sessions that use only built-in providers still use the
 existing resource reload logic, which does not promise to re-resolve all provider configuration;
@@ -821,13 +747,6 @@ cd /path/to/evo-package
 cargo build -p evo-providers
 cargo test -p evo-providers --test streaming
 cargo test -p evo-providers --test host
-```
-
-When running the CLI integration tests in the evo-harness repository, set
-`EVO_TEST_PROVIDER_LIBRARY` and `EVO_TEST_PROVIDER_PACKAGE`, then run:
-
-```sh
-cargo test -p evo-cli --test provider_packages
 ```
 
 A new package must also build and test its own dynamic library; it cannot claim the integration
