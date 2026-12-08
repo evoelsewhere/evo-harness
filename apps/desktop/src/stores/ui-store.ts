@@ -2,6 +2,7 @@
 
 import { create } from "zustand";
 import { createJSONStorage, persist } from "zustand/middleware";
+import { deferredStorage } from "@/lib/deferred-storage";
 import { emit } from "@tauri-apps/api/event";
 import type { ApprovalMode } from "@/engine/protocol";
 import { db, log } from "@/lib/db";
@@ -507,7 +508,7 @@ export const useUiStore = create<UiStore>()(
       name: STORAGE_KEY,
       // The quick entry box reads the saved state but never writes it: its
       // copy would overwrite what the main window saved since.
-      storage: createJSONStorage(() => (quickEntryWindow ? readOnlyStorage : localStorage)),
+      storage: createJSONStorage(deferredStorage(() => (quickEntryWindow ? readOnlyStorage : localStorage))),
       merge: (persisted, current) => {
         // `approval`, `autoStartSessions` and `chatConnectorsOff` lived here in earlier builds: they are app settings now.
         const { approval: _moved, autoStartSessions: _auto, chatConnectorsOff: _off, ...saved } = (persisted ?? {}) as Partial<UiStore>;

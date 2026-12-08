@@ -5,7 +5,8 @@
 // OS notification goes out. See /docs/features/notifications/spec.md at the repo root.
 
 import { create } from "zustand";
-import { persist } from "zustand/middleware";
+import { createJSONStorage, persist } from "zustand/middleware";
+import { deferredStorage } from "@/lib/deferred-storage";
 import type { NotificationKind } from "@/features/notifications/policy";
 import type { CustomizeSection, PanelId, SettingsSection } from "@/stores/ui-store";
 
@@ -127,6 +128,7 @@ export const useNotificationStore = create<NotificationStore>()(
     }),
     {
       name: "evo.notifications",
+      storage: createJSONStorage(deferredStorage(() => localStorage)),
       // Do not disturb and the muted sources live in the shared preferences
       // now (`notification-prefs-store.ts`, notifications FR-24).
       partialize: (s) => ({ notifications: s.notifications }),

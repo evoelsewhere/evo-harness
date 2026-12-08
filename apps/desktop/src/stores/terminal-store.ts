@@ -3,7 +3,8 @@
 // state React renders from); see features/terminal/terminal-instance.ts.
 
 import { create } from "zustand";
-import { persist } from "zustand/middleware";
+import { createJSONStorage, persist } from "zustand/middleware";
+import { deferredStorage } from "@/lib/deferred-storage";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import {
@@ -464,6 +465,7 @@ export const useTerminalStore = create<TerminalStore>()(
     },
     {
       name: "evo.terminal",
+      storage: createJSONStorage(deferredStorage(() => localStorage)),
       partialize: (state) => ({ defaultShell: state.defaultShell }),
     },
   ),

@@ -4,7 +4,8 @@
 // states kept beside the store (features/files/code-editor.tsx).
 
 import { create } from "zustand";
-import { persist } from "zustand/middleware";
+import { createJSONStorage, persist } from "zustand/middleware";
+import { deferredStorage } from "@/lib/deferred-storage";
 import { isConflict, readFile, samePath, statFile, writeFile, type FileContent } from "@/features/files/fs";
 import { buildDecorations, type GitDecorations } from "@/features/files/git-state";
 import { git } from "@/lib/git";
@@ -267,6 +268,7 @@ export const useFilesStore = create<FilesStore>()(
     },
     {
       name: "evo.files",
+      storage: createJSONStorage(deferredStorage(() => localStorage)),
       partialize: (state) => ({
         autoSave: state.autoSave,
         expanded: state.expanded,

@@ -5,6 +5,7 @@
 
 import { create } from "zustand";
 import { createJSONStorage, persist } from "zustand/middleware";
+import { deferredStorage } from "@/lib/deferred-storage";
 
 export type FilesView = "grid" | "list";
 
@@ -106,7 +107,7 @@ export const useMatesUiStore = create<MatesUiStore>()(
     {
       name: "evo.mates-ui",
       version: 0,
-      storage: createJSONStorage(storage),
+      storage: createJSONStorage(deferredStorage(storage)),
       // Only the preferences are kept; open dialogs are not.
       partialize: (s) => ({
         sidebarFolded: s.sidebarFolded,

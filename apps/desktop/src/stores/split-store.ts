@@ -6,7 +6,8 @@
 // in `split-rules.ts`.
 
 import { create } from "zustand";
-import { persist } from "zustand/middleware";
+import { createJSONStorage, persist } from "zustand/middleware";
+import { deferredStorage } from "@/lib/deferred-storage";
 import { viewerWindow } from "@/lib/windows";
 import { useEngineStore } from "./engine-store";
 import { useSessionStore } from "./session-store";
@@ -97,6 +98,7 @@ export const useSplitStore = create<SplitStore>()(
     },
     {
       name: "evo-split",
+      storage: createJSONStorage(deferredStorage(() => localStorage)),
       // A chat window shows one chat: it never splits, and keeps nothing.
       partialize: (state) => (viewerWindow ? {} : { panes: state.panes, focus: state.focus, ratio: state.ratio, rowRatio: state.rowRatio }),
     },

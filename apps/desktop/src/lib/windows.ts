@@ -3,6 +3,7 @@
 // window focuses it instead of showing the chat.
 
 import { invoke } from "@tauri-apps/api/core";
+import { flushDeferredStorage } from "@/lib/deferred-storage";
 import { inTauri } from "@/lib/platform";
 
 declare global {
@@ -32,6 +33,8 @@ export const matesWindow: boolean = typeof window !== "undefined" && window.loca
 export const viewerWindow: boolean = chatWindowId !== null || quickEntryWindow || matesWindow;
 
 export function openChatWindow(chat: string, title: string): Promise<void> {
+  // The new window starts from the saved state: save what is waiting first.
+  flushDeferredStorage();
   return invoke("chat_window_open", { chat, title });
 }
 

@@ -16,7 +16,8 @@ import { listen } from "@tauri-apps/api/event";
 import { ask, message } from "@tauri-apps/plugin-dialog";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { create } from "zustand";
-import { persist } from "zustand/middleware";
+import { createJSONStorage, persist } from "zustand/middleware";
+import { deferredStorage } from "@/lib/deferred-storage";
 import { recentUserInput } from "@/features/cards/user-input";
 import { forgetTabChat, recalledTabChat, rememberTabChat } from "@/lib/tab-chats";
 import { inTauri } from "@/lib/platform";
@@ -229,6 +230,7 @@ export const useBrowserStore = create<BrowserStore>()(
     },
     {
       name: "evo.browser",
+      storage: createJSONStorage(deferredStorage(() => localStorage)),
       partialize: (state) => ({ history: state.history }),
     },
   ),

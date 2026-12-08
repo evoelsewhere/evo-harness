@@ -4,7 +4,8 @@
 // <html>, so no component has to subscribe to it.
 
 import { create } from "zustand";
-import { persist } from "zustand/middleware";
+import { createJSONStorage, persist } from "zustand/middleware";
+import { deferredStorage } from "@/lib/deferred-storage";
 
 export interface Accent {
   id: string;
@@ -207,6 +208,7 @@ export const useAppearanceStore = create<AppearanceStore>()(
     }),
     {
       name: "evo.appearance",
+      storage: createJSONStorage(deferredStorage(() => localStorage)),
       partialize: ({
         accent,
         customAccent,
