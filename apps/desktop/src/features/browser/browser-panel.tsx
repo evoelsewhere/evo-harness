@@ -31,6 +31,7 @@ import { useBrowserStore, type BrowserTab } from "@/stores/browser-store";
 import { useCardsStore } from "@/stores/cards-store";
 import { useUiStore } from "@/stores/ui-store";
 import { WebbridgeTabs } from "./webbridge-tabs";
+import { watchOverlayMutations } from "@/lib/overlay-mutations";
 
 const QUICK = ["localhost:3000", "localhost:5173", "localhost:8080"];
 
@@ -202,8 +203,7 @@ function PageArea() {
     const resize = new ResizeObserver(measure);
     resize.observe(element);
     resize.observe(document.documentElement);
-    const mutations = new MutationObserver(measure);
-    mutations.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ["data-open", "data-closed", "style"] });
+    const unwatch = watchOverlayMutations(measure, OVERLAYS, ["data-open", "data-closed", "style"]);
     window.addEventListener("resize", measure);
     // The side panel slides open: follow it for a moment.
     const settle = setInterval(measure, 100);
@@ -211,7 +211,7 @@ function PageArea() {
     return () => {
       cancelAnimationFrame(frame);
       resize.disconnect();
-      mutations.disconnect();
+      unwatch();
       window.removeEventListener("resize", measure);
       clearInterval(settle);
       clearTimeout(stop);

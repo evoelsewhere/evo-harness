@@ -18,6 +18,7 @@ import { inTauri } from "@/lib/platform";
 import { cn } from "@/lib/utils";
 import { useUiStore } from "@/stores/ui-store";
 import { opensAt, useBackendStage, type BackendStage } from "./backend-stage";
+import { watchOverlayMutations } from "@/lib/overlay-mutations";
 
 /** Popups (menus, dialogs, popovers) that would sit under a native view. */
 const OVERLAYS =
@@ -256,8 +257,7 @@ export function PluginSlot({ plugin, pluginName, slot, view, title, icon, data, 
     const resize = new ResizeObserver(measure);
     resize.observe(element);
     resize.observe(document.documentElement);
-    const mutations = new MutationObserver(measure);
-    mutations.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ["data-open", "data-closed", "style", "class"] });
+    const unwatch = watchOverlayMutations(measure, OVERLAYS, ["data-open", "data-closed", "style", "class"]);
     window.addEventListener("resize", measure);
     // Any scroll area may move the slot.
     window.addEventListener("scroll", measure, true);
@@ -268,7 +268,7 @@ export function PluginSlot({ plugin, pluginName, slot, view, title, icon, data, 
     return () => {
       cancelAnimationFrame(frame);
       resize.disconnect();
-      mutations.disconnect();
+      unwatch();
       window.removeEventListener("resize", measure);
       window.removeEventListener("scroll", measure, true);
       document.removeEventListener("visibilitychange", measure);
