@@ -87,7 +87,6 @@ The harness is a *stateful wrapper* over the stateless `Agent` loop — exactly 
 evo-harness/
   Cargo.toml              (workspace root)
   crates/
-    evo-telemetry/         → evo-ai
     evo-ai/                → evo-agent
     evo-agent/             → evo-tools  (optional dep; tools are pluggable)
     evo-tools/             → evo-harness

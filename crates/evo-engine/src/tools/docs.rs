@@ -36,7 +36,7 @@ static DOCS: &[DocPage] = &[
         topic: "overview",
         description: "How this agent runs in the Evo app: where the system prompt, AGENTS.md context, skills, prompt templates, settings, plugins and memory come from",
         content: include_str!("../../embedded-docs/overview.md"),
-        aliases: &["readme", "getting-started", "start", "usage", "guide", "manual", "skills", "settings"],
+        aliases: &["readme", "getting-started", "start", "usage", "guide", "manual", "skills", "settings", "agent", "debugging"],
     },
     DocPage {
         topic: "architecture",
@@ -66,7 +66,7 @@ impl DocsTool {
         Self {
             schema: Tool {
                 name: "docs".to_string(),
-                description: "Look up evo usage documentation. Omit topic (or use topic=list) to list topics; pass a topic such as guide, authoring, agent, debugging, architecture, or overview. Add query to find relevant sections. Use this before guessing evo commands, creating an agent project or extension, extension APIs, or .evo configuration.".to_string(),
+                description: "Look up Evo's documentation. Omit topic (or use topic=list) to list topics; pass overview, authoring or architecture. Add query to find relevant sections. Use this before guessing where instructions, skills, settings, plugins or memory come from, or how to write an extension.".to_string(),
                 parameters: evo_ai::types::Schema::new(
                     serde_json::to_value(params).unwrap_or_default(),
                 ),
@@ -152,7 +152,7 @@ fn format_catalog() -> String {
     for page in DOCS {
         out.push_str(&format!("- {}: {}\n", page.topic, page.description));
     }
-    out.push_str("\nUse docs with {\"topic\": \"agent\"} or add {\"query\": \"AgentBuilder\"} for a focused lookup.");
+    out.push_str("\nUse docs with {\"topic\": \"overview\"} and add {\"query\": \"AGENTS.md\"} for a focused lookup.");
     out
 }
 
@@ -242,7 +242,7 @@ mod tests {
 
     #[tokio::test]
     async fn old_topic_names_open_the_overview() {
-        for topic in ["guide", "manual", "readme", "GUIDE"] {
+        for topic in ["guide", "manual", "readme", "GUIDE", "agent", "debugging"] {
             let output = execute(serde_json::json!({"topic": topic})).await;
             assert!(output.starts_with("# evo docs: overview"), "{topic}");
         }

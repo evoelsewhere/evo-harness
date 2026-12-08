@@ -384,7 +384,7 @@ pub fn parse_args(args: &[String]) -> Args {
                         "plugin-ai" => Mode::PluginAi,
                         other => {
                             result.errors.push(format!(
-                                "Invalid --mode \"{other}\". Valid: text, json, rpc"
+                                "Invalid --mode \"{other}\". Valid: rpc, index, learn, plugin-ai"
                             ));
                             Mode::Text
                         }

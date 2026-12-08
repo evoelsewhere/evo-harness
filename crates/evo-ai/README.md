@@ -27,7 +27,7 @@ evo-ai = { version = "0.3", features = ["providers"] }
 
 | Feature | Default | What it enables |
 | ------- | ------- | --------------- |
-| `providers` | off | HTTP providers, `reqwest` + `eventsource-stream`, `images`, `http` |
+| `providers` | off | HTTP providers, `reqwest`, `images`, `http` |
 | `smoke` | off | `providers` plus a live network smoke test, gated at runtime on `ANTHROPIC_API_KEY` |
 
 Core builds stay network-free on purpose: a test double is not a special case,

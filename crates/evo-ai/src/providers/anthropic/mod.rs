@@ -2,8 +2,8 @@
 //! — the Anthropic Messages-API provider: request building, SSE decoding,
 //! event mapping, retry, and cost. The crate-level [`Provider`] impl lives here.
 //!
-//! Only compiled when the `providers` feature is on (reqwest/bytes/eventsource-
-//! stream are optional deps). The smoke test behind the `smoke` feature drives
+//! Only compiled when the `providers` feature is on (reqwest and bytes are
+//! optional deps). The smoke test behind the `smoke` feature drives
 //! a live request against `ANTHROPIC_API_KEY`.
 //!
 //! v1 scope is API-key auth only; OAuth/Copilot identity headers and the

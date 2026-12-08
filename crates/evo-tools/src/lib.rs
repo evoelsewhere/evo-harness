@@ -5,8 +5,8 @@
 //! (truncate, shell-output, image, path-utils). Session/compaction arrive in M5
 //! (these live in `evo-harness`, not here).
 //!
-//! Workspace dep chain: `evo-telemetry → evo-ai → evo-agent → evo-tools →
-//! evo-harness → evo-cli`. `evo-tools` depends on `evo-agent` (for the `AgentTool`
+//! Workspace dep chain: `evo-ai → evo-agent → evo-tools → evo-harness →
+//! evo-engine`. `evo-tools` depends on `evo-agent` (for the `AgentTool`
 //! trait) and `evo-ai` (for `Tool`/content types).
 
 #![forbid(unsafe_code)]
