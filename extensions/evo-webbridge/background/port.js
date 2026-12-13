@@ -18,6 +18,8 @@ export const status = {
   reason: "",
   label: "",
   app: "",
+  /** Evo asks for only the DevTools events it subscribed to (set by `welcome`). */
+  filter: false,
 };
 
 /** @type {Map<string, (message: any) => any>} */
@@ -148,6 +150,7 @@ async function receive(message) {
       backoff = 1000;
       status.label = message.label || "";
       status.app = message.app || "";
+      status.filter = message.filter === true;
       if (message.label) chrome.storage.local.set({ label: message.label });
       setStatus("connected");
       return;

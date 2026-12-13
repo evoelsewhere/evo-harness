@@ -884,7 +884,7 @@ fn on_hello(app: &AppHandle, connection: u64, message: &Value) -> Result<(), Str
     for id in older {
         state.remove_connection(id);
     }
-    state.send_to(connection, &json!({ "t": "welcome", "v": wire::VERSION, "app": env!("CARGO_PKG_VERSION"), "label": profile.label }))?;
+    state.send_to(connection, &json!({ "t": "welcome", "v": wire::VERSION, "app": env!("CARGO_PKG_VERSION"), "label": profile.label, "filter": true }))?;
     state.send_to(connection, &sites_message())?;
     state.send_to(connection, &settings_message(app))?;
     commands::remember(&profile);

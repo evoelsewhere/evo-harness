@@ -1037,11 +1037,20 @@ pub fn browser_status(app: AppHandle, tab: String) -> Result<BrowserStatus, Stri
 /// itself with `cdp`.
 pub async fn cdp_subscribe(app: &AppHandle, tab: &str, events: Vec<String>) -> Result<(), String> {
     if crate::webbridge::groups::is_tab(tab) {
-        // The extension forwards every event of an attached tab; the shell keeps the subscribed ones.
+        // The extension forwards only the events it is told a tab needs (the page dialogs and the
+        // indicator's binding always); the shell keeps the subscribed ones. The notice goes on every
+        // call, not only the first: the extension forgets a tab's list when the tab closes or the
+        // profile reconnects.
         tab_record(app, tab).ok_or_else(|| format!("browser tab {tab} is closed"))?;
         let state = app.state::<BrowserState>();
-        for event in events {
-            state.mark_subscribed(tab, &event);
+        for event in &events {
+            state.mark_subscribed(tab, event);
+        }
+        if let Some((profile, number)) = crate::webbridge::groups::split(tab) {
+            let _ = app.state::<crate::webbridge::Webbridge>().notify(
+                profile,
+                json!({ "t": "subscribe", "tab": number, "events": events }),
+            );
         }
         return Ok(());
     }

@@ -182,7 +182,8 @@ answer has the same `id`.
 { "t": "chunk", "id": 7, "seq": 0, "last": false, "data": "…" } // only app → extension, see below
 
 // app → extension
-{ "t": "welcome", "v": 1, "app": "4.8.0" }                     // or { "t": "bye", "reason": "…" }
+{ "t": "welcome", "v": 1, "app": "4.8.0", "filter": true }     // or { "t": "bye", "reason": "…" }; `filter`: forward only subscribed events
+{ "t": "subscribe", "tab": 1234, "events": ["Network.requestWillBeSent", …] }  // notice: DevTools events the tab needs (dialogs and the indicator's binding always go)
 { "t": "open", "id": 1, "group": { "chat": "c_…", "title": "Fix invoices", "color": "blue" }, "url": "https://…", "background": true }
 { "t": "adopt", "id": 2, "tab": 1234, "chat": "c_…", "title": "…" }   // a tab the person picked or handed over
 { "t": "release", "id": 3, "tab": 1234 }

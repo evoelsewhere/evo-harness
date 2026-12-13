@@ -3,7 +3,7 @@
 // and detaches after the chat's turn; the browser shows its own notice while
 // a tab is attached.
 
-import { on, send, failure } from "./port.js";
+import { on, send, failure, status } from "./port.js";
 import { isEvoTab } from "./groups.js";
 
 const VERSION = "1.3";
@@ -73,8 +73,30 @@ on("cdp", async ({ tab, session, method, params }) => {
   }
 });
 
+// Evo turns on the Page, Runtime and Network domains of a tab it works in, and
+// the browser then reports every request, console call and frame to this worker.
+// Each one would be serialised here, carried through the native host and the pipe
+// and parsed by Evo, which keeps only the few it asked for. So Evo says which
+// events a tab needs (`subscribe`, a notice), and the rest stop here. The
+// indicator's binding and the page dialogs are always needed. An Evo that does
+// not announce filtering in its `welcome` gets everything, as before.
+const ALWAYS = new Set(["Page.javascriptDialogOpening", "Page.javascriptDialogClosed", "Runtime.bindingCalled"]);
+/** @type {Map<number, Set<string>>} */
+const wanted = new Map();
+
+on("subscribe", ({ tab, events }) => {
+  const set = wanted.get(tab) ?? new Set();
+  for (const event of events || []) set.add(String(event));
+  wanted.set(tab, set);
+});
+
+chrome.tabs.onRemoved.addListener((tabId) => {
+  wanted.delete(tabId);
+});
+
 chrome.debugger.onEvent.addListener((source, method, params) => {
   if (source.tabId === undefined || !attached.has(source.tabId)) return;
+  if (status.filter && !ALWAYS.has(method) && !wanted.get(source.tabId)?.has(method)) return;
   send({ t: "event", tab: source.tabId, session: source.sessionId, method, params });
 });
 

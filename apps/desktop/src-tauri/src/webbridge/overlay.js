@@ -12,13 +12,15 @@
   root.innerHTML = `
     <style>
       /* A light around the page while Evo works in it: a crisp accent edge and a
-         soft glow spreading inwards from it, breathing slowly. */
-      .frame { position: fixed; inset: 0; pointer-events: none; border-radius: 0;
-        box-shadow: inset 0 0 0 2px rgba(0, 114, 245, 0.75), inset 0 0 14px 3px rgba(0, 114, 245, 0.45), inset 0 0 44px 10px rgba(0, 114, 245, 0.18);
+         soft glow spreading inwards from it, breathing slowly. The shadow is
+         drawn once and only its opacity animates: animating a full-screen blurred
+         shadow repaints the whole page every frame, which slows the whole machine. */
+      .frame { position: fixed; inset: 0; pointer-events: none; border-radius: 0; will-change: opacity;
+        box-shadow: inset 0 0 0 2px rgba(0, 114, 245, 0.9), inset 0 0 22px 5px rgba(0, 114, 245, 0.55), inset 0 0 70px 16px rgba(0, 114, 245, 0.24);
         animation: evo-breathe 2.6s ease-in-out infinite; }
       @keyframes evo-breathe {
-        0%, 100% { box-shadow: inset 0 0 0 2px rgba(0, 114, 245, 0.75), inset 0 0 14px 3px rgba(0, 114, 245, 0.45), inset 0 0 44px 10px rgba(0, 114, 245, 0.18); }
-        50% { box-shadow: inset 0 0 0 2px rgba(0, 114, 245, 0.9), inset 0 0 22px 5px rgba(0, 114, 245, 0.55), inset 0 0 70px 16px rgba(0, 114, 245, 0.24); }
+        0%, 100% { opacity: 0.6; }
+        50% { opacity: 1; }
       }
       .dot { animation: evo-pulse 1.6s ease-in-out infinite; }
       @keyframes evo-pulse { 50% { box-shadow: 0 0 0 4px rgba(0, 114, 245, 0.18); } }
@@ -38,8 +40,9 @@
          (src/features/cards/agent-cursor.tsx): an arrow that glides to each of
          the agent's mouse events and a ring where it presses. In a person's own
          browser it stays where the agent last put it for as long as the agent
-         is in control, so you can always see where it is; it is gone when you
-         take over or the agent lets go of the tab. */
+         is in control, so you can always see where it is (from the moment the
+         indicator shows, in the middle of the page until its first mouse event);
+         it is gone when you take over or the agent lets go of the tab. */
       .cursor { position: fixed; top: 0; left: 0; pointer-events: none; transition: transform 150ms ease-out, opacity 150ms ease-out; opacity: 0; }
       .cursor svg { position: relative; margin: -2.3px 0 0 -2.3px; filter: drop-shadow(0 0 3px rgba(96, 165, 250, 0.7)); }
       .ripple { position: absolute; top: 0; left: 0; width: 24px; height: 24px; border-radius: 50%; border: 1.5px solid #9aa0ab; box-sizing: border-box; opacity: 0; }
@@ -63,8 +66,10 @@
   const cursor = root.querySelector(".cursor");
   const ripple = root.querySelector(".ripple");
   /** The agent puts the mouse at (x, y) of the page; a press restarts the ring. */
+  let placed = false;
   const point = ({ kind, x, y }) => {
     if (!Number.isFinite(x) || !Number.isFinite(y)) return;
+    placed = true;
     cursor.style.transform = `translate(${x}px, ${y}px)`;
     cursor.style.opacity = "1";
     if (kind === "down") {
@@ -103,6 +108,12 @@
     bar.classList.toggle("taken", taken);
     frame.hidden = taken;
     cursor.hidden = taken;
+    // The cursor is there for as long as the agent works in the page, even before its first
+    // mouse event: it starts in the middle and glides from there.
+    if (!taken && !placed) {
+      cursor.style.transform = `translate(${Math.round(window.innerWidth / 2)}px, ${Math.round(window.innerHeight / 2)}px)`;
+      cursor.style.opacity = "1";
+    }
     text.textContent = taken ? `You have control · ${state.chat}` : `Evo is working · ${state.chat}`;
     take.hidden = taken;
     back.hidden = !taken;
