@@ -2,6 +2,8 @@
 //! instructions, language servers, skills, hooks, what was spent. The engine
 //! saves; `evo` and the app see the same.
 
+use std::path::Path;
+
 use std::io::{IsTerminal, Read};
 use std::time::Duration;
 
@@ -221,7 +223,18 @@ fn find_topic<'a>(state: &'a Value, name: &str, only: Option<Scope>) -> Result<&
 /// The instructions file for `scope`, when this folder has one.
 fn there(state: &Value, scope: Scope) -> Result<&Value, Failure> {
     let file = &state[scope.as_str()];
-    file.is_object().then_some(file).ok_or_else(|| {
+    let folder = |file: &Value| {
+        Path::new(string(file, "path"))
+            .parent()
+            .map(Path::to_path_buf)
+    };
+    // The agent's own folder under another name, which the engine takes for a
+    // project: its file is the person's.
+    let personal = scope == Scope::Project
+        && matches!((folder(file), folder(&state["personal"])),
+            (Some(a), Some(b)) if crate::engine::same_folder(&a, &b));
+    let there = file.is_object() && !personal;
+    there.then_some(file).ok_or_else(|| {
         Failure::Usage(format!(
             "this folder has no {} instructions",
             scope.as_str()

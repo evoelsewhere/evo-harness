@@ -282,3 +282,35 @@ fn a_plugin_is_installed_switched_and_uninstalled() {
     let left = world.run(&["plugins", "list", "--json"]).json();
     assert_eq!(left["plugins"], json!([]));
 }
+
+/// Another name for the folder `to`.
+fn link_folder(link: &std::path::Path, to: &std::path::Path) {
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(to, link).unwrap();
+    #[cfg(windows)]
+    {
+        // A junction needs no special right.
+        let made = std::process::Command::new("cmd")
+            .args(["/C", "mklink", "/J"])
+            .args([link, to])
+            .output()
+            .unwrap();
+        assert!(made.status.success(), "{made:?}");
+    }
+}
+
+#[test]
+fn personal_instructions_are_safe_under_another_name_of_their_folder() {
+    let world = World::new();
+    let file = world.agent().join("AGENTS.md");
+    std::fs::write(&file, "Mine.\n").unwrap();
+    let other = world.dir.path().join("other-name");
+    link_folder(&other, &world.agent());
+    let other = other.to_string_lossy();
+    let done = world.run_with(
+        &["instructions", "save", "project", "-C", &other],
+        b"Other.\n",
+    );
+    assert_eq!(done.code, Some(2), "{done:?}");
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), "Mine.\n");
+}
