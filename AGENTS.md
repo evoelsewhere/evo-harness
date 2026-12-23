@@ -3,8 +3,9 @@
 Evo is a local-first desktop agent workspace. A headless Rust engine
 (`evo-engine`) runs every chat; the desktop app (`apps/desktop`, Tauri 2 +
 React 19) is a thin shell that starts the engine as a child process and talks
-to it over JSONL (`crates/evo-protocol`). There is no CLI or TUI any more: new
-work goes into the engine, the protocol, or the desktop shell.
+to it over JSONL (`crates/evo-protocol`). `crates/evo-cli` (`evo`) is a
+thin command line client of the same protocol, with no agent logic (ADR 0031).
+New work goes into the engine, the protocol, or the desktop shell.
 
 This file applies to the whole repository. A nested `AGENTS.md`, if present,
 adds to or overrides it for its directory. Evo itself loads this file as the
@@ -20,6 +21,7 @@ crates/                 Rust workspace (one version, released together)
   evo-harness           durable session tree, JSONL persistence, compaction, crash recovery
   evo-runtime           model catalogs (models.dev), credentials, model/thinking selection
   evo-engine            the application engine and RPC server (bin: evo-engine)
+  evo-cli               `evo`: thin command line client that carries the engine (bin: evo)
   evo-protocol          wire contract between engine and clients
   evo-mesh              session mesh: wire types + hub routing mail between sessions
   evo-store             on-device SQLite app database: schema, migrations, chats, logs

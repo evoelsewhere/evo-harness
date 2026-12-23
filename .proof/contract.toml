@@ -1,0 +1,132 @@
+schema = "evo-proof/v1"
+id = "evo-cli-fallback"
+goal = "Backup models take over when usage is used up, and a key page for login, on the unchanged engine; everything from before still passes"
+required_domains = ["format", "lint", "test", "login", "agents", "worktrees", "connectors", "parity", "session", "manage", "fallback", "engine-untouched", "docs"]
+
+[[checks]]
+id = "format"
+kind = "command"
+domain = "format"
+command = "cargo fmt -p evo-cli -- --check"
+timeout_secs = 120
+
+[[checks]]
+id = "lint"
+kind = "command"
+domain = "lint"
+command = "cargo clippy -p evo-cli --all-targets --locked --no-deps -- -D warnings"
+timeout_secs = 1500
+
+# Unit tests, and the real `evo` binary against a scripted model.
+[[checks]]
+id = "unit"
+kind = "command"
+domain = "test"
+command = "cargo test -p evo-cli --locked --bins"
+timeout_secs = 1500
+
+[[checks]]
+id = "end-to-end"
+kind = "command"
+domain = "test"
+command = "cargo test -p evo-cli --locked --test cli"
+timeout_secs = 900
+
+[[checks]]
+id = "login"
+kind = "command"
+domain = "login"
+command = "cargo test -p evo-cli --locked --test login"
+timeout_secs = 900
+
+[[checks]]
+id = "agents"
+kind = "command"
+domain = "agents"
+command = "cargo test -p evo-cli --locked --test agents"
+timeout_secs = 900
+
+[[checks]]
+id = "worktrees"
+kind = "command"
+domain = "worktrees"
+command = "cargo test -p evo-cli --locked --test worktrees"
+timeout_secs = 900
+
+# With a real stdio server (the example of evo-mcp) and a scripted HTTP one.
+[[checks]]
+id = "connectors"
+kind = "command"
+domain = "connectors"
+command = "cargo build -p evo-mcp --example echo_server --locked && cargo test -p evo-cli --locked --test connectors"
+timeout_secs = 1500
+
+# Undo, rewind, side questions, new and other sessions, pictures.
+[[checks]]
+id = "session"
+kind = "command"
+domain = "session"
+command = "cargo test -p evo-cli --locked --test session"
+timeout_secs = 900
+
+# Memory, instructions, language servers, plugins, usage, commits.
+[[checks]]
+id = "manage"
+kind = "command"
+domain = "manage"
+command = "cargo test -p evo-cli --locked --test manage"
+timeout_secs = 900
+
+# Another model takes over when one's usage is used up.
+[[checks]]
+id = "fallback"
+kind = "command"
+domain = "fallback"
+command = "cargo test -p evo-cli --locked --test fallback"
+timeout_secs = 900
+
+# `evo` and `evo-engine` report the same tools and system prompt.
+[[checks]]
+id = "parity"
+kind = "command"
+domain = "parity"
+command = "cargo build -p evo-engine --locked && cargo test -p evo-cli --locked --test parity"
+timeout_secs = 1500
+
+# No existing file of the engine, the libraries, the app or their tests changes.
+[[checks]]
+id = "engine-untouched"
+kind = "tamper"
+domain = "engine-untouched"
+base = "6fe67cc8"
+paths = ["crates/", "apps/", "examples/", ".github/"]
+
+[[checks]]
+id = "feature-links"
+kind = "links"
+domain = "docs"
+path = "docs/features/command-line"
+
+[[checks]]
+id = "adr-links"
+kind = "links"
+domain = "docs"
+path = "docs/architecture"
+
+[[checks]]
+id = "tasks-exist"
+kind = "tasks"
+domain = "docs"
+path = "docs/features/command-line/tasks.md"
+
+[[checks]]
+id = "skill"
+kind = "file"
+domain = "docs"
+path = "crates/evo-cli/SKILL.md"
+contains = "evo run"
+
+[[checks]]
+id = "scope"
+kind = "git"
+max_changed_files = 55

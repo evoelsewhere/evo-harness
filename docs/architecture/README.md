@@ -77,8 +77,11 @@ Quality goals, in priority order when they conflict:
    the engine or the desktop.
 
 Constraints: Rust (toolchain pinned in `rust-toolchain.toml`, MSRV 1.89),
-Tauri 2, React 19 + TypeScript, bun for the desktop's JavaScript. There is no
-CLI or TUI front end ([ADR 0001](decisions/0001-desktop-app-is-the-only-front-end.md)).
+Tauri 2, React 19 + TypeScript, bun for the desktop's JavaScript. The
+desktop app is the main front end
+([ADR 0001](decisions/0001-desktop-app-is-the-only-front-end.md)); `evo` is a thin
+command line client of the engine
+([ADR 0031](decisions/0031-a-thin-command-line-client-of-the-engine.md)).
 
 ## 4. Process view
 
@@ -307,6 +310,7 @@ CLI or TUI front end ([ADR 0001](decisions/0001-desktop-app-is-the-only-front-en
 | `evo-office` | Office documents: the native preview renderer (DOCX/PPTX/XLSX → script-free HTML, package preflight, cache, inspection; [ADR 0009](decisions/0009-native-office-preview-renderer.md)), document versions, and the optional pinned LibreOffice runtime (verified install, headless Office to PDF conversion) |
 | `evo-worktrees` | Managed Git worktrees for subagents and nested sessions |
 | `evo-engine` | Composes everything into the headless application and its RPC server; embeds QuickJS (`rquickjs`, no standard modules) for the code tool `run_code` ([ADR 0025](decisions/0025-model-written-code-runs-in-an-embedded-interpreter.md)) |
+| `evo-cli` | `evo`, the command line client: starts itself again as the engine and talks to it over the protocol; no tools, prompts or permission rules of its own ([ADR 0031](decisions/0031-a-thin-command-line-client-of-the-engine.md)) |
 | `evo-bridge-host` | Native messaging host for Evo Webbridge: frames between the browser's stdio and the shell's pipe; depends on no other Evo crate |
 
 **Dependency rules**
@@ -436,7 +440,8 @@ sequenceDiagram
 | `~/.evo/agent/transcripts/<chat id>.db` (SQLite, WAL) | one chat's transcript: evo-harness's `sessions` row and progress frames | written only by that chat's engine; the shell reads, forks and removes them (`evo_store::transcripts`, [ADR 0007](decisions/0007-one-transcript-file-per-chat.md)) |
 | `~/.evo/agent/auth.json` | credentials (owner-only on Unix) | engine |
 | `~/.evo/agent/settings.json`, `models.json`, `trust.json` | defaults, user model catalog, project trust | engine |
-| `~/.evo/agent/mcp.json`, `mcp-auth.json` | connectors and their OAuth tokens | shell |
+| `~/.evo/agent/evo-cli.json` | the colours of the command line client | `evo` |
+| `~/.evo/agent/mcp.json`, `mcp-auth.json` | connectors and their OAuth tokens | shell; `evo` |
 | OS keychain service `evo.plugins`, account `builtin:microsoft365`, and its sealed file in `~/.evo/agent/builtin/` | the Microsoft 365 sign-in (renewal token, sealed); `app_settings` key `microsoft365` holds only the account's name, email, tenant, granted permissions and state | shell only, through `evo-customize` (`microsoft365`, [ADR 0030](decisions/0030-built-in-connectors-run-in-the-shell.md)) |
 | `~/.evo/agent/webbridge/{sites.json,profiles.json}`, the host manifest `dev.evo.webbridge.json` and its per-user browser registration | Evo Webbridge site permissions (Allow / Block; others Ask), known browser profiles; where Chrome and Edge find the host | shell (`webbridge/`) |
 | `~/.evo/agent/{skills,plugins,lsp,memory}`, `projects/<folder>/memory` | personal skills, plugins, language servers, memory | engine / shell |

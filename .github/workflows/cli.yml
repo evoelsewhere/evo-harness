@@ -1,0 +1,38 @@
+# `evo`, the command line client, on the systems it is meant for. Windows is
+# where it is developed; Linux and macOS are only tested here.
+name: Command line
+
+on:
+  push:
+    paths: ["crates/evo-cli/**", ".github/workflows/cli.yml"]
+  pull_request:
+    paths: ["crates/**", "Cargo.lock", ".github/workflows/cli.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: cli-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: evo (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions-rust-lang/setup-rust-toolchain@v1
+        with:
+          components: clippy
+          rustflags: ""
+      - run: cargo clippy -p evo-cli --all-targets --locked --no-deps -- -D warnings
+      # The tests start both.
+      - run: cargo build --locked -p evo-engine
+      - run: cargo build --locked -p evo-mcp --example echo_server
+      - run: cargo test --locked -p evo-cli --no-fail-fast
