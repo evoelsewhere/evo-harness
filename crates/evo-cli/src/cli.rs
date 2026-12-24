@@ -134,6 +134,12 @@ pub enum Command {
         #[arg(long, value_name = "FILE")]
         image: Vec<PathBuf>,
     },
+    /// Be the agent of an editor or another app, over the Agent Client Protocol
+    Acp {
+        /// Sign in to a provider instead, in this terminal
+        #[arg(long)]
+        login: bool,
+    },
     /// Sessions started from the command line
     Sessions {
         #[command(subcommand)]
@@ -221,7 +227,7 @@ pub enum Command {
     Doctor,
 }
 
-#[derive(Args, Debug)]
+#[derive(Args, Debug, Default)]
 pub struct LoginArgs {
     /// Its id, as `evo providers` lists it. Without one: choose from a list
     // An id of its own: `--provider` is another argument.

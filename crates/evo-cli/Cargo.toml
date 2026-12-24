@@ -15,6 +15,7 @@ name = "evo"
 path = "src/main.rs"
 
 [dependencies]
+agent-client-protocol = { version = "~5.10", features = ["stdio"] }
 base64 = { workspace = true }
 evo-engine = { workspace = true }
 evo-harness = { workspace = true }
@@ -27,8 +28,11 @@ clap = { version = "4", features = ["derive"] }
 crossterm = "0.28"
 serde_json = { workspace = true }
 terminal_size = "0.4"
+tempfile = { workspace = true }
 tokio = { workspace = true }
+tokio-util = { workspace = true }
 unicode-width = "0.2"
+url = "2"
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_Console", "Win32_System_Threading"] }
@@ -36,4 +40,3 @@ windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_
 [dev-dependencies]
 ring = "0.17"
 sha2 = "0.10"
-tempfile = { workspace = true }

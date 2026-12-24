@@ -6,6 +6,7 @@
 //! and permission rules are the engine's; none are kept here
 //! (docs/features/command-line, ADR 0031).
 
+mod acp;
 mod agents;
 mod chat;
 mod cli;
@@ -142,6 +143,10 @@ async fn run(args: cli::Cli) -> Result<u8, Failure> {
     match args.command {
         None | Some(Command::Chat) => chat::chat(&options).await,
         Some(Command::Run { task, image }) => turn::run_task(&options, task, &image).await,
+        Some(Command::Acp { login: true }) => {
+            login::login(&options, cli::LoginArgs::default()).await
+        }
+        Some(Command::Acp { login: false }) => acp::serve(&options).await,
         Some(Command::Sessions { command }) => match command {
             SessionsCommand::List => info::list_sessions(&options).await,
             SessionsCommand::Show { id } => info::show_session(&options, &id).await,

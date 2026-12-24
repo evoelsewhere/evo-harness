@@ -37,6 +37,30 @@ models that take over, in this order, when a model's usage is used up.
 `evo run --worktree "…"` works in a Git worktree of its own; `evo worktrees`
 reviews, applies or discards what it changed.
 
+## In an editor
+
+`evo acp` is an agent for editors and apps that know the
+[Agent Client Protocol](https://agentclientprotocol.com). The editor starts it;
+you only name it in its settings. It asks before edits and commands until you
+pick another mode in the editor. Connect a provider first, with `evo login`.
+
+Zed, in `settings.json`:
+
+```json
+{ "agent_servers": { "Evo": { "type": "custom", "command": "evo", "args": ["acp"] } } }
+```
+
+JetBrains IDEs, in `~/.jetbrains/acp.json`:
+
+```json
+{ "agent_servers": { "Evo": { "command": "evo", "args": ["acp"] } } }
+```
+
+Other clients (Neovim and VS Code have them as extensions) want the same: the
+command `evo` with the argument `acp`. Give the full path when `evo` is not on
+the editor's `PATH`. `--model`, `--thinking`, `--approval`, `--fallback` and
+`--no-mcp` after `acp` hold for every session.
+
 ## Tests
 
 ```powershell

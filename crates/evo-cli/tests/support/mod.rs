@@ -174,6 +174,17 @@ fn answer(mut stream: TcpStream, requests: &Mutex<Vec<Value>>) {
     hang_up(stream);
 }
 
+/// The example server of `evo-mcp`.
+pub fn echo_server() -> String {
+    let name = format!("echo_server{}", std::env::consts::EXE_SUFFIX);
+    let path = PathBuf::from(env!("CARGO_BIN_EXE_evo"))
+        .with_file_name("examples")
+        .join(name);
+    let build = "run `cargo build -p evo-mcp --example echo_server` first";
+    assert!(path.exists(), "{build}");
+    path.to_str().unwrap().to_string()
+}
+
 impl World {
     /// An agent folder whose only provider is the scripted model.
     pub fn new() -> Self {

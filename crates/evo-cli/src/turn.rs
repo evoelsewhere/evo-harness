@@ -887,7 +887,7 @@ async fn do_task(
     show: Show,
 ) -> Result<(Turn, Option<String>), Failure> {
     let (options, session, id) = engine::pick_session(options).await?;
-    let mut engine = Engine::start_with_connectors(&options, &session).await?;
+    let mut engine = Engine::start_with_connectors(&options, &session, Vec::new()).await?;
     if engine.has_no_model() {
         engine.stop().await;
         return Err(Failure::Failed(format!(

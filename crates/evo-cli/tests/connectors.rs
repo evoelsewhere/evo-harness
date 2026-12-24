@@ -6,22 +6,11 @@ mod support;
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
-use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use serde_json::{json, Value};
-use support::{Live, World};
-
-fn echo_server() -> String {
-    let name = format!("echo_server{}", std::env::consts::EXE_SUFFIX);
-    let path = PathBuf::from(env!("CARGO_BIN_EXE_evo"))
-        .with_file_name("examples")
-        .join(name);
-    let build = "run `cargo build -p evo-mcp --example echo_server` first";
-    assert!(path.exists(), "{build}");
-    path.to_str().unwrap().to_string()
-}
+use support::{echo_server, Live, World};
 
 fn with_connectors(servers: Value) -> World {
     let world = World::new();

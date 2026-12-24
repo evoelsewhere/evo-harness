@@ -1,0 +1,609 @@
+//! A session of the client: its engine, and the turns it runs. One task owns
+//! both, so a turn never holds up another session or a stop.
+
+use std::collections::{HashMap, VecDeque};
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use agent_client_protocol::v1::schema::{
+    ConfigOptionUpdate, ContentBlock, ContentChunk, CurrentModeUpdate, RequestPermissionOutcome,
+    SessionConfigOption, SessionConfigOptionCategory, SessionConfigSelectOption, SessionId,
+    SessionMode, SessionModeState, SessionNotification, SessionUpdate, StopReason, TextContent,
+    ToolCallUpdate, ToolCallUpdateFields,
+};
+use agent_client_protocol::v1::ConnectionTo;
+use agent_client_protocol::Client;
+use clap::ValueEnum;
+use serde_json::{json, Map, Value};
+use tokio::sync::{mpsc, oneshot};
+use tokio_util::sync::CancellationToken;
+
+use super::content::Prompt;
+use super::permission;
+use super::translate::Translator;
+use crate::agents::MAX_WAKES;
+use crate::cli::Approval;
+use crate::connectors::{self, Call, Tool};
+use crate::engine::{self, Engine};
+use crate::{dialog, fallback, images, text, ui};
+
+/// Reports of several agents that end together are read in one turn.
+const QUIET: Duration = Duration::from_secs(2);
+
+/// What the client wants of a session.
+pub enum Ask {
+    Prompt(
+        Prompt,
+        CancellationToken,
+        oneshot::Sender<Result<StopReason, String>>,
+    ),
+    SetOption {
+        id: String,
+        value: String,
+        done: oneshot::Sender<Result<Vec<SessionConfigOption>, String>>,
+    },
+    Close(oneshot::Sender<()>),
+}
+
+/// A question the client has not answered yet, by its `requestId`.
+enum Open {
+    Engine(Value),
+    Connector(Tool, Map<String, Value>),
+}
+
+type Outcome = Option<RequestPermissionOutcome>;
+/// The `requestId` of a question, and what the client said.
+type Answer = (String, Outcome);
+
+enum Event {
+    Stop,
+    Ask(Option<Ask>),
+    Answer(String, Outcome),
+    Message(Value),
+}
+
+pub struct Worker {
+    engine: Engine,
+    client: ConnectionTo<Client>,
+    id: SessionId,
+    translator: Translator,
+    asks: mpsc::UnboundedReceiver<Ask>,
+    open: HashMap<String, Open>,
+    answers: (
+        mpsc::UnboundedSender<Answer>,
+        mpsc::UnboundedReceiver<Answer>,
+    ),
+    prompts: VecDeque<Ask>,
+    /// The turn is being stopped.
+    stopping: bool,
+    /// The turn was ended so that a backup model takes over.
+    gave_up: bool,
+    closing: bool,
+    closed: Vec<oneshot::Sender<()>>,
+}
+
+impl Worker {
+    pub fn new(
+        engine: Engine,
+        client: ConnectionTo<Client>,
+        id: SessionId,
+        cwd: PathBuf,
+        asks: mpsc::UnboundedReceiver<Ask>,
+    ) -> Self {
+        Self {
+            engine,
+            client,
+            id,
+            translator: Translator::new(cwd, old_text),
+            asks,
+            open: HashMap::new(),
+            answers: mpsc::unbounded_channel(),
+            prompts: VecDeque::new(),
+            stopping: false,
+            gave_up: false,
+            closing: false,
+            closed: Vec::new(),
+        }
+    }
+
+    /// Until the client closes the session, or its engine ends.
+    pub async fn run(mut self) {
+        let never = CancellationToken::new();
+        while !self.closing {
+            if let Some(Ask::Prompt(prompt, stop, done)) = self.prompts.pop_front() {
+                let ended = self.prompt(prompt, &stop).await;
+                let _ = done.send(if stop.is_cancelled() {
+                    Ok(StopReason::Cancelled)
+                } else {
+                    ended
+                });
+                self.stopping = false;
+                continue;
+            }
+            let done = match self.next(&never).await {
+                Ok(event) => self.take(event).await.map(|_| ()),
+                Err(error) => Err(error),
+            };
+            if let Err(error) = done {
+                ui::warn(&format!("a session ended: {error}"));
+                break;
+            }
+        }
+        let connectors = self.engine.connectors.take();
+        tokio::join!(self.engine.stop(), async {
+            if let Some(connectors) = connectors {
+                connectors.stop().await;
+            }
+        });
+        for closed in self.closed {
+            let _ = closed.send(());
+        }
+    }
+
+    // ── events ───────────────────────────────────────────────────────────────
+
+    /// What happens next. Can be dropped while it waits.
+    async fn next(&mut self, stop: &CancellationToken) -> Result<Event, String> {
+        tokio::select! {
+            // A stop before an answer that is there at the same time.
+            biased;
+            () = stop.cancelled(), if !self.stopping => Ok(Event::Stop),
+            ask = self.asks.recv(), if !self.closing => Ok(Event::Ask(ask)),
+            Some((id, outcome)) = self.answers.1.recv() => Ok(Event::Answer(id, outcome)),
+            message = self.engine.next() => message.map(Event::Message),
+        }
+    }
+
+    /// Act on `event`; gives back what tells of the turn itself.
+    async fn take(&mut self, event: Event) -> Result<Option<Value>, String> {
+        match event {
+            Event::Stop => self.stop_turn().await?,
+            Event::Ask(None) => {
+                self.closing = true;
+                self.stop_turn().await?;
+            }
+            Event::Ask(Some(Ask::Close(done))) => {
+                self.closed.push(done);
+                self.closing = true;
+                self.stop_turn().await?;
+            }
+            Event::Ask(Some(Ask::SetOption { id, value, done })) => {
+                let _ = done.send(self.set_option(&id, &value).await);
+            }
+            Event::Ask(Some(prompt)) => self.prompts.push_back(prompt),
+            Event::Answer(id, outcome) => self.answered(&id, outcome.as_ref()).await?,
+            Event::Message(message) => return self.handle(message).await,
+        }
+        Ok(None)
+    }
+
+    async fn stop_turn(&mut self) -> Result<(), String> {
+        if std::mem::replace(&mut self.stopping, true) {
+            return Ok(());
+        }
+        let open: Vec<String> = self.open.keys().cloned().collect();
+        for id in open {
+            self.answered(&id, None).await?;
+        }
+        self.engine
+            .send(json!({ "type": "abort" }))
+            .await
+            .map(|_| ())
+    }
+
+    async fn handle(&mut self, message: Value) -> Result<Option<Value>, String> {
+        self.engine.agents.observe(&message);
+        for update in self.translator.updates(&message) {
+            self.tell(update);
+        }
+        let request = message["requestId"].as_str().unwrap_or_default();
+        match message["type"].as_str().unwrap_or_default() {
+            "response" | "agent_settled" => return Ok(Some(message)),
+            "retry_scheduled" => {
+                let error = text::plain_error(message["error"].as_str().unwrap_or_default());
+                // The engine would go on for minutes.
+                let enough = fallback::is_used_up(&error)
+                    || fallback::is_limited(&error)
+                        && message["attempt"].as_u64() >= Some(fallback::PATIENCE);
+                if enough
+                    && !self.engine.backups.is_empty()
+                    && !self.stopping
+                    && !std::mem::replace(&mut self.gave_up, true)
+                {
+                    self.engine.send(json!({ "type": "abort" })).await?;
+                }
+            }
+            "ui_dialog_request" => self.question(message).await?,
+            "ui_dialog_closed" => {
+                self.open.remove(request);
+            }
+            "external_tool_request" => self.connector_call(&message).await?,
+            "external_tool_request_closed" => {
+                self.open.remove(request);
+                if let Some(connectors) = &mut self.engine.connectors {
+                    connectors.end(request);
+                }
+            }
+            connectors::RESULT => {
+                if let Some(connectors) = &mut self.engine.connectors {
+                    connectors.end(request);
+                }
+                self.give(request, message["result"].clone()).await?;
+            }
+            _ => {}
+        }
+        Ok(None)
+    }
+
+    fn tell(&self, update: SessionUpdate) {
+        // Fails only when the client is gone, which ends the session anyway.
+        let _ = self
+            .client
+            .send_notification(SessionNotification::new(self.id.clone(), update));
+    }
+
+    // ── questions ────────────────────────────────────────────────────────────
+
+    async fn question(&mut self, message: Value) -> Result<(), String> {
+        let call = message["toolCallId"].as_str().filter(|id| !id.is_empty());
+        if let Some(id) = call {
+            if self.translator.call(Some(id), "", &Value::Null).is_none() {
+                if let Some(start) = self.engine.late_call(id).await {
+                    for update in self.translator.updates(&start) {
+                        self.tell(update);
+                    }
+                }
+            }
+        }
+        let about = call.and_then(|id| self.translator.call(Some(id), "", &Value::Null));
+        let id = message["requestId"].as_str().unwrap_or_default();
+        if self.stopping || !self.ask(id, about, &message) {
+            return self.engine.send(dialog::refuse(&message)).await.map(|_| ());
+        }
+        self.open.insert(id.to_string(), Open::Engine(message));
+        Ok(())
+    }
+
+    /// Put `question` to the person, in a task of its own; `false` when it has
+    /// no choices.
+    fn ask(&self, id: &str, about: Option<ToolCallUpdate>, question: &Value) -> bool {
+        let about = about
+            .unwrap_or_else(|| ToolCallUpdate::new(id.to_string(), ToolCallUpdateFields::new()));
+        let Some(request) = permission::request(&self.id, about, question) else {
+            return false;
+        };
+        let sent = self.client.send_request(request);
+        let (answers, id) = (self.answers.0.clone(), id.to_string());
+        tokio::spawn(async move {
+            let outcome = sent.block_task().await.ok().map(|answer| answer.outcome);
+            let _ = answers.send((id, outcome));
+        });
+        true
+    }
+
+    /// The answer to the open question `id`; one that is closed is ignored.
+    async fn answered(
+        &mut self,
+        id: &str,
+        outcome: Option<&RequestPermissionOutcome>,
+    ) -> Result<(), String> {
+        match self.open.remove(id) {
+            None => Ok(()),
+            Some(Open::Engine(question)) => {
+                if permission::allows(&question, outcome) {
+                    self.started(&question["toolCallId"]);
+                }
+                let reply = permission::reply(&question, outcome);
+                self.engine.send(reply).await.map(|_| ())
+            }
+            Some(Open::Connector(tool, arguments)) => {
+                if self.engine.is_closed(id) {
+                    return Ok(());
+                }
+                self.waiting(id, false).await?;
+                let question = tool.question(id, &arguments);
+                match permission::choice(&question, outcome) {
+                    Some(0) => {}
+                    Some(1) => {
+                        let connectors = self.engine.connectors.as_ref();
+                        if let Some(Err(error)) = connectors.map(|all| all.always_allow(&tool)) {
+                            ui::warn(&format!("not saved: {error}"));
+                        }
+                    }
+                    _ => {
+                        let result = connectors::failed("The user declined this tool call.");
+                        return self.give(id, result).await;
+                    }
+                }
+                self.run_connector(id, &tool, arguments);
+                Ok(())
+            }
+        }
+    }
+
+    /// The person allowed the call: it runs from now on.
+    fn started(&mut self, call: &Value) {
+        let started = json!({ "type": "tool_execution_update", "toolCallId": call });
+        for update in self.translator.updates(&started) {
+            self.tell(update);
+        }
+    }
+
+    // ── connectors ───────────────────────────────────────────────────────────
+
+    async fn connector_call(&mut self, message: &Value) -> Result<(), String> {
+        let id = message["requestId"].as_str().unwrap_or_default();
+        let name = message["toolName"].as_str().unwrap_or_default();
+        let call = match &self.engine.connectors {
+            Some(connectors) => connectors.call(name, &message["arguments"]),
+            None => Call::Answer(connectors::failed(&format!("{name} is not available."))),
+        };
+        let (tool, arguments) = match call {
+            Call::Answer(result) => return self.give(id, result).await,
+            Call::Run(tool, arguments) => (tool, arguments),
+        };
+        if self.stopping {
+            return self.give(id, connectors::failed("Stopped.")).await;
+        }
+        if self.engine.is_closed(id) {
+            return Ok(());
+        }
+        let about = self.translator.call(None, name, &message["arguments"]);
+        if tool.asks() && self.engine.approval != Approval::Auto {
+            // The engine's time limit rests while the person decides.
+            self.waiting(id, true).await?;
+            self.ask(id, about, &tool.question(id, &arguments));
+            self.open
+                .insert(id.to_string(), Open::Connector(tool, arguments));
+            return Ok(());
+        }
+        if let Some(about) = about {
+            self.started(&json!(about.tool_call_id));
+        }
+        self.run_connector(id, &tool, arguments);
+        Ok(())
+    }
+
+    fn run_connector(&mut self, id: &str, tool: &Tool, arguments: Map<String, Value>) {
+        if let Some(connectors) = &mut self.engine.connectors {
+            connectors.run(id, tool, arguments);
+        }
+    }
+
+    async fn waiting(&mut self, id: &str, waiting: bool) -> Result<(), String> {
+        let command =
+            json!({ "type": "external_tool_waiting", "requestId": id, "waiting": waiting });
+        self.engine.send(command).await.map(|_| ())
+    }
+
+    async fn give(&mut self, id: &str, result: Value) -> Result<(), String> {
+        let reply = json!({ "type": "external_tool_response", "requestId": id, "result": result });
+        self.engine.send(reply).await.map(|_| ())
+    }
+
+    // ── turns ────────────────────────────────────────────────────────────────
+
+    /// A message of the person's, and what the agents it started report.
+    async fn prompt(
+        &mut self,
+        prompt: Prompt,
+        stop: &CancellationToken,
+    ) -> Result<StopReason, String> {
+        self.gave_up = false;
+        let command = images::prompt_with(&mut self.engine, &prompt.message, prompt.images).await?;
+        let mut done = self.finish(command, stop).await?;
+        for _ in 0..MAX_WAKES {
+            if !done || !self.reports(stop).await? {
+                break;
+            }
+            let Some(wake) = self.engine.agents.take_wake() else {
+                break;
+            };
+            done = self.finish(wake, stop).await?;
+        }
+        // Past the limit agents still finish their work.
+        while done && !self.stopping && self.engine.agents.at_work() > 0 {
+            let event = self.next(stop).await?;
+            self.take(event).await?;
+        }
+        Ok(if done && !self.stopping {
+            StopReason::EndTurn
+        } else {
+            StopReason::Cancelled
+        })
+    }
+
+    /// Run a turn to its end, on the next model whenever one's usage is used
+    /// up; whether it completed or was stopped.
+    async fn finish(&mut self, command: Value, stop: &CancellationToken) -> Result<bool, String> {
+        let mut command = command;
+        loop {
+            let ended = self.turn(command, stop).await?;
+            if self.stopping {
+                return Ok(false);
+            }
+            let error = text::plain_error(ended["error"].as_str().unwrap_or_default());
+            let gave_up = std::mem::take(&mut self.gave_up);
+            match ended["outcome"].as_str() {
+                Some("completed") => return Ok(true),
+                Some("aborted") if !gave_up => return Ok(false),
+                _ => {}
+            }
+            let limited = gave_up || fallback::is_limited(&error);
+            let next = match limited {
+                true => fallback::switch(&mut self.engine).await?,
+                false => None,
+            };
+            let Some((from, to)) = next else {
+                return Err(if error.is_empty() {
+                    "the turn failed".to_string()
+                } else if limited {
+                    format!("{error} Choose another model to go on.")
+                } else {
+                    error
+                });
+            };
+            self.tell(SessionUpdate::AgentThoughtChunk(ContentChunk::new(
+                ContentBlock::Text(TextContent::new(format!(
+                    "{from} is out of usage. {to} takes over.\n"
+                ))),
+            )));
+            self.tell_options().await?;
+            command = json!({ "type": "prompt", "message": fallback::TAKE_OVER });
+        }
+    }
+
+    /// One turn of the engine; its `agent_settled`.
+    async fn turn(&mut self, command: Value, stop: &CancellationToken) -> Result<Value, String> {
+        if stop.is_cancelled() {
+            self.stopping = true;
+            return Ok(Value::Null);
+        }
+        let id = self.engine.send(command).await?;
+        loop {
+            let event = self.next(stop).await?;
+            let Some(message) = self.take(event).await? else {
+                continue;
+            };
+            if message["type"] == "agent_settled" {
+                self.engine.agents.turn_ended();
+                return Ok(message);
+            }
+            if message["id"] == id.as_str() {
+                engine::answer(message)?;
+            }
+        }
+    }
+
+    /// Wait until no agent works in the background; whether reports wait to
+    /// be read.
+    async fn reports(&mut self, stop: &CancellationToken) -> Result<bool, String> {
+        while self.engine.agents.any_background() && !self.stopping {
+            match tokio::time::timeout(QUIET, self.next(stop)).await {
+                Ok(event) => {
+                    self.take(event?).await?;
+                }
+                Err(_) if self.engine.agents.reports() > 0 => return Ok(true),
+                Err(_) if self.engine.agents.at_work() == 0 => return Ok(false),
+                Err(_) => {}
+            }
+        }
+        Ok(false)
+    }
+
+    // ── options ──────────────────────────────────────────────────────────────
+
+    async fn set_option(
+        &mut self,
+        id: &str,
+        value: &str,
+    ) -> Result<Vec<SessionConfigOption>, String> {
+        match id {
+            "mode" => {
+                let mode = <Approval as ValueEnum>::from_str(value, false)
+                    .map_err(|_| format!("no mode {value:?}"))?;
+                self.engine
+                    .request(json!({ "type": "set_approval_mode", "mode": mode.as_str() }))
+                    .await?;
+                self.engine.approval = mode;
+                self.tell(SessionUpdate::CurrentModeUpdate(CurrentModeUpdate::new(
+                    mode.as_str(),
+                )));
+            }
+            "model" => {
+                self.engine.request_for_model("set_model", value).await?;
+            }
+            "thinking" => {
+                self.engine
+                    .request(json!({ "type": "set_thinking_level", "level": value }))
+                    .await?;
+            }
+            _ => return Err(format!("no option {id:?}")),
+        }
+        self.tell_options().await
+    }
+
+    async fn tell_options(&mut self) -> Result<Vec<SessionConfigOption>, String> {
+        let options = options(&mut self.engine).await?;
+        self.tell(SessionUpdate::ConfigOptionUpdate(ConfigOptionUpdate::new(
+            options.clone(),
+        )));
+        Ok(options)
+    }
+}
+
+const MODES: [(Approval, &str, &str); 3] = [
+    (Approval::Ask, "Ask", "Asks before edits and commands"),
+    (
+        Approval::AutoEdits,
+        "Auto edits",
+        "Edits files, asks before commands",
+    ),
+    (Approval::Auto, "Auto", "Asks nothing"),
+];
+
+/// The modes, for clients that do not know the options yet.
+pub fn modes(current: Approval) -> SessionModeState {
+    let modes = MODES
+        .iter()
+        .map(|(mode, name, about)| {
+            SessionMode::new(mode.as_str(), *name).description(about.to_string())
+        })
+        .collect();
+    SessionModeState::new(current.as_str(), modes)
+}
+
+/// What the person can change, with its value now.
+pub async fn options(engine: &mut Engine) -> Result<Vec<SessionConfigOption>, String> {
+    let state = engine.request(json!({ "type": "get_state" })).await?;
+    let models = engine
+        .request(json!({ "type": "get_available_models" }))
+        .await?;
+    let levels = engine
+        .request(json!({ "type": "get_available_thinking_levels" }))
+        .await?;
+    let word = |value: &Value| text::clean(value.as_str().unwrap_or_default());
+    let modes = MODES
+        .iter()
+        .map(|(mode, name, about)| {
+            SessionConfigSelectOption::new(mode.as_str(), *name).description(about.to_string())
+        })
+        .collect::<Vec<_>>();
+    let mut all =
+        vec![
+            SessionConfigOption::select("mode", "Approval", engine.approval.as_str(), modes)
+                .category(SessionConfigOptionCategory::Mode),
+        ];
+    let model = |row: &Value, id: &str| format!("{}/{}", word(&row["provider"]), word(&row[id]));
+    let rows = models["models"].as_array().into_iter().flatten();
+    let rows: Vec<_> = rows
+        .map(|row| {
+            let id = model(row, "id");
+            SessionConfigSelectOption::new(id.clone(), id)
+        })
+        .collect();
+    all.push(
+        SessionConfigOption::select("model", "Model", model(&state, "modelId"), rows)
+            .category(SessionConfigOptionCategory::Model),
+    );
+    let levels: Vec<_> = levels["levels"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|level| SessionConfigSelectOption::new(word(level), word(level)))
+        .collect();
+    let level = word(&state["thinkingLevel"]);
+    if levels.len() > 1 && !level.is_empty() {
+        all.push(
+            SessionConfigOption::select("thinking", "Thinking", level, levels)
+                .category(SessionConfigOptionCategory::ThoughtLevel),
+        );
+    }
+    Ok(all)
+}
+
+/// The text a `write` replaces.
+fn old_text(path: &Path) -> Option<String> {
+    let bytes = std::fs::read(path).ok()?;
+    Some(String::from_utf8_lossy(&bytes).into_owned())
+}

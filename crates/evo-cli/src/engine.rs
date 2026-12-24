@@ -6,6 +6,7 @@ use std::process::Stdio;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use evo_mcp::AppServer;
 use serde_json::{json, Value};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::process::{Child, ChildStdin, Command};
@@ -322,17 +323,23 @@ impl Engine {
         }
     }
 
-    /// Start with the person's connectors, for a session that works (FR-19).
+    /// Start with the person's connectors, for a session that works (FR-19),
+    /// and with `servers` for this session only.
     pub async fn start_with_connectors(
         options: &Options,
         session: &Session,
+        servers: Vec<AppServer>,
     ) -> Result<Engine, Failure> {
-        if options.no_mcp {
+        if options.no_mcp && servers.is_empty() {
             return Engine::start(options, session, &[]).await;
         }
         let agent_dir = agent_dir()?;
         // They connect while the engine starts.
-        let mut connectors = Connectors::start(&agent_dir, work_dir(options)?).await;
+        let mut connectors =
+            Connectors::start(&agent_dir, work_dir(options)?, !options.no_mcp).await;
+        if let Err(error) = connectors.add(servers) {
+            ui::warn(&format!("the client's connectors are left out: {error}"));
+        }
         let mut engine = match Engine::start(options, session, &[]).await {
             Ok(engine) => engine,
             Err(failure) => {

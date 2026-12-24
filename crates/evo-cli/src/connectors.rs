@@ -8,7 +8,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use evo_mcp::{Permission, Pool};
+use evo_mcp::{AppServer, Permission, Pool};
 use serde_json::{json, Map, Value};
 use tokio::sync::{mpsc, watch};
 use tokio::task::AbortHandle;
@@ -31,6 +31,8 @@ const MAX_RESULT_BYTES: usize = 900_000;
 
 pub struct Connectors {
     pool: Pool,
+    /// Those of this session only.
+    added: Option<Added>,
     changes: watch::Receiver<u64>,
     folder: PathBuf,
     /// Weak: the engine's end shows as the end of its messages.
@@ -38,9 +40,19 @@ pub struct Connectors {
     running: HashMap<String, AbortHandle>,
 }
 
-/// One tool, as [`Pool::chat_tools`] gives it.
+/// Servers a client sent for one session. Their pool has a file of its own,
+/// because it writes their tools and permissions down.
+struct Added {
+    pool: Pool,
+    connecting: tokio::task::JoinHandle<()>,
+    /// Goes with the session.
+    _dir: tempfile::TempDir,
+}
+
+/// One tool, as [`Pool::chat_tools`] gives it, and whether it is of an added
+/// server.
 #[derive(Clone, Debug)]
-pub struct Tool(Value);
+pub struct Tool(Value, bool);
 
 /// What to do with a call of the agent's.
 pub enum Call {
@@ -102,11 +114,16 @@ impl Tool {
     /// The question before a call, as the engine's own look.
     pub fn question(&self, request_id: &str, arguments: &Map<String, Value>) -> Value {
         let (server, tool) = self.label();
+        let always = if self.1 {
+            "Always allow in this session"
+        } else {
+            "Always allow (also in the app)"
+        };
         let shown = serde_json::to_string_pretty(arguments).unwrap_or_default();
         json!({ "requestId": request_id, "ui": {
             "title": format!("Allow {server} to run {tool}?"),
             "description": text::short_lines(&shown, PREVIEW_CHARS),
-            "options": [{ "title": "Allow once" }, { "title": "Always allow (also in the app)" },
+            "options": [{ "title": "Allow once" }, { "title": always },
                 { "title": "Deny" }],
         }})
     }
@@ -148,21 +165,41 @@ async fn settled(pool: &Pool, changes: &mut watch::Receiver<u64>) {
 }
 
 impl Connectors {
-    /// Start connecting the servers for a session in `folder`.
-    pub async fn start(agent_dir: &Path, folder: PathBuf) -> Self {
+    /// Start connecting the servers for a session in `folder`; `own`: the
+    /// person's and the project's.
+    pub async fn start(agent_dir: &Path, folder: PathBuf, own: bool) -> Self {
         let (pool, changes) = pool(agent_dir);
-        for done in [pool.start(), pool.open_project(&folder).await] {
-            if let Err(error) = done {
-                ui::warn(&format!("connectors: {}", text::short(&error, 300)));
+        if own {
+            for done in [pool.start(), pool.open_project(&folder).await] {
+                if let Err(error) = done {
+                    ui::warn(&format!("connectors: {}", text::short(&error, 300)));
+                }
             }
         }
         Connectors {
             pool,
+            added: None,
             changes,
             folder,
             results: None,
             running: HashMap::new(),
         }
+    }
+
+    /// Connect `servers` too, for this session.
+    pub fn add(&mut self, servers: Vec<AppServer>) -> Result<(), String> {
+        if servers.is_empty() {
+            return Ok(());
+        }
+        let dir = tempfile::tempdir().map_err(|error| error.to_string())?;
+        let pool = Pool::new(dir.path().join("mcp.json"), std::env::home_dir(), || {});
+        let connects = pool.clone();
+        self.added = Some(Added {
+            pool,
+            connecting: tokio::spawn(async move { connects.set_app_servers(servers).await }),
+            _dir: dir,
+        });
+        Ok(())
     }
 
     /// Where the results of calls go: among the engine's messages.
@@ -181,10 +218,16 @@ impl Connectors {
             say!("{}", ui::paint(ui::Style::Dim, &format!("{mark}{note}")));
             settled.await;
         }
-        let snapshot = self.pool.snapshot();
-        for server in snapshot["servers"].as_array().into_iter().flatten() {
-            if let Some(problem) = problem(server) {
-                ui::warn(&problem);
+        let mut snapshots = vec![self.pool.snapshot()];
+        if let Some(added) = &mut self.added {
+            let _ = tokio::time::timeout(SETTLE_WITHIN, &mut added.connecting).await;
+            snapshots.push(added.pool.snapshot());
+        }
+        for snapshot in &snapshots {
+            for server in snapshot["servers"].as_array().into_iter().flatten() {
+                if let Some(problem) = problem(server) {
+                    ui::warn(&problem);
+                }
             }
         }
         let project = self.pool.project_state(&self.folder);
@@ -215,8 +258,15 @@ impl Connectors {
     }
 
     fn tools(&self) -> Vec<Tool> {
-        let tools = self.pool.chat_tools(Some(&self.folder));
-        tools.into_iter().map(Tool).collect()
+        let own = self.pool.chat_tools(Some(&self.folder));
+        let mut tools: Vec<Tool> = own.into_iter().map(|tool| Tool(tool, false)).collect();
+        for tool in self.added.iter().flat_map(|a| a.pool.chat_tools(None)) {
+            // The person's own of the same name stays.
+            if tools.iter().all(|own| own.0["name"] != tool["name"]) {
+                tools.push(Tool(tool, true));
+            }
+        }
+        tools
     }
 
     /// The tools for `configure_external_tools`. `exposures`: with code mode
@@ -251,16 +301,24 @@ impl Connectors {
         }
     }
 
+    fn pool_of(&self, tool: &Tool) -> &Pool {
+        match &self.added {
+            Some(added) if tool.1 => &added.pool,
+            _ => &self.pool,
+        }
+    }
+
     /// Save that `tool` runs without asking.
     pub fn always_allow(&self, tool: &Tool) -> Result<(), String> {
         let (server, name) = (tool.text("server"), tool.text("tool"));
-        self.pool.set_permission(server, name, Permission::Allow)
+        self.pool_of(tool)
+            .set_permission(server, name, Permission::Allow)
     }
 
     /// Run `tool` for the engine's request. Its result comes as a [`RESULT`]
     /// message, so the engine's other messages go on meanwhile.
     pub fn run(&mut self, request_id: &str, tool: &Tool, arguments: Map<String, Value>) {
-        let (pool, folder) = (self.pool.clone(), self.folder.clone());
+        let (pool, folder) = (self.pool_of(tool).clone(), self.folder.clone());
         let (id, name) = (request_id.to_string(), tool.name().to_string());
         let results = self.results.clone();
         let call = tokio::spawn(async move {
@@ -288,7 +346,15 @@ impl Connectors {
         for (_, call) in self.running.drain() {
             call.abort();
         }
-        let _ = tokio::time::timeout(Duration::from_secs(5), self.pool.shutdown()).await;
+        let _ = tokio::time::timeout(Duration::from_secs(5), async {
+            tokio::join!(self.pool.shutdown(), async {
+                if let Some(added) = &self.added {
+                    added.connecting.abort();
+                    added.pool.shutdown().await;
+                }
+            });
+        })
+        .await;
     }
 }
 
@@ -510,6 +576,7 @@ mod tests {
         Tool(
             json!({ "name": name, "description": description, "inputSchema": {"type": "object"},
             "permission": "ask", "server": "s", "tool": name }),
+            false,
         )
     }
 
