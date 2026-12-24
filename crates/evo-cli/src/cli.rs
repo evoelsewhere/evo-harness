@@ -5,6 +5,13 @@ use std::path::PathBuf;
 use clap::builder::styling::{Ansi256Color, Style, Styles};
 use clap::{Args, Parser, Subcommand, ValueEnum};
 
+/// What `evo --version` says: the release it came with, which the release
+/// workflow sets while building, or the engine's own for any other build.
+pub const VERSION: &str = match option_env!("EVO_RELEASE_VERSION") {
+    Some(version) => version,
+    None => evo_engine::VERSION,
+};
+
 /// `--help` in the colours of the chat.
 const STYLES: Styles = {
     let accent = Ansi256Color(75).on_default();
@@ -19,7 +26,7 @@ const STYLES: Styles = {
 #[command(
     styles = STYLES,
     name = "evo",
-    version = evo_engine::VERSION,
+    version = VERSION,
     about = "Use Evo from the command line. Without a command it starts a chat.",
     after_help = "Exit codes: 0 done, 1 failed, 2 wrong usage, 3 done but something was \
                   refused because nobody could be asked, 130 stopped."
@@ -127,6 +134,12 @@ pub enum Command {
         #[arg(long, value_name = "FILE")]
         image: Vec<PathBuf>,
     },
+    /// Be the agent of an editor or another app, over the Agent Client Protocol
+    Acp {
+        /// Sign in to a provider instead, in this terminal
+        #[arg(long)]
+        login: bool,
+    },
     /// Sessions started from the command line
     Sessions {
         #[command(subcommand)]
@@ -214,7 +227,7 @@ pub enum Command {
     Doctor,
 }
 
-#[derive(Args, Debug)]
+#[derive(Args, Debug, Default)]
 pub struct LoginArgs {
     /// Its id, as `evo providers` lists it. Without one: choose from a list
     // An id of its own: `--provider` is another argument.

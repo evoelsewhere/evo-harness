@@ -81,7 +81,9 @@ Tauri 2, React 19 + TypeScript, bun for the desktop's JavaScript. The
 desktop app is the main front end
 ([ADR 0001](decisions/0001-desktop-app-is-the-only-front-end.md)); `evo` is a thin
 command line client of the engine
-([ADR 0031](decisions/0031-a-thin-command-line-client-of-the-engine.md)).
+([ADR 0031](decisions/0031-a-thin-command-line-client-of-the-engine.md)), and lets
+editors use it over ACP
+([ADR 0032](decisions/0032-evo-is-an-acp-agent-in-the-command-line-client.md)).
 
 ## 4. Process view
 

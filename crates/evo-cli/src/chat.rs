@@ -85,7 +85,7 @@ async fn talk(options: &Options) -> Result<u8, Failure> {
     let mut lines = Lines::none();
     loop {
         let (used, session, id) = engine::pick_session(&options).await?;
-        let mut engine = Engine::start_with_connectors(&used, &session).await?;
+        let mut engine = Engine::start_with_connectors(&used, &session, Vec::new()).await?;
         engine.backups = match Backups::chosen(&mut engine, &used).await {
             Ok(backups) => backups,
             Err(failure) => {

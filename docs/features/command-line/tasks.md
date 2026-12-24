@@ -98,6 +98,12 @@ and `proof verify` says Verified.
 - [x] T27 [FR-41] The key page — `crates/evo-cli/src/login.rs`
 - [x] T28 Tests on Linux and macOS — `.github/workflows/cli.yml`
 
+### Phase 10 — In releases
+
+Done when: a manual run of the workflow has an `evo` archive for each system.
+
+- [ ] T29 [FR-42] Package `evo` — `.github/workflows/desktop-packages.yml`, `crates/evo-cli/src/cli.rs`
+
 ## 2. Verification
 
 | Requirement | Test or check | Result |

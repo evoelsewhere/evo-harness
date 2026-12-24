@@ -1,7 +1,7 @@
 schema = "evo-proof/v1"
-id = "evo-cli-fallback"
-goal = "Backup models take over when usage is used up, and a key page for login, on the unchanged engine; everything from before still passes"
-required_domains = ["format", "lint", "test", "login", "agents", "worktrees", "connectors", "parity", "session", "manage", "fallback", "engine-untouched", "docs"]
+id = "evo-acp"
+goal = "`evo acp` is an ACP version 1 agent (docs/features/acp, slice 1) on the engine, which changes only so that a stop at the end of a turn cannot hang it; everything from before still passes"
+required_domains = ["format", "lint", "test", "login", "agents", "worktrees", "connectors", "parity", "session", "manage", "fallback", "engine-untouched", "engine", "acp", "release", "docs"]
 
 [[checks]]
 id = "format"
@@ -85,6 +85,22 @@ domain = "fallback"
 command = "cargo test -p evo-cli --locked --test fallback"
 timeout_secs = 900
 
+# The real `evo acp`, driven by a client over its standard input and output.
+[[checks]]
+id = "acp"
+kind = "command"
+domain = "acp"
+command = "cargo build -p evo-mcp --example echo_server --locked && cargo test -p evo-cli --locked --test acp"
+timeout_secs = 900
+
+# Standard output is the protocol's.
+[[checks]]
+id = "acp-prints-nothing"
+kind = "command"
+domain = "acp"
+command = "git grep --untracked -nE \"(^|[^e])print(ln)?!|text::print|print_json\" -- crates/evo-cli/src/acp && exit 1 || exit 0"
+timeout_secs = 60
+
 # `evo` and `evo-engine` report the same tools and system prompt.
 [[checks]]
 id = "parity"
@@ -93,19 +109,64 @@ domain = "parity"
 command = "cargo build -p evo-engine --locked && cargo test -p evo-cli --locked --test parity"
 timeout_secs = 1500
 
-# No existing file of the engine, the libraries, the app or their tests changes.
+# No existing file of the engine, the libraries, the app's code or their tests
+# changes. A release changes the app's version and the packaging workflow.
 [[checks]]
 id = "engine-untouched"
 kind = "tamper"
 domain = "engine-untouched"
 base = "6fe67cc8"
-paths = ["crates/", "apps/", "examples/", ".github/"]
+paths = ["apps/desktop/src/", "apps/desktop/src-tauri/src/", "examples/", ".github/scripts/", ".github/workflows/ci.yml"]
+
+# The crates, except the one file with the fix for a stop that hung.
+[[checks]]
+id = "crates-untouched"
+kind = "command"
+domain = "engine-untouched"
+command = "git diff --exit-code --stat --diff-filter=MDRT 6fe67cc8 -- crates :!crates/evo-engine/src/modes/prompt.rs"
+timeout_secs = 60
+
+# The full engine tests take nine minutes; these are the ones of runs.
+[[checks]]
+id = "engine-tests"
+kind = "command"
+domain = "engine"
+command = "cargo test -p evo-engine --locked --lib -- modes::prompt modes::tests modes::run_guard_tests rpc::"
+timeout_secs = 2400
+
+[[checks]]
+id = "engine-format"
+kind = "command"
+domain = "engine"
+command = "cargo fmt -p evo-engine -- --check"
+timeout_secs = 1500
+
+# The scripts that write the notes and the update manifest.
+[[checks]]
+id = "release-scripts"
+kind = "command"
+domain = "release"
+command = "python -m unittest discover -s .github/scripts -p test_*.py"
+timeout_secs = 120
+
+[[checks]]
+id = "release-packages"
+kind = "file"
+domain = "release"
+path = ".github/workflows/desktop-packages.yml"
+contains = "cargo build --release --locked -p evo-cli"
 
 [[checks]]
 id = "feature-links"
 kind = "links"
 domain = "docs"
 path = "docs/features/command-line"
+
+[[checks]]
+id = "acp-links"
+kind = "links"
+domain = "docs"
+path = "docs/features/acp"
 
 [[checks]]
 id = "adr-links"
@@ -118,6 +179,12 @@ id = "tasks-exist"
 kind = "tasks"
 domain = "docs"
 path = "docs/features/command-line/tasks.md"
+
+[[checks]]
+id = "acp-tasks-exist"
+kind = "tasks"
+domain = "docs"
+path = "docs/features/acp/tasks.md"
 
 [[checks]]
 id = "skill"

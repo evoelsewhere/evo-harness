@@ -13,6 +13,7 @@ commands (`crates/evo-engine/src/rpc/protocol.rs`) and the app's features on
 | Approvals, questions, taking back "Allow for this chat" | asked; `/approval`, a new session starts without |
 | Models, thinking, speed modes | `/model`, `/thinking`, `/speed`, `evo models` |
 | Backup models when usage is used up (only `evo` has this) | `--fallback`, `evo models --save-fallback` |
+| Editors and other apps, over the Agent Client Protocol (only `evo` has this) | `evo acp` |
 | Pictures | `@shot.png`, `run --image` |
 | Sessions: list, show, resume, copy, delete, go back | `evo sessions`, `--resume`, `--fork`, `/new`, `/resume`, `/rewind` |
 | Checkpoints | `/undo`, `/redo` |

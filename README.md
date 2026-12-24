@@ -242,7 +242,18 @@ Evo Harness and Evo Mates. On Linux, install through the package manager:
 sudo apt install ./Evo*_amd64.deb
 ```
 
-On first launch, connect a model provider in **Settings → Providers**, then
+The release also has `evo`, the same agent in your terminal, as an archive per
+system (`evo-cli_*`). Unpack it, put `evo` in a folder on your `PATH`, and run
+`evo doctor`. It uses the providers you connected in the app; `evo login`
+connects one without it. The app does not update it. On macOS, if the system
+refuses to open it: `xattr -d com.apple.quarantine evo`. See
+[crates/evo-cli](crates/evo-cli/README.md).
+
+Editors and other apps that speak the Agent Client Protocol, such as Zed and
+JetBrains IDEs, can use Evo as their agent with `evo acp`: see
+[In an editor](crates/evo-cli/README.md#in-an-editor).
+
+On first launch of the app, connect a model provider in **Settings → Providers**, then
 open a folder and start a chat, or open Evo Mates and meet your first mate.
 
 ## Run from source

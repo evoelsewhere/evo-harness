@@ -383,7 +383,8 @@ impl<'a> Watch<'a> {
     }
 
     async fn turn(&mut self, engine: &mut Engine, command: Value) -> Result<Turn, String> {
-        let id = engine.send(command).await?;
+        let mut id = engine.send(command.clone()).await?;
+        let mut again = 0;
         self.look.since = Some(Instant::now());
         self.look.in_text = false;
         self.doing("Thinking");
@@ -392,7 +393,13 @@ impl<'a> Watch<'a> {
                 continue;
             };
             if message["type"] == "response" && message["id"] == id.as_str() {
-                engine::answer(message)?;
+                if engine::still_ending(&message) && again < engine::SEND_AGAIN && !self.stopping {
+                    again += 1;
+                    tokio::time::sleep(engine::SEND_PAUSE).await;
+                    id = engine.send(command.clone()).await?;
+                } else {
+                    engine::answer(message)?;
+                }
             } else if message["type"] == "agent_settled" {
                 self.end_line();
                 pane::activity(None);
@@ -887,7 +894,7 @@ async fn do_task(
     show: Show,
 ) -> Result<(Turn, Option<String>), Failure> {
     let (options, session, id) = engine::pick_session(options).await?;
-    let mut engine = Engine::start_with_connectors(&options, &session).await?;
+    let mut engine = Engine::start_with_connectors(&options, &session, Vec::new()).await?;
     if engine.has_no_model() {
         engine.stop().await;
         return Err(Failure::Failed(format!(

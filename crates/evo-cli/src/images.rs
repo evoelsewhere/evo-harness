@@ -33,10 +33,14 @@ fn named(message: &str, folder: &Path) -> Vec<PathBuf> {
         .collect()
 }
 
-/// `path` as the engine takes it: PNG or JPEG of at most `room` bytes.
 fn block(path: &Path, room: usize) -> Result<(Value, usize), String> {
-    let shown = path.display();
+    let shown = path.display().to_string();
     let bytes = std::fs::read(path).map_err(|error| format!("{shown}: {error}"))?;
+    fit(&shown, bytes, room)
+}
+
+/// A picture as the engine takes it: PNG or JPEG of at most `room` bytes.
+fn fit(shown: &str, bytes: Vec<u8>, room: usize) -> Result<(Value, usize), String> {
     let mime = detect_image_mime(&bytes).ok_or_else(|| format!("{shown} is not a picture"))?;
     let (width, height) =
         get_image_dimensions(&bytes).map_err(|error| format!("{shown}: {error}"))?;
@@ -88,28 +92,7 @@ pub async fn prompt(
     if paths.is_empty() {
         return Ok(plain);
     }
-    let state = engine.request(json!({ "type": "get_state" })).await?;
-    let models = engine
-        .request(json!({ "type": "get_available_models" }))
-        .await?;
-    let models = models["models"].as_array().into_iter().flatten();
-    let sees = models
-        .filter(|model| model["id"] == state["modelId"] && model["provider"] == state["provider"])
-        .any(|model| {
-            let input = model["input"].as_array();
-            input.is_some_and(|kinds| kinds.iter().any(|kind| kind == "image"))
-        });
-    let problem = if !sees {
-        let name = text::clean(state["modelId"].as_str().unwrap_or("the model"));
-        Some(format!("{name} cannot see pictures"))
-    } else if paths.len() > MOST {
-        Some(format!("a message can have {MOST} pictures"))
-    } else if message.len() > MAX_TEXT_BYTES {
-        Some("the message is too long to send with pictures".to_string())
-    } else {
-        None
-    };
-    if let Some(problem) = problem {
+    if let Some(problem) = problem(engine, message, paths.len()).await? {
         if !more.is_empty() {
             return Err(problem);
         }
@@ -125,11 +108,71 @@ pub async fn prompt(
         }
         Ok::<_, String>(blocks)
     });
-    let mut blocks = blocks.await.map_err(|error| error.to_string())??;
+    Ok(command(
+        message,
+        blocks.await.map_err(|error| error.to_string())??,
+    ))
+}
+
+/// The `prompt` command for `message` with `pictures` that are not files here.
+pub async fn prompt_with(
+    engine: &mut Engine,
+    message: &str,
+    pictures: Vec<Vec<u8>>,
+) -> Result<Value, String> {
+    if pictures.is_empty() {
+        return Ok(json!({ "type": "prompt", "message": message }));
+    }
+    let count = pictures.len();
+    if let Some(problem) = problem(engine, message, count).await? {
+        return Err(problem);
+    }
+    let blocks = tokio::task::spawn_blocking(move || {
+        pictures
+            .into_iter()
+            .map(|bytes| fit("the picture", bytes, MOST_BYTES / count).map(|(block, _)| block))
+            .collect::<Result<Vec<_>, _>>()
+    });
+    Ok(command(
+        message,
+        blocks.await.map_err(|error| error.to_string())??,
+    ))
+}
+
+fn command(message: &str, mut blocks: Vec<Value>) -> Value {
     if !message.trim().is_empty() {
         blocks.insert(0, json!({ "type": "text", "text": message }));
     }
-    Ok(json!({ "type": "prompt", "contentBlocks": blocks }))
+    json!({ "type": "prompt", "contentBlocks": blocks })
+}
+
+/// Why `count` pictures cannot go with `message` to the model.
+async fn problem(
+    engine: &mut Engine,
+    message: &str,
+    count: usize,
+) -> Result<Option<String>, String> {
+    let state = engine.request(json!({ "type": "get_state" })).await?;
+    let models = engine
+        .request(json!({ "type": "get_available_models" }))
+        .await?;
+    let models = models["models"].as_array().into_iter().flatten();
+    let sees = models
+        .filter(|model| model["id"] == state["modelId"] && model["provider"] == state["provider"])
+        .any(|model| {
+            let input = model["input"].as_array();
+            input.is_some_and(|kinds| kinds.iter().any(|kind| kind == "image"))
+        });
+    Ok(if !sees {
+        let name = text::clean(state["modelId"].as_str().unwrap_or("the model"));
+        Some(format!("{name} cannot see pictures"))
+    } else if count > MOST {
+        Some(format!("a message can have {MOST} pictures"))
+    } else if message.len() > MAX_TEXT_BYTES {
+        Some("the message is too long to send with pictures".to_string())
+    } else {
+        None
+    })
 }
 
 #[cfg(test)]

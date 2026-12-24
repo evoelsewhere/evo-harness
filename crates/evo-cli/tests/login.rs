@@ -157,7 +157,9 @@ fn sign_in_at(url: &str, payload: &str) {
         .unwrap();
     let mut stream = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
     let u = encoding.encode(blob);
-    write!(stream, "GET /?u={u} HTTP/1.1\r\nhost: localhost\r\n\r\n").unwrap();
+    // In one piece, as a browser does: the engine reads the request once.
+    let request = format!("GET /?u={u} HTTP/1.1\r\nhost: localhost\r\n\r\n");
+    stream.write_all(request.as_bytes()).unwrap();
     let _ = stream.read_to_end(&mut Vec::new());
 }
 

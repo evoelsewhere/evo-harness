@@ -1,0 +1,131 @@
+# Evo in other apps (ACP) — Spec
+
+| | |
+| --- | --- |
+| Status | In progress |
+| Updated | 2026-12-24 |
+| Area | `evo-cli` |
+| Plan | [plan.md](plan.md) |
+| Tasks | [tasks.md](tasks.md) |
+
+## 1. Summary
+
+`evo acp` speaks the [Agent Client Protocol](https://agentclientprotocol.com)
+version 1 on standard input and output. An editor or app that knows the
+protocol (Zed, JetBrains, Neovim, VS Code extensions, chat bridges) starts it
+and has Evo as its agent, with the engine's own tools, prompt and rules.
+
+## 2. Scope
+
+### 2.1 Goals
+
+- A person uses Evo in their editor with one line of configuration.
+- The same engine: no tool, prompt or permission rule of its own.
+- Slice 1 (US-1 to US-3) ships by itself; slice 2 (US-4, US-5) follows.
+
+### 2.2 Non-goals
+
+- Evo running other agents over ACP.
+- Containers: no image, and `evo` starts none.
+- Protocol version 2 (a preview) and unstable features.
+- A network transport; the protocol has only standard input and output.
+- The client's file and terminal methods: the engine works on the disk itself,
+  and version 2 removes them.
+
+## 3. User scenarios
+
+### US-1 A task in the editor (P1)
+
+1. Given a provider is connected, when a person sends a message in the editor,
+   then the reply, the thinking and each tool call appear as they happen, and an
+   edit appears as a diff.
+2. When the person stops the reply, then the turn ends as cancelled and the
+   session can go on.
+
+### US-2 The person decides (P1)
+
+1. Given the mode "Ask", when the agent wants to edit or run something, then the
+   editor asks, and nothing happens before the answer.
+2. When the person picks another mode or model in the editor, then the next step
+   uses it.
+
+### US-3 First use (P1)
+
+1. Given no provider is connected, when the editor starts a session, then it is
+   told to sign in, and can open `evo`'s own login in a terminal.
+
+### US-4 Go on later (P2)
+
+1. When a person opens an earlier session, then its messages are shown and the
+   agent remembers them.
+
+### US-5 Install from the registry (P2)
+
+1. When a person picks Evo in their editor's list of agents, then it is
+   installed and works without configuration.
+
+### Edge cases
+
+- The editor closes or crashes: no engine is left running.
+- Two sessions at the same time, in different folders.
+- A second message while a turn runs in the same session.
+- A stop while the editor shows a permission question.
+- A message with a picture, a linked file, or a pasted file of the editor.
+
+## 4. Requirements
+
+### 4.1 Functional
+
+| ID | Requirement | Scenario |
+| --- | --- | --- |
+| FR-1 | `evo acp` answers `initialize` with version 1, its capabilities, and `agentInfo` with the version `evo --version` says | US-1 |
+| FR-2 | `session/new` starts an engine in `cwd`, which must be an absolute path to a folder. Sessions run side by side. The options `--model`, `--thinking`, `--approval`, `--fallback`, `--no-mcp` and the like are the defaults of every session | US-1 |
+| FR-3 | `session/prompt` takes text, linked files, embedded text and pictures. It answers when the turn and the background agents it started are done | US-1.1 |
+| FR-4 | Text, thinking, tool calls with kind, place and result, edits as diffs, and the task list are sent as they happen | US-1.1 |
+| FR-5 | `session/cancel` ends the turn and any open question; the answer is `cancelled`, not an error | US-1.2 |
+| FR-6 | What the engine asks becomes `session/request_permission` with the engine's own choices. No answer, an error or a stop means no | US-2.1 |
+| FR-7 | Approval mode, model and thinking level can be changed during a session. The mode starts as "Ask" | US-2.2 |
+| FR-8 | Without a usable model `session/new` answers that signing in is needed. `evo acp --login` is `evo login`, offered as a terminal sign-in | US-3 |
+| FR-9 | A session has the person's connectors and the servers the client sends (stdio and HTTP). The client's are used for that session only and saved nowhere | US-1 |
+| FR-10 | When a model's usage is used up, a backup model goes on as with `evo run`, and the client is told of the new model | US-1 |
+| FR-11 | `session/load`, `resume`, `list`, `close` and `delete` work on the sessions `evo sessions` lists | US-4 |
+| FR-12 | Skills are offered as slash commands | US-1 |
+
+### 4.2 Non-functional
+
+| ID | Requirement |
+| --- | --- |
+| NFR-1 | Standard output has only protocol messages. Anything else goes to standard error |
+| NFR-2 | No existing crate changes; the desktop app is untouched |
+| NFR-3 | When the client closes the input or ends, every engine and connector ends |
+| NFR-4 | No key or token is in any message |
+
+## 5. Success criteria
+
+- A real editor runs a coding task with a real model: ask, edit as a diff, stop,
+  switch model.
+- `evo tools` and an ACP session report the same tools, except `ask_user` (A2).
+- The registry's own check of agents passes.
+
+## 6. Clarifications
+
+### 6.1 Open
+
+None.
+
+### 6.2 Resolved
+
+- 2026-12-24 — Evo inside other apps, not other agents inside Evo; no
+  containers.
+
+### 6.3 Assumptions
+
+- A1 The client started `evo` for the person, so the servers it sends are
+  trusted like its command line. A project's own `.mcp.json` still needs the
+  person's approval, as in the app.
+- A2 `ask_user` is left out: the agent asks in its reply. Clients seldom have
+  the protocol's forms yet.
+
+## 7. History
+
+- 2026-12-24 — Drafted.
