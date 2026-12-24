@@ -96,7 +96,7 @@ and `proof verify` says Verified.
 
 - [x] T26 [FR-40] Backup models — `crates/evo-cli/src/fallback.rs`, `prefs.rs`, `turn.rs`
 - [x] T27 [FR-41] The key page — `crates/evo-cli/src/login.rs`
-- [ ] T28 Tests on Linux and macOS — `.github/workflows/cli.yml`
+- [x] T28 Tests on Linux and macOS — `.github/workflows/cli.yml`
 
 ## 2. Verification
 
