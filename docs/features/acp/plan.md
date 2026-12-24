@@ -187,3 +187,9 @@ reviewer ran out of time without a result.
 running, and that `session/close` had no time limit; both are fixed. A second
 review (`mimo-v2.6-pro`, through `evo run`) had six findings; none held up
 against the code and the protocol.
+
+2026-12-24, on Linux and Intel macOS: the engine refuses a run or a model change
+in the moment after `agent_settled`, so `evo` sends those again. A stop that came
+while the engine saved the end of a turn hung it, for the app as well; the engine
+now keeps the run going while it aborts (`abort_beside` in
+`crates/evo-engine/src/modes/prompt.rs`).

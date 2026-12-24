@@ -1,7 +1,7 @@
 schema = "evo-proof/v1"
 id = "evo-acp"
-goal = "`evo acp` is an ACP version 1 agent on the unchanged engine (docs/features/acp, slice 1); everything from before still passes"
-required_domains = ["format", "lint", "test", "login", "agents", "worktrees", "connectors", "parity", "session", "manage", "fallback", "engine-untouched", "acp", "release", "docs"]
+goal = "`evo acp` is an ACP version 1 agent (docs/features/acp, slice 1) on the engine, which changes only so that a stop at the end of a turn cannot hang it; everything from before still passes"
+required_domains = ["format", "lint", "test", "login", "agents", "worktrees", "connectors", "parity", "session", "manage", "fallback", "engine-untouched", "engine", "acp", "release", "docs"]
 
 [[checks]]
 id = "format"
@@ -116,7 +116,30 @@ id = "engine-untouched"
 kind = "tamper"
 domain = "engine-untouched"
 base = "6fe67cc8"
-paths = ["crates/", "apps/desktop/src/", "apps/desktop/src-tauri/src/", "examples/", ".github/scripts/", ".github/workflows/ci.yml"]
+paths = ["apps/desktop/src/", "apps/desktop/src-tauri/src/", "examples/", ".github/scripts/", ".github/workflows/ci.yml"]
+
+# The crates, except the one file with the fix for a stop that hung.
+[[checks]]
+id = "crates-untouched"
+kind = "command"
+domain = "engine-untouched"
+command = "git diff --exit-code --stat --diff-filter=MDRT 6fe67cc8 -- crates \":(exclude)crates/evo-engine/src/modes/prompt.rs\""
+timeout_secs = 60
+
+# The full engine tests take nine minutes; these are the ones of runs.
+[[checks]]
+id = "engine-tests"
+kind = "command"
+domain = "engine"
+command = "cargo test -p evo-engine --locked --lib -- modes::prompt modes::tests modes::run_guard_tests rpc::"
+timeout_secs = 2400
+
+[[checks]]
+id = "engine-format"
+kind = "command"
+domain = "engine"
+command = "cargo fmt -p evo-engine -- --check"
+timeout_secs = 1500
 
 # The scripts that write the notes and the update manifest.
 [[checks]]

@@ -51,7 +51,7 @@ Done when: the registry's check passes on a released `evo`.
 
 | Requirement | Test or check | Result |
 | --- | --- | --- |
-| FR-1 to FR-10, NFR-1, NFR-3 | `cargo test -p evo-cli --test acp` | 18 passed, Windows, 2026-12-24 |
+| FR-1 to FR-10, NFR-1, NFR-3 | `cargo test -p evo-cli --test acp` | 19 passed, Windows, 2026-12-24 |
 | FR-11, FR-12 | `cargo test -p evo-cli --test acp`, slice 2 | not run |
 | FR-4, FR-6, FR-3 | `cargo test -p evo-cli acp::` | 68 passed, Windows, 2026-12-24 |
 | NFR-2 | `proof verify`, check `engine-untouched` | not run |

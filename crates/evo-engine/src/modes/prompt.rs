@@ -59,6 +59,26 @@ pub(super) async fn rpc_validate_prompt(
     Ok(result)
 }
 
+/// Await `abort` while `run` goes on; what `run` ended with, if it ended first.
+///
+/// A run holds the harness's message gate across awaits (it saves the turn's
+/// end so), and `abort` waits for that gate: with the run left unpolled
+/// neither would ever go on.
+async fn abort_beside<A, R>(
+    abort: impl std::future::Future<Output = A>,
+    mut run: std::pin::Pin<&mut impl std::future::Future<Output = R>>,
+) -> (A, Option<R>) {
+    tokio::pin!(abort);
+    let mut ended = None;
+    loop {
+        tokio::select! {
+            biased;
+            aborted = &mut abort => return (aborted, ended),
+            result = run.as_mut(), if ended.is_none() => ended = Some(result),
+        }
+    }
+}
+
 /// Cancellation is delivered even if abort/stop arrives before prompt_text has
 /// registered a run. Once active, await its normal aborted outcome and cleanup.
 pub(super) async fn rpc_prompt_cancellable(
@@ -77,8 +97,14 @@ pub(super) async fn rpc_prompt_cancellable(
             // `abort()` reclaims the queue atomically. The entries are not
             // dropped: they ride back on the settlement so the client can
             // restore what the user staged while the run was in flight.
-            match lane.abort().await {
-                Ok(reclaimed) => prompt.await.map(|mut value| {
+            let (aborted, ended) = abort_beside(lane.abort(), prompt.as_mut()).await;
+            let result = match (&aborted, ended) {
+                (_, Some(result)) => result,
+                (Ok(_), None) => prompt.await,
+                (Err(_), None) => Err("Operation aborted".to_string()),
+            };
+            match aborted {
+                Ok(reclaimed) => result.map(|mut value| {
                     if let Some(object) = value.as_object_mut() {
                         object.insert(
                             "reclaimed".to_string(),
@@ -87,7 +113,7 @@ pub(super) async fn rpc_prompt_cancellable(
                     }
                     value
                 }),
-                Err(_) => Err("Operation aborted".to_string()),
+                Err(_) => result,
             }
         }
         result = &mut prompt => result,
@@ -124,8 +150,10 @@ pub(super) async fn rpc_compact_cancellable(
     tokio::select! {
         biased;
         _ = cancel.cancelled() => {
-            let _ = lane.abort().await;
-            compact.await
+            match abort_beside(lane.abort(), compact.as_mut()).await {
+                (_, Some(result)) => result,
+                (_, None) => compact.await,
+            }
         }
         result = &mut compact => result,
     }
@@ -690,4 +718,40 @@ pub(super) async fn run_prompt(job: PromptJob) {
     }
     mailbox_task.cancel_all();
     active_task.store(false, std::sync::atomic::Ordering::Release);
+}
+
+#[cfg(test)]
+mod abort_tests {
+    use super::abort_beside;
+    use std::time::Duration;
+
+    /// The run holds the gate the abort needs, as at the end of a turn.
+    #[tokio::test]
+    async fn an_abort_does_not_wait_for_a_run_nobody_polls() {
+        let gate = tokio::sync::Mutex::new(());
+        let run = async {
+            let _held = gate.lock().await;
+            tokio::time::sleep(Duration::from_millis(20)).await;
+            "done"
+        };
+        tokio::pin!(run);
+        // The run has the gate when the abort comes.
+        assert!(tokio::time::timeout(Duration::ZERO, run.as_mut())
+            .await
+            .is_err());
+        assert!(gate.try_lock().is_err());
+        let both = abort_beside(gate.lock(), run.as_mut());
+        let (_gate, ended) = tokio::time::timeout(Duration::from_secs(5), both)
+            .await
+            .expect("the abort hangs");
+        assert_eq!(ended, Some("done"));
+    }
+
+    #[tokio::test]
+    async fn an_abort_that_needs_nothing_leaves_the_run_to_its_caller() {
+        let run = std::future::pending::<()>();
+        tokio::pin!(run);
+        let (aborted, ended) = abort_beside(async { 7 }, run.as_mut()).await;
+        assert_eq!((aborted, ended), (7, None));
+    }
 }
