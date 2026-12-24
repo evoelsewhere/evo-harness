@@ -123,7 +123,7 @@ paths = ["apps/desktop/src/", "apps/desktop/src-tauri/src/", "examples/", ".gith
 id = "crates-untouched"
 kind = "command"
 domain = "engine-untouched"
-command = "git diff --exit-code --stat --diff-filter=MDRT 6fe67cc8 -- crates \":(exclude)crates/evo-engine/src/modes/prompt.rs\""
+command = "git diff --exit-code --stat --diff-filter=MDRT 6fe67cc8 -- crates :!crates/evo-engine/src/modes/prompt.rs"
 timeout_secs = 60
 
 # The full engine tests take nine minutes; these are the ones of runs.
