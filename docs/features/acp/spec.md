@@ -2,7 +2,7 @@
 
 | | |
 | --- | --- |
-| Status | Draft |
+| Status | In progress |
 | Updated | 2026-12-24 |
 | Area | `evo-cli` |
 | Plan | [plan.md](plan.md) |

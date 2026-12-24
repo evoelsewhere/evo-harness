@@ -39,7 +39,7 @@ consequences and the alternatives rejected. The
 | [0029](0029-harness-evals-in-a-dev-only-crate.md) | The harness's evals live in a dev-only crate on top of the engine | Proposed | 2026-11-28 |
 | [0030](0030-built-in-connectors-run-in-the-shell.md) | Built-in connectors run in the shell and are listed through the pool as local app servers | Accepted | 2026-11-30 |
 | [0031](0031-a-thin-command-line-client-of-the-engine.md) | The command line is a thin client of the engine's protocol | Proposed | 2026-12-23 |
-| [0032](0032-evo-is-an-acp-agent-in-the-command-line-client.md) | Other apps use Evo over the Agent Client Protocol, served by `evo` | Proposed | 2026-12-24 |
+| [0032](0032-evo-is-an-acp-agent-in-the-command-line-client.md) | Other apps use Evo over the Agent Client Protocol, served by `evo` | Accepted | 2026-12-24 |
 
 ## Rules
 

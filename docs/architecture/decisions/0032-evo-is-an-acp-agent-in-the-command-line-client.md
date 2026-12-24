@@ -2,7 +2,7 @@
 
 | | |
 | --- | --- |
-| Status | Proposed |
+| Status | Accepted |
 | Date | 2026-12-24 |
 | ADD sections | [3. Architectural drivers](../README.md#3-architectural-drivers) |
 | Related | [0031](0031-a-thin-command-line-client-of-the-engine.md), [Evo in other apps](../../features/acp/spec.md) |
