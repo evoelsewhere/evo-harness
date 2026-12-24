@@ -653,7 +653,7 @@ jobs:
             archive="$name.zip"
             (cd "$stage" && python -m zipfile -c "$archive" "$name")
             mv "$stage/$archive" "$out/"
-            unzip -q "$out/$archive" -d "$unpacked"
+            python -m zipfile -e "$out/$archive" "$unpacked"
           else
             cp target/release/evo "$stage/$name/"
             archive="$name.tar.gz"
