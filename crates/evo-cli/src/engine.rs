@@ -93,6 +93,8 @@ pub struct Engine {
     error_reader: JoinHandle<()>,
     next_id: u64,
     has_session: bool,
+    /// A run was sent, and its end not heard of.
+    running: bool,
     /// What the engine's subagents do, as [`crate::turn`] saw it.
     pub agents: Agents,
     /// What runs without asking, now.
@@ -245,6 +247,7 @@ impl Engine {
             input: Some(input),
             messages,
             waiting: VecDeque::new(),
+            running: false,
             errors,
             error_reader,
             next_id: 0,
@@ -292,6 +295,7 @@ impl Engine {
         self.next_id += 1;
         let id = self.next_id.to_string();
         command["id"] = json!(id);
+        self.running |= command["type"] == "prompt" || command["type"] == "compact";
         let line = format!("{command}\n");
         let sent = match &mut self.input {
             Some(input) => match input.write_all(line.as_bytes()).await {
@@ -309,7 +313,8 @@ impl Engine {
 
     /// Send a command and wait for its answer. Events go to [`Engine::next`].
     pub async fn request(&mut self, command: Value) -> Result<Value, String> {
-        let id = self.send(command).await?;
+        let mut id = self.send(command.clone()).await?;
+        let mut again = 0;
         loop {
             // Once anything listened for Ctrl+C it no longer ends the process.
             let message = tokio::select! {
@@ -317,6 +322,12 @@ impl Engine {
                 () = crate::pane::stopped() => return Err(crate::STOPPED.into()),
             };
             if message["type"] == "response" && message["id"] == id.as_str() {
+                if !self.running && still_ending(&message) && again < SEND_AGAIN {
+                    again += 1;
+                    tokio::time::sleep(SEND_PAUSE).await;
+                    id = self.send(command.clone()).await?;
+                    continue;
+                }
                 return answer(message);
             }
             self.waiting.push_back(message);
@@ -413,7 +424,10 @@ impl Engine {
 
     async fn receive(&mut self) -> Result<Value, String> {
         match self.messages.recv().await {
-            Some(message) => Ok(message),
+            Some(message) => {
+                self.running &= message["type"] != "agent_settled";
+                Ok(message)
+            }
             None => Err(self.ended().await),
         }
     }
@@ -464,17 +478,21 @@ impl Engine {
     }
 }
 
-/// What the engine says to a run while another one has its place.
-const RUN_ACTIVE: &str = "a run is already active";
-/// How often a run is sent again after `still_ending`, and the pause before.
+/// What the engine says to a run, `set_model` and `revert_turn` while a run
+/// has its place.
+const RUN_ACTIVE: [&str; 3] = [
+    "a run is already active",
+    "cannot set model while a run or prompt validation is active",
+    "busy",
+];
+/// How often a command is sent again after `still_ending`, and the pause before.
 pub const SEND_AGAIN: usize = 100;
 pub const SEND_PAUSE: Duration = Duration::from_millis(20);
 
-/// Whether a run was refused because the last one is just ending: the engine
-/// tells `agent_settled` a moment before it takes the next run. `evo` has one
-/// run at a time, so it is never another one.
+/// Whether a command was refused because of a run. After `agent_settled` that
+/// run is just ending: the engine tells it a moment before it is free.
 pub fn still_ending(response: &Value) -> bool {
-    response["success"] == false && response["error"] == RUN_ACTIVE
+    response["success"] == false && RUN_ACTIVE.iter().any(|error| response["error"] == *error)
 }
 
 /// A response's data, or its error.
