@@ -443,7 +443,7 @@ pub async fn doctor(options: &Options) -> Result<u8, Failure> {
                 Err(error) => checks.push(("engine", "fail", error)),
                 Ok(state) => {
                     let count = list(&state, "activeTools").len();
-                    let version = evo_engine::VERSION;
+                    let version = crate::cli::VERSION;
                     checks.push(("engine", "ok", format!("version {version}, {count} tools")));
                     checks.push(if no_model {
                         let how = format!("none connected. {}", crate::login::HOW_TO_CONNECT);

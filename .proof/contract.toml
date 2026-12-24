@@ -1,7 +1,7 @@
 schema = "evo-proof/v1"
-id = "evo-cli-fallback"
-goal = "Backup models take over when usage is used up, and a key page for login, on the unchanged engine; everything from before still passes"
-required_domains = ["format", "lint", "test", "login", "agents", "worktrees", "connectors", "parity", "session", "manage", "fallback", "engine-untouched", "docs"]
+id = "evo-cli-release"
+goal = "Releases have `evo` as an archive for each system and it knows its release, on the unchanged engine; everything from before still passes"
+required_domains = ["format", "lint", "test", "login", "agents", "worktrees", "connectors", "parity", "session", "manage", "fallback", "engine-untouched", "release", "docs"]
 
 [[checks]]
 id = "format"
@@ -93,13 +93,29 @@ domain = "parity"
 command = "cargo build -p evo-engine --locked && cargo test -p evo-cli --locked --test parity"
 timeout_secs = 1500
 
-# No existing file of the engine, the libraries, the app or their tests changes.
+# No existing file of the engine, the libraries, the app's code or their tests
+# changes. A release changes the app's version and the packaging workflow.
 [[checks]]
 id = "engine-untouched"
 kind = "tamper"
 domain = "engine-untouched"
 base = "6fe67cc8"
-paths = ["crates/", "apps/", "examples/", ".github/"]
+paths = ["crates/", "apps/desktop/src/", "apps/desktop/src-tauri/src/", "examples/", ".github/scripts/", ".github/workflows/ci.yml"]
+
+# The scripts that write the notes and the update manifest.
+[[checks]]
+id = "release-scripts"
+kind = "command"
+domain = "release"
+command = "python -m unittest discover -s .github/scripts -p test_*.py"
+timeout_secs = 120
+
+[[checks]]
+id = "release-packages"
+kind = "file"
+domain = "release"
+path = ".github/workflows/desktop-packages.yml"
+contains = "cargo build --release --locked -p evo-cli"
 
 [[checks]]
 id = "feature-links"

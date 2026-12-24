@@ -3,6 +3,8 @@
 `evo`, the command line client of the Evo engine: a chat in the terminal, one
 task from a script, sessions, and information.
 
+Releases have it ready to run (`evo-cli_*`). From source:
+
 ```powershell
 cargo install --path crates/evo-cli --locked
 evo login            # or use what the Evo app is connected to

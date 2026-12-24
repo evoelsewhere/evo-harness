@@ -214,6 +214,7 @@ A person or script wants one task done and its result on standard output.
 | FR-39 | `sessions delete`, `--fork`, `--no-memory`, `--tools`, `--exclude-tools`, `--append-system-prompt` | test |
 | FR-40 | `--fallback` and `evo models --save-fallback` name the models that take over, in order, when a plan or balance is used up, or a model still has too many requests after three tries. Only named models are used: another provider may charge for each request | US-13.1 |
 | FR-41 | `evo login` for a key: Enter alone opens the page where a person gets one | test, manual check |
+| FR-42 | A release has `evo` as an archive for each system the app is built for, with its checksum. `evo --version` says the release it came with | the release workflow unpacks and starts it |
 | FR-10 | Ctrl+C stops the turn; a second one ends `evo` | manual check |
 
 ### 4.2 Non-functional
@@ -269,6 +270,7 @@ None.
 
 ## 7. History
 
+- 2026-12-24 — Added FR-42: `evo` in releases.
 - 2026-12-23 — Added US-13, FR-40 and FR-41: backup models, the key page; tests
   on Linux and macOS (`.github/workflows/cli.yml`).
 - 2026-12-23 — Compared with all commands of the engine; added US-11, US-12 and

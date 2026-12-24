@@ -5,6 +5,13 @@ use std::path::PathBuf;
 use clap::builder::styling::{Ansi256Color, Style, Styles};
 use clap::{Args, Parser, Subcommand, ValueEnum};
 
+/// What `evo --version` says: the release it came with, which the release
+/// workflow sets while building, or the engine's own for any other build.
+pub const VERSION: &str = match option_env!("EVO_RELEASE_VERSION") {
+    Some(version) => version,
+    None => evo_engine::VERSION,
+};
+
 /// `--help` in the colours of the chat.
 const STYLES: Styles = {
     let accent = Ansi256Color(75).on_default();
@@ -19,7 +26,7 @@ const STYLES: Styles = {
 #[command(
     styles = STYLES,
     name = "evo",
-    version = evo_engine::VERSION,
+    version = VERSION,
     about = "Use Evo from the command line. Without a command it starts a chat.",
     after_help = "Exit codes: 0 done, 1 failed, 2 wrong usage, 3 done but something was \
                   refused because nobody could be asked, 130 stopped."

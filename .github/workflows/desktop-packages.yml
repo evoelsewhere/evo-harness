@@ -3,9 +3,10 @@ name: Build desktop packages
 # Packages the evo desktop app (apps/desktop) for every platform: the Tauri
 # shell plus the evo-engine sidecar it runs one process per chat
 # (apps/desktop/src-tauri/src/engine.rs). Tag pushes (`v*`) publish a GitHub
-# release whose notes are written from the commits since the previous tag
-# (.github/scripts/release_notes.py); manual runs only upload the build
-# artifacts, the notes so far included (artifact `release-notes`).
+# release, with `evo` (crates/evo-cli) beside the app, whose notes are written
+# from the commits since the previous tag (.github/scripts/release_notes.py);
+# manual runs only upload the build artifacts, the notes so far included
+# (artifact `release-notes`).
 
 on:
   push:
@@ -629,6 +630,46 @@ jobs:
           $sum $pattern > "$RUNNER_TEMP/${{ matrix.artifact }}-SHA256SUMS.txt"
           cat "$RUNNER_TEMP/${{ matrix.artifact }}-SHA256SUMS.txt"
 
+      # `evo`, the command line client (docs/features/command-line, FR-42): one
+      # archive per platform next to the app's package. Not signed with the
+      # Apple or Windows certificates, also when those are set.
+      - name: Package the command line client
+        shell: bash
+        run: |
+          set -euo pipefail
+          version="$(jq -r .version "$TAURI_DIR/tauri.conf.json")"
+          EVO_RELEASE_VERSION="$version" cargo build --release --locked -p evo-cli
+
+          artifact="${{ matrix.artifact }}"
+          name="evo-cli_${version}_${artifact#evo-}"
+          out="$RUNNER_TEMP/cli"
+          stage="$RUNNER_TEMP/cli-stage"
+          unpacked="$RUNNER_TEMP/cli-unpacked"
+          rm -rf "$out" "$stage" "$unpacked"
+          mkdir -p "$out" "$stage/$name" "$unpacked"
+          cp LICENSE NOTICE crates/evo-cli/SKILL.md "$stage/$name/"
+          if [[ "$RUNNER_OS" == "Windows" ]]; then
+            cp target/release/evo.exe "$stage/$name/"
+            archive="$name.zip"
+            (cd "$stage" && python -m zipfile -c "$archive" "$name")
+            mv "$stage/$archive" "$out/"
+            unzip -q "$out/$archive" -d "$unpacked"
+          else
+            cp target/release/evo "$stage/$name/"
+            archive="$name.tar.gz"
+            tar -czf "$out/$archive" -C "$stage" "$name"
+            tar -xzf "$out/$archive" -C "$unpacked"
+          fi
+
+          # What a person gets: it knows its release, and its engine starts.
+          evo="$unpacked/$name/evo"
+          [[ "$("$evo" --version | tr -d '\r')" == "evo $version" ]]
+          "$evo" tools --json | jq -e '.tools | length > 0'
+
+          case "$RUNNER_OS" in macOS) sum='shasum -a 256' ;; *) sum='sha256sum' ;; esac
+          (cd "$out" && $sum "$archive") >> "$RUNNER_TEMP/$artifact-SHA256SUMS.txt"
+          cat "$RUNNER_TEMP/$artifact-SHA256SUMS.txt"
+
       # One platform file per build for the release's latest.json
       # (.github/scripts/updater_manifest.py). Eligible: signed with the
       # release key, and on macOS also with the project's Apple identity;
@@ -685,6 +726,7 @@ jobs:
           path: |
             ${{ env.BUNDLE_DIR }}/dmg/*.dmg
             ${{ runner.temp }}/updater/*
+            ${{ runner.temp }}/cli/*
             ${{ runner.temp }}/${{ matrix.artifact }}-SHA256SUMS.txt
           if-no-files-found: error
           retention-days: 14
@@ -697,6 +739,7 @@ jobs:
           path: |
             ${{ env.BUNDLE_DIR }}/nsis/*-setup.exe
             ${{ runner.temp }}/updater/*
+            ${{ runner.temp }}/cli/*
             ${{ runner.temp }}/${{ matrix.artifact }}-SHA256SUMS.txt
           if-no-files-found: error
           retention-days: 14
@@ -709,6 +752,7 @@ jobs:
           path: |
             ${{ env.BUNDLE_DIR }}/deb/*.deb
             ${{ runner.temp }}/updater/*
+            ${{ runner.temp }}/cli/*
             ${{ runner.temp }}/${{ matrix.artifact }}-SHA256SUMS.txt
           if-no-files-found: error
           retention-days: 14
