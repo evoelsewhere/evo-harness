@@ -754,3 +754,14 @@ fn the_clients_servers_are_used_for_the_session_and_saved_nowhere() {
     let kept = std::fs::read_to_string(world.agent().join("mcp.json")).unwrap();
     assert_eq!(kept, saved);
 }
+
+/// The engine tells the end of a turn a moment before it takes the next one.
+#[test]
+fn a_prompt_right_after_a_turn_is_never_refused() {
+    let world = World::new();
+    let (mut client, session) = ready(&world);
+    for _ in 0..60 {
+        let prompt = say(&mut client, &session, "hello");
+        assert_eq!(client.result(prompt)["stopReason"], "end_turn");
+    }
+}

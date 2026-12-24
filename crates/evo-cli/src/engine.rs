@@ -464,6 +464,19 @@ impl Engine {
     }
 }
 
+/// What the engine says to a run while another one has its place.
+const RUN_ACTIVE: &str = "a run is already active";
+/// How often a run is sent again after `still_ending`, and the pause before.
+pub const SEND_AGAIN: usize = 100;
+pub const SEND_PAUSE: Duration = Duration::from_millis(20);
+
+/// Whether a run was refused because the last one is just ending: the engine
+/// tells `agent_settled` a moment before it takes the next run. `evo` has one
+/// run at a time, so it is never another one.
+pub fn still_ending(response: &Value) -> bool {
+    response["success"] == false && response["error"] == RUN_ACTIVE
+}
+
 /// A response's data, or its error.
 pub fn answer(mut message: Value) -> Result<Value, String> {
     if message["success"] == true {

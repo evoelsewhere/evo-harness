@@ -459,7 +459,8 @@ impl Worker {
             self.stopping = true;
             return Ok(Value::Null);
         }
-        let id = self.engine.send(command).await?;
+        let mut id = self.engine.send(command.clone()).await?;
+        let mut again = 0;
         loop {
             let event = self.next(stop).await?;
             let Some(message) = self.take(event).await? else {
@@ -470,7 +471,15 @@ impl Worker {
                 return Ok(message);
             }
             if message["id"] == id.as_str() {
-                engine::answer(message)?;
+                if !engine::still_ending(&message) || again == engine::SEND_AGAIN {
+                    engine::answer(message)?;
+                } else if self.stopping {
+                    return Ok(Value::Null);
+                } else {
+                    again += 1;
+                    tokio::time::sleep(engine::SEND_PAUSE).await;
+                    id = self.engine.send(command.clone()).await?;
+                }
             }
         }
     }
