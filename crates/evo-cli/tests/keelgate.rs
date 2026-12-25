@@ -716,6 +716,27 @@ fn a_stop_hook_cannot_hold_the_agent_for_ever() {
     assert_eq!(world.requests().len(), 22);
 }
 
+/// Nothing else tells the client then that the turn goes on.
+#[cfg(unix)]
+#[test]
+fn a_slow_hook_is_told_of_as_work() {
+    let world = World::new();
+    let relay = Relay::new(&world);
+    relay.on("Stop", "sleep 7");
+    let mut client = Client::start(&world, |_| {});
+    let session = client.session(&world, json!([]));
+    client.say(&session, "hello");
+    let work: Vec<&Value> = client
+        .seen
+        .iter()
+        .map(|message| &message["params"]["update"]["_meta"]["evo"]["work"])
+        .filter(|work| !work.is_null())
+        .collect();
+    assert_eq!(work.len(), 2, "{work:?}");
+    assert_eq!(work[0]["tasks"][0]["id"], "hook:Stop");
+    assert_eq!(work[1]["inFlight"], 0);
+}
+
 #[cfg(unix)]
 #[test]
 fn a_cancel_ends_a_running_stop_hook() {

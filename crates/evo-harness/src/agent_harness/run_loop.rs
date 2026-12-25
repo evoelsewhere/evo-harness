@@ -810,6 +810,7 @@ impl AgentHarness {
         if prep.messages_to_summarize.is_empty() && prep.turn_prefix_messages.is_empty() {
             return Ok(false);
         }
+        self.before_compaction(false, &options.signal).await;
         let result = {
             let _progress =
                 crate::events::CompactionProgressGuard::new(&self.bus, &self.lane, false);
