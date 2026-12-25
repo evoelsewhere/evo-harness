@@ -7,7 +7,8 @@
 //! → `canonicalize`-style normalize, relative → `cwd.join`. No env-var or
 //! `~user` expansion. No symlink resolution (that's `canonical_path`).
 //!
-//! Shell detection (\[`getShellConfig`\]): explicit override → Windows
+//! Shell detection (\[`getShellConfig`\]): [`SHELL_PATH_ENV`] → explicit
+//! override → Windows
 //! git-bash probe (`ProgramFiles\Git\bin\bash.exe`, `ProgramFiles(x86)\…`) →
 //! `where bash.exe` → POSIX `/bin/bash` → `which bash` → `/bin/sh` fallback
 //! (POSIX only). **No cmd.exe fallback** on Windows — failure is
@@ -67,6 +68,45 @@ struct ShellConfig {
 
 mod append;
 mod read;
+
+/// The shell of every command, as an absolute path, instead of the one found
+/// on the system. It is called as `<shell> -c <command>`. Set but not a file:
+/// commands fail (docs/features/acp/spec.md, FR-15).
+pub const SHELL_PATH_ENV: &str = "EVO_SHELL_PATH";
+
+static SHELL_PATH_REQUIRED: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
+/// From now on no command of this process runs without [`SHELL_PATH_ENV`].
+///
+/// For a build whose commands must never reach the machine's own shell: call
+/// it first in `main`, before the engine starts. There is no way back.
+pub fn require_shell_path() {
+    SHELL_PATH_REQUIRED.store(true, std::sync::atomic::Ordering::SeqCst);
+}
+
+/// The shell [`SHELL_PATH_ENV`] names; `None` when the system's is to be
+/// looked for. Whatever starts a shell for the agent asks this first.
+pub fn chosen_shell() -> Result<Option<PathBuf>, ExecutionError> {
+    let unavailable = |message| {
+        Err(ExecutionError::new(
+            ExecutionErrorCode::ShellUnavailable,
+            message,
+        ))
+    };
+    let chosen = std::env::var_os(SHELL_PATH_ENV).filter(|path| !path.is_empty());
+    match chosen.map(PathBuf::from) {
+        Some(path) if path.is_absolute() && path.is_file() => Ok(Some(path)),
+        Some(path) => unavailable(format!(
+            "{SHELL_PATH_ENV} is not the absolute path of a file: {}",
+            path.display()
+        )),
+        None if SHELL_PATH_REQUIRED.load(std::sync::atomic::Ordering::SeqCst) => {
+            unavailable(format!("{SHELL_PATH_ENV} is not set"))
+        }
+        None => Ok(None),
+    }
+}
 
 /// Environment variables the **host** sets for its own runtime plumbing, which
 /// must not be handed to a shell it spawns.
@@ -201,6 +241,9 @@ impl OsExecutionEnv {
     /// Detect + return the shell config, or `ShellUnavailable`. Mirrors
     /// `getShellConfig`.
     async fn get_shell_config(&self) -> Result<ShellConfig, ExecutionError> {
+        if let Some(shell) = chosen_shell()? {
+            return Ok(bash_shell_config(shell));
+        }
         // Explicit override. Shell discovery happens on the hot path immediately
         // before spawning a command. Keep this probe synchronous: putting a
         // `tokio::fs` metadata future here can queue work on Tokio's blocking

@@ -44,9 +44,8 @@ pub fn bash_options() -> evo_tools::tools::bash::BashToolOptions {
         .unwrap_or(evo_tools::tools::bash::DEFAULT_BASH_TIMEOUT_SECONDS);
     // Saved user defaults, matching how `defaultTools` is read in `build_tools`.
     // `shellCommandPrefix` is prepended to every command (upstream's key for
-    // alias/`shopt` setup). Native's `shellPath` is *not* wired: neither
-    // `BashToolOptions` nor `ShellCaptureOptions` carries a shell binary today, so
-    // honouring it means plumbing one through evo-tools first.
+    // alias/`shopt` setup). Native's `shellPath` is *not* wired; the shell comes
+    // from `EVO_SHELL_PATH`, which `evo-tools` reads for every command.
     let settings = crate::settings::load_settings().unwrap_or_default();
     BashToolOptions {
         command_prefix: settings.shell_command_prefix.clone(),

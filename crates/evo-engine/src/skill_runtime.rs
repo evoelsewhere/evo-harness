@@ -11,7 +11,8 @@
 //!   it fits. `/name` and the `skill` tool still run them.
 //! * **Shell lines**: `` !`command` `` in a skill's body, or a fenced block
 //!   opened with ```` ```! ````, runs when the skill loads and is replaced by
-//!   its output (Git Bash or PowerShell on Windows, `sh` elsewhere; in the
+//!   its output (`EVO_SHELL_PATH` when set, else Git Bash or PowerShell on
+//!   Windows and `sh` elsewhere; in the
 //!   session's folder; `${SKILL_DIR}` filled in; [`SHELL_TIMEOUT`] each).
 //!   Commands come from the skill file only, before arguments are filled in,
 //!   so text passed to a skill never runs. `disableSkillShellExecution: true`
@@ -162,7 +163,15 @@ fn shell_disabled() -> bool {
 
 async fn run(command: &str, cwd: &Path, skill_dir: &Path) -> String {
     let command = command.replace("${SKILL_DIR}", &skill_dir.to_string_lossy());
-    let mut cmd = evo_hooks::run::shell_command(&command, None);
+    let mut cmd = match evo_tools::chosen_shell() {
+        Ok(Some(shell)) => {
+            let mut cmd = tokio::process::Command::new(shell);
+            cmd.args(["-c", &command]);
+            cmd
+        }
+        Ok(None) => evo_hooks::run::shell_command(&command, None),
+        Err(error) => return format!("[`{command}` could not run: {error}]"),
+    };
     cmd.current_dir(cwd)
         .env("SKILL_DIR", skill_dir)
         .stdin(std::process::Stdio::null())
