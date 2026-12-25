@@ -21,6 +21,7 @@ use tokio_util::sync::CancellationToken;
 use super::content::Prompt;
 use super::permission;
 use super::translate::Translator;
+use super::work::{self, Work};
 use crate::agents::MAX_WAKES;
 use crate::cli::Approval;
 use crate::connectors::{self, Call, Tool};
@@ -68,6 +69,40 @@ impl Steered {
     }
 }
 
+/// How a reply of the model ended (spec FR-22).
+#[derive(Clone, Copy, PartialEq)]
+enum LastReply {
+    Whole,
+    /// At its limit of output.
+    Cut,
+    /// The provider or the model refused to answer.
+    Refused,
+}
+
+impl LastReply {
+    fn of(message: &Value) -> Self {
+        let raw = message["rawStopReason"].as_str().unwrap_or_default();
+        let error = message["errorMessage"].as_str().unwrap_or_default();
+        // As the providers name it; the Responses API only in the error.
+        const REFUSED: [&str; 7] = [
+            "refusal",
+            "sensitive",
+            "content_filter",
+            "content_filtered",
+            "guardrail_intervened",
+            "SAFETY",
+            "PROHIBITED_CONTENT",
+        ];
+        match message["stopReason"].as_str() {
+            Some("length") => Self::Cut,
+            Some("error") if REFUSED.contains(&raw) || error.contains("content_filter") => {
+                Self::Refused
+            }
+            _ => Self::Whole,
+        }
+    }
+}
+
 /// The messages that came during a turn, each as the `prompt` command it would
 /// be. The engine's queue takes one also when its run has just ended, and then
 /// nobody would read it: whatever is unread at the end of a run is taken back
@@ -102,6 +137,8 @@ enum Event {
     Ask(Option<Ask>),
     Answer(String, Outcome),
     Message(Value),
+    /// The subagents still work: time to say so.
+    Report,
 }
 
 pub struct Worker {
@@ -109,6 +146,7 @@ pub struct Worker {
     client: ConnectionTo<Client>,
     id: SessionId,
     translator: Translator,
+    work: Work,
     asks: mpsc::UnboundedReceiver<Ask>,
     open: HashMap<String, Open>,
     answers: (
@@ -121,6 +159,8 @@ pub struct Worker {
     in_turn: bool,
     /// The engine has a run.
     running: bool,
+    /// How the model's last reply ended.
+    last_reply: LastReply,
     /// The turn is being stopped.
     stopping: bool,
     /// The turn was ended so that a backup model takes over.
@@ -141,7 +181,8 @@ impl Worker {
             engine,
             client,
             id,
-            translator: Translator::new(cwd, old_text),
+            translator: Translator::new(cwd.clone(), old_text),
+            work: Work::new(cwd, old_text),
             asks,
             open: HashMap::new(),
             answers: mpsc::unbounded_channel(),
@@ -149,6 +190,7 @@ impl Worker {
             steers: Steers::default(),
             in_turn: false,
             running: false,
+            last_reply: LastReply::Whole,
             stopping: false,
             gave_up: false,
             closing: false,
@@ -194,12 +236,20 @@ impl Worker {
 
     /// What happens next. Can be dropped while it waits.
     async fn next(&mut self, stop: &CancellationToken) -> Result<Event, String> {
+        let due = self.work.due();
+        let report = async {
+            match due {
+                Some(due) => tokio::time::sleep_until(due.into()).await,
+                None => std::future::pending().await,
+            }
+        };
         tokio::select! {
             // A stop before an answer that is there at the same time.
             biased;
             () = stop.cancelled(), if !self.stopping => Ok(Event::Stop),
             ask = self.asks.recv(), if !self.closing => Ok(Event::Ask(ask)),
             Some((id, outcome)) = self.answers.1.recv() => Ok(Event::Answer(id, outcome)),
+            () = report => Ok(Event::Report),
             message = self.engine.next() => message.map(Event::Message),
         }
     }
@@ -223,6 +273,10 @@ impl Worker {
             Event::Ask(Some(Ask::Steer(prompt, done))) => self.steer(prompt, done).await?,
             Event::Ask(Some(prompt)) => self.prompts.push_back(prompt),
             Event::Answer(id, outcome) => self.answered(&id, outcome.as_ref()).await?,
+            Event::Report => {
+                let report = self.work.report();
+                self.tell(report);
+            }
             Event::Message(message) => return self.handle(message).await,
         }
         Ok(None)
@@ -247,7 +301,10 @@ impl Worker {
 
     async fn handle(&mut self, message: Value) -> Result<Option<Value>, String> {
         self.engine.agents.observe(&message);
-        for update in self.translator.updates(&message) {
+        let mut updates = self.translator.updates(&message);
+        updates.extend(self.work.updates(&message));
+        updates.extend(work::retry(&message).map(|retry| work::fact("retry", retry)));
+        for update in updates {
             self.tell(update);
         }
         let request = message["requestId"].as_str().unwrap_or_default();
@@ -261,6 +318,9 @@ impl Worker {
             "agent_settled" => {
                 self.steers.given_back += count(&message["reclaimed"]["steer"]);
                 return Ok(Some(message));
+            }
+            "message_end" if message["message"]["role"] == "assistant" => {
+                self.last_reply = LastReply::of(&message["message"]);
             }
             "retry_scheduled" => {
                 let error = text::plain_error(message["error"].as_str().unwrap_or_default());
@@ -303,6 +363,12 @@ impl Worker {
         let _ = self
             .client
             .send_notification(SessionNotification::new(self.id.clone(), update));
+    }
+
+    /// Something to know that the agent did not say.
+    fn note(&self, text: String) {
+        let text = ContentBlock::Text(TextContent::new(text));
+        self.tell(SessionUpdate::AgentThoughtChunk(ContentChunk::new(text)));
     }
 
     // ── questions ────────────────────────────────────────────────────────────
@@ -564,11 +630,19 @@ impl Worker {
             return Ok(StopReason::Cancelled);
         }
         self.in_turn = true;
+        self.last_reply = LastReply::Whole;
         let done = self.whole_turn(command, stop).await;
         self.in_turn = false;
         self.keep_unread().await;
         match done {
-            Ok(true) if !self.stopping => Ok(StopReason::EndTurn),
+            Ok(true) if !self.stopping => Ok(match self.last_reply {
+                LastReply::Cut => StopReason::MaxTokens,
+                _ => StopReason::EndTurn,
+            }),
+            Err(error) if !self.stopping && self.last_reply == LastReply::Refused => {
+                self.note(format!("{error}\n"));
+                Ok(StopReason::Refusal)
+            }
             Err(error) if !self.stopping => Err(error),
             _ => Ok(StopReason::Cancelled),
         }
@@ -640,11 +714,7 @@ impl Worker {
                     error
                 });
             };
-            self.tell(SessionUpdate::AgentThoughtChunk(ContentChunk::new(
-                ContentBlock::Text(TextContent::new(format!(
-                    "{from} is out of usage. {to} takes over.\n"
-                ))),
-            )));
+            self.note(format!("{from} is out of usage. {to} takes over.\n"));
             self.tell_options().await?;
             if stop.is_cancelled() {
                 self.stopping = true;
@@ -673,6 +743,9 @@ impl Worker {
             };
             if message["type"] == "agent_settled" {
                 self.engine.agents.turn_ended();
+                if let Some(report) = self.work.turn_ended() {
+                    self.tell(report);
+                }
                 return Ok(message);
             }
             if message["id"] == id.as_str() {

@@ -1253,6 +1253,87 @@ fn a_providers_refusal_keeps_its_text_and_status() {
     assert_eq!(error["data"], json!({"evo": {"httpStatus": 403}}));
 }
 
+/// The facts under `_meta.evo.<key>` that came as session info, in order.
+fn told_of(client: &Client, key: &str) -> Vec<Value> {
+    client
+        .seen
+        .iter()
+        .map(|value| &value["params"]["update"])
+        .filter(|update| update["sessionUpdate"] == "session_info_update")
+        .map(|update| update["_meta"]["evo"][key].clone())
+        .filter(|fact| !fact.is_null())
+        .collect()
+}
+
+#[test]
+fn the_client_sees_what_a_subagent_does() {
+    for (text, background) in [("delegate now", false), ("delegate later", true)] {
+        let world = World::new();
+        std::fs::write(world.work().join("notes.txt"), "tea").unwrap();
+        let (mut client, session) = ready(&world);
+        let prompt = say(&mut client, &session, text);
+        assert_eq!(client.result(prompt)["stopReason"], "end_turn");
+
+        let work = told_of(&client, "work");
+        let first = &work[0];
+        assert_eq!(first["inFlight"], 1, "{work:?}");
+        let task = &first["tasks"][0];
+        assert_eq!(task["type"], "explore");
+        assert_eq!(task["title"], "Look around");
+        assert_eq!(task["background"], background);
+        assert_eq!(task["parentToolCallId"], "c1");
+        assert!(first["idleMs"].is_u64());
+        let last = work.last().unwrap();
+        assert_eq!((&last["inFlight"], &last["tasks"]), (&json!(0), &json!([])));
+
+        // The child's own call, apart from the agent's of the same id.
+        let id = format!("{}/c1", task["id"].as_str().unwrap());
+        let read = calls(&client, &id);
+        assert_eq!(read[0]["sessionUpdate"], "tool_call");
+        assert_eq!(read[0]["title"], "read notes.txt");
+        assert_eq!(read.last().unwrap()["status"], "completed");
+        let facts = json!({"evo": {"toolName": "read", "parentToolCallId": "c1"}});
+        assert!(read.iter().all(|call| call["_meta"] == facts), "{read:?}");
+        let own = calls(&client, "c1");
+        assert!(own
+            .iter()
+            .all(|call| call["_meta"] == json!({"evo": {"toolName": "agent"}})));
+        // Its words are not the agent's.
+        assert!(!texts(&client.seen, &session).starts_with("tool said: tea"));
+    }
+}
+
+#[test]
+fn a_retry_is_told() {
+    let world = World::with_limits();
+    let (mut client, session) = ready_with_args(&world, &["--model", "fake/busy"]);
+    let prompt = say(&mut client, &session, "hello");
+    client.error(prompt);
+    let retries = told_of(&client, "retry");
+    assert_eq!(retries.len(), 4, "{retries:?}");
+    for (at, retry) in retries.iter().enumerate() {
+        assert_eq!(retry["attempt"], at + 1);
+        assert_eq!(retry["maxRetries"], 4);
+        assert_eq!(retry["httpStatus"], 429);
+        assert!(retry["delayMs"].as_u64().unwrap() >= 20);
+        assert!(retry["error"].as_str().unwrap().contains("slow down"));
+    }
+}
+
+#[test]
+fn the_client_learns_why_a_turn_ended() {
+    let world = World::new();
+    let (mut client, session) = ready(&world);
+    for (text, reason) in [
+        ("answer at length", "max_tokens"),
+        ("answer something forbidden", "refusal"),
+        ("hello", "end_turn"),
+    ] {
+        let prompt = say(&mut client, &session, text);
+        assert_eq!(client.result(prompt)["stopReason"], reason, "{text}");
+    }
+}
+
 /// A connector that starts a machine first (FR-19).
 #[cfg(unix)]
 #[test]

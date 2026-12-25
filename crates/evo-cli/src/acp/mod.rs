@@ -8,6 +8,7 @@ mod history;
 mod permission;
 mod session;
 mod translate;
+mod work;
 
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
@@ -401,7 +402,10 @@ impl Server {
         }
         let made = async {
             engine.backups = Backups::chosen(&mut engine, &options).await?;
-            engine.send(agents::subscribe()).await?;
+            // With every event of the subagents: the client sees their calls.
+            let mut subscribe = agents::subscribe();
+            subscribe["body"]["level"] = json!("full");
+            engine.send(subscribe).await?;
             let earlier = match which {
                 Open::Again { show: true, .. } => info::messages(&mut engine).await?,
                 _ => Vec::new(),

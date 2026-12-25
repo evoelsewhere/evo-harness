@@ -4,8 +4,8 @@ use std::path::{Path, PathBuf};
 
 use agent_client_protocol::v1::schema::{
     ContentBlock, ContentChunk, Diff, ImageContent, Meta, Plan, PlanEntry, PlanEntryPriority,
-    PlanEntryStatus, SessionUpdate, ToolCall, ToolCallContent, ToolCallLocation, ToolCallStatus,
-    ToolCallUpdate, ToolCallUpdateFields, ToolKind,
+    PlanEntryStatus, SessionUpdate, ToolCall, ToolCallContent, ToolCallId, ToolCallLocation,
+    ToolCallStatus, ToolCallUpdate, ToolCallUpdateFields, ToolKind,
 };
 use serde_json::{json, Value};
 
@@ -247,6 +247,31 @@ impl Translator {
 /// What a client reads of a call instead of its title (spec FR-17).
 fn facts(tool: &str, args: &Value) -> Value {
     json!({ "toolName": connectors::called(tool, args) })
+}
+
+/// A tool call of the subagent `id`, which works for the call `parent`; other
+/// updates are not for the client.
+pub fn of_agent(update: SessionUpdate, id: &str, parent: &str) -> Option<SessionUpdate> {
+    // Ids are unique only within one agent.
+    let own = |call: &ToolCallId| ToolCallId::new(format!("{id}/{call}"));
+    let with_parent = |meta: Option<Meta>| {
+        let mut meta = meta.unwrap_or_default();
+        meta.entry("evo").or_insert_with(|| json!({}))["parentToolCallId"] = json!(parent);
+        meta
+    };
+    match update {
+        SessionUpdate::ToolCall(mut call) => {
+            call.tool_call_id = own(&call.tool_call_id);
+            call.meta = Some(with_parent(call.meta));
+            Some(SessionUpdate::ToolCall(call))
+        }
+        SessionUpdate::ToolCallUpdate(mut call) => {
+            call.tool_call_id = own(&call.tool_call_id);
+            call.meta = Some(with_parent(call.meta));
+            Some(SessionUpdate::ToolCallUpdate(call))
+        }
+        _ => None,
+    }
 }
 
 fn meta(facts: Value) -> Meta {

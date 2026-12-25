@@ -4,7 +4,7 @@
 | --- | --- |
 | Spec | [spec.md](spec.md) |
 | Plan | [plan.md](plan.md) |
-| Updated | 2026-12-25 |
+| Updated | 2026-12-26 |
 
 Tasks with [P] are done by OpenCode agents at the same time, one file each.
 
@@ -58,6 +58,11 @@ Done when: the new tests of `tests/acp.rs` pass on Linux and macOS.
 - [x] T21 [FR-16] A folder that cannot be written — `crates/evo-engine/src/resource_management.rs`
 - [x] T22 [FR-17, FR-18] Facts of calls and errors — `crates/evo-cli/src/acp/translate.rs`, `mod.rs`
 - [x] T23 [FR-19] Slow connectors — `crates/evo-cli/src/acp/session.rs`, `connectors.rs` — check: `cargo test -p evo-cli --test acp slow -- --ignored`, over a minute
+- [x] T24 [FR-20, FR-21] Subagents and retries — `crates/evo-cli/src/acp/work.rs`, `translate.rs`, `session.rs`
+- [x] T25 [FR-22] Why a turn ended — `crates/evo-cli/src/acp/session.rs`
+- [x] T26 [FR-23] Very many tools — `crates/evo-cli/src/connectors.rs`, `acp/translate.rs`, `acp/mod.rs`
+- [x] T27 [FR-24] A test of three APIs in one configuration — `crates/evo-cli/tests/acp.rs`, `tests/support/mod.rs`
+- [x] T28 [FR-25] Pictures of tools — `crates/evo-ai/src/providers/openai_completions.rs`, `crates/evo-cli/src/connectors.rs`
 
 ## 2. Verification
 
@@ -66,7 +71,8 @@ Done when: the new tests of `tests/acp.rs` pass on Linux and macOS.
 | FR-1 to FR-10, NFR-1, NFR-3 | `cargo test -p evo-cli --test acp` | 19 passed, Windows, 2026-12-24 |
 | FR-11 (list, delete), FR-12 | `cargo test -p evo-cli --test acp`, slice 2 | not run |
 | FR-13 to FR-18 | `cargo test -p evo-cli --test acp` | 30 passed, Linux, 2026-12-25; macOS not run yet |
-| FR-19 | `cargo test -p evo-cli --test acp slow -- --ignored` | not run |
+| FR-20 to FR-25 | `cargo test -p evo-cli --test acp` and `acp::work` | 36 passed, Linux, 2026-12-26; FR-24 also passed before the change |
+| FR-19 | `cargo test -p evo-cli --test acp slow -- --ignored` | passed, Linux, 2026-12-26; without the change it fails after 60 s |
 | FR-15 | `cargo test -p evo-tools --test shell_path` | passed, Linux and macOS, 2026-12-25 |
 | FR-16 | `cargo test -p evo-engine --lib resource_management` | passed, Linux, 2026-12-25 |
 | FR-4, FR-6, FR-3 | `cargo test -p evo-cli acp::` | 68 passed, Windows, 2026-12-24 |

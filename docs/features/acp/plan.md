@@ -4,7 +4,7 @@
 | --- | --- |
 | Spec | [spec.md](spec.md) |
 | Tasks | [tasks.md](tasks.md) |
-| Updated | 2026-12-25 |
+| Updated | 2026-12-26 |
 | ADRs | [0031 A thin command line client of the engine](../../architecture/decisions/0031-a-thin-command-line-client-of-the-engine.md) |
 
 ## 1. Context and constraints
@@ -51,6 +51,7 @@ the engine: they can be written and tested apart from each other.
 | `content.rs` | the blocks of a prompt to the engine's `message` and `images` | FR-3 |
 | `mod.rs` | connection, `initialize`, sign-in, table of sessions | FR-1, FR-2, FR-8, NFR-1, NFR-3 |
 | `session.rs` | a session's task: turn, cancel, options, backups, background agents | FR-3, FR-5, FR-7, FR-10 |
+| `work.rs` | what subagents do, retries | FR-20, FR-21 |
 | `history.rs` | earlier sessions as updates | FR-11, FR-13 |
 
 `connectors.rs` gains the client's servers, `cli.rs` the command. The client's
@@ -159,6 +160,13 @@ too. `require_shell_path` is a switch of the process without a way back.
 **A read-only configuration** (FR-16). The engine's lease on the folder keeps the
 app from changing resources under it. Where the folder cannot be written, an
 existing lease is joined through a read-only handle, and none is created.
+
+**Subagents** (FR-20). The session subscribes to the engine's mesh at level `full`,
+which has every event of every agent. `work.rs` keeps a `Translator` per agent,
+so their calls look like the agent's own; `translate::of_agent` gives them the id
+`<agent>/<call>`, because ids are unique only within one agent. A report comes
+with each change; between them a timer in the session's task sends one a minute.
+It says since when nothing happened, so a client can still tell a hang.
 
 **Slow connectors** (FR-19). The engine gives a call of a connector a minute, but
 the clock rests while the client says so (`external_tool_waiting`). `evo acp`

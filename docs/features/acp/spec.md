@@ -3,7 +3,7 @@
 | | |
 | --- | --- |
 | Status | In progress |
-| Updated | 2026-12-25 |
+| Updated | 2026-12-26 |
 | Area | `evo-cli`, `evo-tools`, `evo-engine` |
 | Plan | [plan.md](plan.md) |
 | Tasks | [tasks.md](tasks.md) |
@@ -73,6 +73,8 @@ and has Evo as its agent, with the engine's own tools, prompt and rules.
 3. Given the app names a shell, then no command of the agent, its subagents or
    its skills runs in another one.
 4. Given a configuration folder that cannot be written, then a session works.
+5. While subagents work or the provider is tried again, the app hears of it and
+   does not take the silence for a hang.
 
 ### Edge cases
 
@@ -109,6 +111,12 @@ and has Evo as its agent, with the engine's own tools, prompt and rules.
 | FR-17 | Each tool call says its tool in `_meta.evo.toolName`, a connector's as `mcp__<server>__<tool>`; a command that ended with another code than 0 has `exitCode`, a loaded skill `skill` with name and path | US-1, US-6 |
 | FR-18 | A failed turn keeps the provider's text in the error's message, and its HTTP status in `data.evo.httpStatus` | US-6 |
 | FR-19 | A connector's call may take 15 minutes, not the engine's one; a stop still ends it at once | US-6 |
+| FR-20 | The client hears of subagents: `_meta.evo.work` of a `session_info_update` says how many work, on which calls and since when none did anything, at each change and once a minute. Their tool calls come as the agent's do, with `_meta.evo.parentToolCallId` and an id of their own; not their words nor their task list | US-6.5 |
+| FR-21 | Each new try after a failure of the provider is told in `_meta.evo.retry` of a `session_info_update`: which one, of how many, after how long, and the error with its HTTP status | US-6.5 |
+| FR-22 | A turn whose last reply was cut at the output limit ends with `max_tokens`, one that the provider or the model refused with `refusal` | US-1 |
+| FR-23 | A call through the search pair of very many connector tools is shown as the tool that was meant, with its arguments. The tools of the servers named in `_meta.evo.directMcpServers` of the request that opens the session are always offered themselves | US-6 |
+| FR-24 | One `models.json` can have providers with different APIs (`anthropic-messages`, `openai-responses`, `openai-completions`); a session works with each | US-6 |
+| FR-25 | A picture that `read` or a connector returns, also as an embedded resource, reaches a model whose `input` in `models.json` has `image`, with each API. Another model gets a short text in its place | US-6 |
 
 ### 4.2 Non-functional
 
@@ -137,7 +145,7 @@ None.
 - 2026-12-24 — Evo inside other apps, not other agents inside Evo; no
   containers.
 - 2026-12-25 — The user wants Evo as the agent of keelgate, which runs it in a
-  sandbox and needs FR-13 to FR-19.
+  sandbox and needs FR-13 to FR-25.
 
 ### 6.3 Assumptions
 
@@ -154,4 +162,4 @@ None.
 ## 7. History
 
 - 2026-12-24 — Drafted.
-- 2026-12-25 — FR-13 to FR-19: what an app that runs Evo in a sandbox needs.
+- 2026-12-25 — FR-13 to FR-25: what an app that runs Evo in a sandbox needs.

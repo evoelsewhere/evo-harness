@@ -189,8 +189,13 @@ fn answer(mut stream: TcpStream, requests: &Mutex<Vec<Value>>) {
         return;
     }
     let delta = script(&request);
+    let said = delta["content"].as_str().unwrap_or_default();
     let finish = if delta.get("tool_calls").is_some() {
         "tool_calls"
+    } else if said.ends_with("answer at length") {
+        "length"
+    } else if said.ends_with("answer something forbidden") {
+        "content_filter"
     } else {
         "stop"
     };
