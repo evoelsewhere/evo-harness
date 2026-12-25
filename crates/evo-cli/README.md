@@ -61,6 +61,18 @@ command `evo` with the argument `acp`. Give the full path when `evo` is not on
 the editor's `PATH`. `--model`, `--thinking`, `--approval`, `--fallback` and
 `--no-mcp` after `acp` hold for every session.
 
+An app that starts `evo acp` itself can rely on this
+([spec](../../docs/features/acp/spec.md), FR-13 to FR-18):
+
+- `session/resume` and `session/load` open an earlier session again, also after
+  `evo` was killed. The folder must be the same one.
+- `_session/steering` gives the agent a message during its turn.
+- `EVO_SHELL_PATH`, an absolute path: the shell of every command.
+- `EVO_CODING_AGENT_DIR` can be read-only when `EVO_CODING_AGENT_SESSION_DIR`
+  is a folder that can be written.
+- `_meta.evo` of a tool call has the tool's name, a failed command's exit code
+  and a loaded skill.
+
 ## Tests
 
 ```powershell

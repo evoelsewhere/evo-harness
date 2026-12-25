@@ -59,8 +59,11 @@ fn script(request: &Value) -> Value {
     } else if let Some(command) = text.strip_prefix("child runs: ") {
         tool(
             "agent",
-            json!({"description": "Run it", "prompt": format!("run: {command}")}),
+            json!({"description": "Run it", "prompt": format!("child, run: {command}")}),
         )
+    } else if let Some((_, command)) = text.split_once("child, run: ") {
+        // The engine can put its own words around a child's task.
+        tool("bash", json!({ "command": command.lines().next() }))
     } else if text.contains("child: read the notes") {
         std::thread::sleep(Duration::from_secs(2));
         tool("read", json!({"path": "notes.txt"}))

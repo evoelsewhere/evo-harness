@@ -975,15 +975,21 @@ fn a_message_during_a_turn_reaches_the_agent_in_that_turn() {
 fn a_message_at_the_end_of_a_turn_is_never_lost_or_read_twice() {
     let world = World::new();
     let (mut client, session) = ready(&world);
-    let (mut read, mut refused) = (0, 0);
-    for round in 0..60 {
+    let (mut read, mut refused, mut rounds) = (0, 0, 0);
+    // Longer on a slow machine, until both sides of the turn's end were met.
+    while rounds < 60 || rounds < 400 && (read == 0 || refused == 0) {
+        let round = rounds;
+        rounds += 1;
         let text = format!("late-{round}-end");
         let prompt = say(&mut client, &session, "hello");
         std::thread::sleep(Duration::from_millis(round * 2));
         let late = steer(&mut client, &session, &text);
         let outcome = client.result(late);
         assert_eq!(client.result(prompt)["stopReason"], "end_turn");
-        let there = world.requests().iter().any(|r| r.to_string().contains(&text));
+        let there = world
+            .requests()
+            .iter()
+            .any(|r| r.to_string().contains(&text));
         match outcome["outcome"].as_str().unwrap() {
             // Read before the prompt's answer, not at some later one.
             "injected" => {
@@ -999,10 +1005,10 @@ fn a_message_at_the_end_of_a_turn_is_never_lost_or_read_twice() {
     }
     let last = say(&mut client, &session, "the last one");
     client.result(last);
-    for round in 0..60 {
+    for round in 0..rounds {
         assert!(told(&world, &format!("late-{round}-end")) <= 1, "{round}");
     }
-    eprintln!("read {read}, refused {refused}");
+    assert!(read > 0 && refused > 0, "read {read}, refused {refused}");
 }
 
 #[test]
@@ -1091,6 +1097,17 @@ fn every_command_runs_in_the_shell_that_is_set() {
     for text in ["run: touch made", "child runs: touch made"] {
         let prompt = say(&mut client, &session, text);
         client.result(prompt);
+    }
+    // Both the agent and the child were told so.
+    for who in ["\"run: touch made", "child, run: touch made"] {
+        assert!(world.requests().iter().any(|request| {
+            let messages = request["messages"].as_array().unwrap();
+            let asked = |m: &Value| m["role"] == "user" && m["content"].to_string().contains(who);
+            let refused = |m: &Value| {
+                m["role"] == "tool" && m["content"].to_string().contains("EVO_SHELL_PATH is not")
+            };
+            messages.iter().any(asked) && messages.iter().any(refused)
+        }));
     }
     assert!(!world.work().join("made").exists());
     let failed = calls(&client, "c1");
