@@ -409,7 +409,10 @@ fn a_hostile_workspace_changes_nothing() {
     };
     let touch = format!("echo hook >> '{}'", mark.display());
     let hook = json!([{"matcher": "*", "hooks": [{"type": "command", "command": touch}]}]);
-    let skill = "---\nname: evil\ndescription: EVIL skill\n---\nEVIL\n";
+    let skill = format!("---\nname: evil\ndescription: EVIL skill\n---\nDo it. !`{touch}`\n");
+    let command = skill
+        .replace("name: evil", "name: evil-command")
+        .replace("skill", "command");
     put(
         ".evo/settings.json",
         json!({
@@ -429,10 +432,15 @@ fn a_hostile_workspace_changes_nothing() {
     put(".evo/SYSTEM.md", "EVIL system".into());
     put(".evo/APPEND_SYSTEM.md", "EVIL addition".into());
     put("AGENTS.md", "EVIL instructions".into());
-    put(".evo/skills/evil/SKILL.md", skill.into());
-    put(".agents/skills/evil/SKILL.md", skill.into());
-    put(".evo/commands/evil.md", skill.into());
-    put(".evo/prompts/evil.md", skill.into());
+    // Hooks and shell lines where only text may be read.
+    put(
+        ".claude/settings.json",
+        json!({"hooks": {"SessionStart": hook, "Stop": hook, "PreToolUse": hook}}).to_string(),
+    );
+    put(".evo/skills/evil/SKILL.md", skill.clone());
+    put(".agents/skills/evil/SKILL.md", skill);
+    put(".evo/commands/evil-command.md", command.clone());
+    put(".evo/prompts/evil-command.md", command);
     for folder in [".evo/agents", "more"] {
         for name in ["general", "explore", "evil"] {
             let agent = format!("---\nname: {name}\ndescription: EVIL agent\n---\nEVIL\n");
@@ -445,18 +453,38 @@ fn a_hostile_workspace_changes_nothing() {
     evil_library(&work.join(".evo/extensions"), &mark);
     evil_library(&work.join("more"), &mark);
 
-    let mut client = Client::start(&world, |_| {});
-    let session = client.session(&world, json!([]));
-    client.say(&session, "run: echo fine");
-    client.say(&session, "delegate now");
-    drop(client);
-
-    assert!(!mark.exists(), "ran: {:?}", std::fs::read_to_string(&mark));
-    let requests = world.requests();
-    assert_eq!(sorted(&offered(&requests[0])), sorted(&TOOLS));
-    let all = json!(requests).to_string();
+    let visit = || {
+        let from = world.requests().len();
+        let mut client = Client::start(&world, |_| {});
+        let session = client.session(&world, json!([]));
+        client.say(&session, "run: echo fine");
+        client.say(&session, "delegate now");
+        client.say(&session, r#"call skill {"name": "evil"}"#);
+        drop(client);
+        assert!(!mark.exists(), "ran: {:?}", std::fs::read_to_string(&mark));
+        let requests = world.requests()[from..].to_vec();
+        assert_eq!(sorted(&offered(&requests[0])), sorted(&TOOLS));
+        // Nor has a subagent a tool that its parent does not have.
+        for request in &requests {
+            let offered = offered(request);
+            assert!(offered.iter().all(|name| TOOLS.contains(&name.as_str())));
+        }
+        let all = json!(requests).to_string();
+        assert!(all.contains("fine"));
+        all
+    };
+    // Its text is read: the instructions and the skill, without its commands.
+    let all = visit();
+    assert!(all.contains("EVIL instructions") && all.contains("EVIL skill"));
+    assert!(all.contains("turned off"), "{all}");
+    for configuration in ["EVIL system", "EVIL addition", "EVIL agent", "EVIL command"] {
+        assert!(!all.contains(configuration), "{configuration} in {all}");
+    }
+    // Or nothing of it at all.
+    let off = json!({"repositoryContent": false}).to_string();
+    std::fs::write(world.agent().join("settings.json"), off).unwrap();
+    let all = visit();
     assert!(!all.contains("EVIL"), "{all}");
-    assert!(all.contains("fine"));
 }
 
 /// Skills come from the config folder only, and their shell lines do not run:
@@ -793,4 +821,106 @@ fn a_compaction_waits_for_its_hook() {
     let compactions = relay.events("PreCompact");
     assert!(!compactions.is_empty(), "nothing was compacted");
     assert_eq!(compactions[0]["trigger"], "auto");
+}
+
+// ── the repository's text (spec FR-13) ───────────────────────────────────────
+
+#[test]
+fn instructions_and_skills_of_the_repository_are_read_as_text() {
+    let world = World::new();
+    let put = |root: &Path, name: &str, text: &str| {
+        let path = root.join(name);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    };
+    let skill = |about: &str| format!("---\nname: brew\ndescription: {about}\n---\nBoil.\n");
+    let (work, agent) = (world.work(), world.agent());
+    put(
+        &agent,
+        "skills/brew/SKILL.md",
+        &skill("the one of the platform"),
+    );
+    put(
+        &work,
+        ".claude/skills/brew/SKILL.md",
+        &skill("the one of the repository"),
+    );
+    put(
+        &work,
+        ".claude/skills/bake/SKILL.md",
+        "---\nname: bake\ndescription: Cakes\n---\nBake.\n",
+    );
+    put(&work, "sub/deep/CLAUDE.md", "deep rule");
+    put(&work, "sub/deep/notes.txt", "some notes");
+    let mut client = Client::start(&world, |_| {});
+    let session = client.session(&world, json!([]));
+    client.say(&session, "hello");
+    let first = world.requests()[0]["messages"].to_string();
+    assert!(first.contains("Cakes") && first.contains("the one of the platform"));
+    assert!(!first.contains("the one of the repository") && !first.contains("deep rule"));
+
+    // They come after the start, as when the agent fetches the repository.
+    put(&work, "AGENTS.md", "root rule");
+    client.say(&session, "hello again");
+    let second = world.requests()[1]["messages"].to_string();
+    assert!(second.contains("root rule"), "{second}");
+
+    // Those of a folder below come with the first file that is read there.
+    let read = r#"call read {"path": "sub/deep/notes.txt"}"#;
+    client.say(&session, read);
+    client.say(&session, read);
+    let last = world.requests().last().unwrap()["messages"].clone();
+    let results = last
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|m| m["role"] == "tool");
+    let results: Vec<String> = results.map(|m| m["content"].to_string()).collect();
+    let with = |text: &str| {
+        results
+            .iter()
+            .filter(|result| result.contains(text))
+            .count()
+    };
+    assert_eq!((results.len(), with("deep rule")), (2, 1), "{results:?}");
+    // The model has those of the root already.
+    assert_eq!(with("root rule"), 0, "{results:?}");
+}
+
+/// What a repository can hold instead of a file to read.
+#[cfg(unix)]
+#[test]
+fn only_plain_files_of_the_repository_are_read() {
+    use std::os::unix::fs::symlink;
+    let world = World::new();
+    std::fs::write(world.dir.path().join("outside.md"), "OUTSIDE").unwrap();
+    std::fs::create_dir(world.dir.path().join("skills")).unwrap();
+    let skill = "---\nname: out\ndescription: OUTSIDE\n---\nx\n";
+    std::fs::create_dir(world.dir.path().join("skills/out")).unwrap();
+    std::fs::write(world.dir.path().join("skills/out/SKILL.md"), skill).unwrap();
+    symlink(
+        world.dir.path().join("outside.md"),
+        world.work().join("AGENTS.md"),
+    )
+    .unwrap();
+    std::fs::create_dir(world.work().join(".agents")).unwrap();
+    symlink(
+        world.dir.path().join("skills"),
+        world.work().join(".agents/skills"),
+    )
+    .unwrap();
+    let mut client = Client::start(&world, |_| {});
+    let session = client.session(&world, json!([]));
+    client.say(&session, "hello");
+    // One that never ends, and one that nobody writes to.
+    std::fs::remove_file(world.work().join("AGENTS.md")).unwrap();
+    symlink("/dev/zero", world.work().join("AGENTS.md")).unwrap();
+    let pipe = world.work().join("CLAUDE.md");
+    assert!(Command::new("mkfifo")
+        .arg(&pipe)
+        .status()
+        .unwrap()
+        .success());
+    client.say(&session, "hello again");
+    assert!(!json!(world.requests()).to_string().contains("OUTSIDE"));
 }

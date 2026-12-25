@@ -680,7 +680,14 @@ pub async fn build_prepared(
         // (their host-side adapters are not wired yet).
         before_tool_call,
         // `PostToolUse` / `PostToolUseFailure` hooks (feedback into the result).
+        #[cfg(feature = "full")]
         after_tool_call: crate::hooks::after_tool_call(),
+        // And the instructions of the folder of a file that was read.
+        #[cfg(not(feature = "full"))]
+        after_tool_call: crate::repository::after_tool_call(
+            cwd.to_path_buf(),
+            crate::hooks::after_tool_call(),
+        ),
         transform_context: None,
         entry_transforms: Vec::new(),
         // Extension provider hooks (B4): plugins subscribing to the
@@ -1088,6 +1095,10 @@ async fn load_startup_resources(
         let mut result = load_skills_with_precedence(env_dyn, &dirs).await;
         // Enabled plugins' skills, named `plugin:skill`.
         result.skills.extend(crate::plugins::skills(env_dyn).await);
+        #[cfg(not(feature = "full"))]
+        {
+            result.skills = crate::repository::with_skills(env_dyn, cwd, result.skills).await;
+        }
         skills = crate::customize::finish_skills(
             cwd,
             project_trusted && !(args.dev_local_only || args.project_only),
@@ -1115,7 +1126,18 @@ async fn load_startup_resources(
         resource_diags.extend(result.resource_diagnostics);
     }
 
+    #[cfg(not(feature = "full"))]
+    let (context_files_loaded, context_block) = {
+        let _ = agent_dir;
+        crate::repository::changed(cwd);
+        let files = crate::repository::instructions(cwd);
+        context_paths.extend(files.iter().map(|f| f.path.to_string_lossy().into_owned()));
+        let block = format_project_context(&files);
+        (files, block)
+    };
+    #[cfg(feature = "full")]
     let mut context_files_loaded = Vec::new();
+    #[cfg(feature = "full")]
     let context_block = if args.no_context_files || !project_trusted || resource_selection.is_some()
     {
         String::new()

@@ -86,6 +86,8 @@ pub(crate) mod provider_settings;
 #[cfg(feature = "full")]
 pub(crate) mod provider_usage;
 pub(crate) mod read_only;
+#[cfg(not(feature = "full"))]
+pub(crate) mod repository;
 pub(crate) mod resource_commands;
 pub(crate) mod resource_dirs;
 pub(crate) mod resource_management;

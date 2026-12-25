@@ -702,6 +702,11 @@ where
                 if let Some(task) = run_task.take() {
                     let _ = task.await;
                 }
+                // The agent may have fetched the repository in the turn before.
+                #[cfg(not(feature = "full"))]
+                if kind == "prompt" && crate::repository::changed(&rpc_cwd(&rpc_providers)) {
+                    settings::rpc_reload_resources(harness, &rpc_providers).await;
+                }
                 run_cancel = tokio_util::sync::CancellationToken::new();
                 owner.run_cancel = run_cancel.clone();
                 let cancel_task = run_cancel.clone();

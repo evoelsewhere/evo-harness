@@ -481,6 +481,10 @@ where
         let mut result = load_skills_with_precedence(&env_dyn, &dirs).await;
         crate::plugins::reload();
         result.skills.extend(crate::plugins::skills(&env_dyn).await);
+        #[cfg(not(feature = "full"))]
+        {
+            result.skills = crate::repository::with_skills(&env_dyn, &ctx.cwd, result.skills).await;
+        }
         skills = crate::customize::finish_skills(&ctx.cwd, ctx.project_trusted, result.skills);
         skill_diags = result.diagnostics;
         resource_diags.extend(result.resource_diagnostics);
@@ -504,6 +508,9 @@ where
         resource_diags.extend(result.resource_diagnostics);
     }
 
+    #[cfg(not(feature = "full"))]
+    let context_files = crate::repository::instructions(&ctx.cwd);
+    #[cfg(feature = "full")]
     let context_files = if effective_args.no_context_files || !project_trusted {
         Vec::new()
     } else {
