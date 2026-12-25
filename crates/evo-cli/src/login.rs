@@ -60,7 +60,14 @@ pub async fn login(options: &Options, args: LoginArgs) -> Result<u8, Failure> {
         }));
     } else {
         eprintln!("{}", connected(&row));
-        eprintln!("The Evo app uses it too. `evo models` lists the models.");
+        eprintln!(
+            "{}",
+            match crate::info::cannot_chat(&row) {
+                true =>
+                    "Its models make decisions and cannot chat, so `evo models` does not list them.",
+                false => "The Evo app uses it too. `evo models` lists the models.",
+            }
+        );
     }
     Ok(0)
 }
@@ -76,16 +83,21 @@ async fn start(options: &Options) -> Result<Engine, Failure> {
     Engine::start(&options, &Session::None, &[]).await
 }
 
-/// `Connected: DeepSeek (12 models)`.
+/// `Connected: DeepSeek (12 models)`, or `(2 decision models)`.
 fn connected(row: &Value) -> String {
     let account = match row["account"].as_str() {
         Some(account) => format!(" as {account}"),
         None => String::new(),
     };
     text::clean(&format!(
-        "Connected: {}{account} ({} models)",
+        "Connected: {}{account} ({} {}models)",
         string(row, "label"),
-        row["modelCount"]
+        row["modelCount"],
+        if crate::info::cannot_chat(row) {
+            "decision "
+        } else {
+            ""
+        }
     ))
 }
 

@@ -1,0 +1,21 @@
+[
+  {
+    "id": "typesafe",
+    "label": "TypeSafe",
+    "description": "Decision models only: they answer set questions with a probability and cannot chat.",
+    "kind": "decision",
+    "auth": "api_key",
+    "api": "systemone",
+    "baseUrl": "https://api.typesafe.ai/v1",
+    "apiKeyEnv": "TYPESAFE_API_KEY",
+    "apiKeyEnvAliases": [],
+    "baseUrlEnv": "TYPESAFE_BASE_URL",
+    "docsUrl": "https://console.typesafe.ai/keys",
+    "modelsDocUrl": "https://docs.typesafe.ai/models",
+    "headers": {},
+    "routes": [],
+    "supported": true,
+    "source": "curated",
+    "modelsDevId": null
+  }
+]

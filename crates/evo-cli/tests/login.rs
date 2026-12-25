@@ -47,6 +47,21 @@ fn a_piped_key_connects_and_logout_forgets_it() {
 }
 
 #[test]
+fn a_decision_provider_connects_but_is_no_choice_of_model() {
+    let world = World::new();
+    let url = format!("baseUrl={}", world.url);
+    let args = ["login", "typesafe", "--key-stdin", "--set", &url];
+    let done = world.run_with(&args, b"good-key");
+    assert_eq!(done.code, Some(0), "{done:?}");
+    assert!(done.err.contains("(1 decision models)"), "{done:?}");
+    assert_eq!(row(&world, "typesafe")["modelKind"], "decision");
+    assert_eq!(row(&world, "deepseek")["modelKind"], "chat");
+    assert!(!world.run(&["models"]).out.contains("typesafe"));
+    let done = world.run(&["run", "--model", "typesafe/deepseek-chat", "hello"]);
+    assert_ne!(done.code, Some(0), "{done:?}");
+}
+
+#[test]
 fn a_refused_key_is_an_error_that_does_not_show_it() {
     let world = World::new();
     let done = login(&world, &[], "wrong-key");

@@ -23,7 +23,7 @@ use evo_ai::providers::bedrock::{
 };
 use evo_runtime::models_dev::ModelsDev;
 use evo_runtime::provider_catalog::{
-    self, AuthKind, CatalogProvider, DiscoveredModel, ProviderState,
+    self, AuthKind, CatalogProvider, DiscoveredModel, ModelKind, ProviderState,
 };
 use serde_json::{json, Value};
 
@@ -492,10 +492,21 @@ pub fn list(packages: &[evo_extensions::ProviderManifest]) -> Value {
                 evo_runtime::ValueSource::env(&values, name).is_some_and(|v| !v.trim().is_empty())
             });
             let state_of = state_of(saved, &db);
-            let model_count = if provider.supported {
-                provider.models(&state_of, &values).len()
-            } else {
-                0
+            // Models that cannot chat are in no catalog a model is chosen
+            // from; the page names them from what the provider reported.
+            let decision_models = (provider.model_kind == ModelKind::Decision).then(|| {
+                let listed = saved.and_then(|saved| saved.models.as_deref());
+                let row = |m: &DiscoveredModel| json!({"id": m.id, "name": m.name});
+                listed
+                    .unwrap_or_default()
+                    .iter()
+                    .map(row)
+                    .collect::<Vec<_>>()
+            });
+            let model_count = match &decision_models {
+                Some(models) => models.len(),
+                None if provider.supported => provider.models(&state_of, &values).len(),
+                None => 0,
             };
             json!({
                 "id": provider.id,
@@ -520,6 +531,8 @@ pub fn list(packages: &[evo_extensions::ProviderManifest]) -> Value {
                 "status": state.map(|state| state.status),
                 "credentialSource": state.map(|state| state.source.as_json_str().to_string()),
                 "modelCount": model_count,
+                "modelKind": provider.model_kind,
+                "decisionModels": decision_models,
                 "discoveredAt": saved.and_then(|saved| saved.discovered_at),
                 "discoveryError": saved.and_then(|saved| saved.discovery_error.clone()),
                 "fields": fields(provider, saved, auth.get(&provider.id), env_key),
@@ -1406,6 +1419,91 @@ mod tests {
             parse_codex_models(&json!({"models":[{"slug":"gpt-5.5","context_window":400000}]}));
         assert_eq!(models[0].id, "gpt-5.5");
         assert_eq!(models[0].context_window, Some(380_000));
+    }
+
+    /// Answers one request per item of `answers`, in order, with the status
+    /// and body given; what was asked comes back from `join`.
+    fn fake_server(
+        answers: Vec<(&'static str, String)>,
+    ) -> (String, std::thread::JoinHandle<Vec<String>>) {
+        use std::io::{BufRead, BufReader, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let asked = std::thread::spawn(move || {
+            let mut asked = Vec::new();
+            for (status, body) in answers {
+                let (mut stream, _) = listener.accept().unwrap();
+                let mut head = String::new();
+                let mut lines = BufReader::new(stream.try_clone().unwrap());
+                while lines.read_line(&mut head).unwrap() > 2 {}
+                asked.push(head);
+                write!(
+                    stream,
+                    "HTTP/1.1 {status}\r\ncontent-type: application/json\r\n\
+                     connection: close\r\ncontent-length: {}\r\n\r\n{body}",
+                    body.len()
+                )
+                .unwrap();
+            }
+            asked
+        });
+        (url, asked)
+    }
+
+    /// FR-17: TypeSafe is connected with a key that is checked, its models are
+    /// decision models, and none of them can be chosen for a chat.
+    #[tokio::test]
+    async fn a_decision_provider_connects_and_offers_no_chat_model() {
+        let _env = crate::config::test_support::AgentDirEnv::new();
+        let listed = json!({"models": [
+            {"name": "jev-latest", "description": "General-purpose", "release_date": "2026-09-15"},
+            {"name": "jev-1.14"}
+        ]});
+        let (url, asked) = fake_server(vec![
+            ("401 Unauthorized", r#"{"detail":{"message":"no"}}"#.into()),
+            ("200 OK", listed.to_string()),
+        ]);
+        let typesafe = find("typesafe").unwrap();
+        let row = || {
+            let list = list(&[]);
+            let rows = list["providers"].as_array().unwrap();
+            rows.iter().find(|r| r["id"] == "typesafe").unwrap().clone()
+        };
+        assert_eq!(row()["connected"], false);
+        assert_eq!(row()["modelKind"], "decision");
+
+        let change = |key: &str| {
+            ProviderChange::from([
+                ("apiKey".into(), key.into()),
+                ("baseUrl".into(), format!("{url}/v1")),
+            ])
+        };
+        apply(typesafe, &change("wrong-key")).unwrap();
+        let refused = discover(typesafe).await.unwrap_err();
+        assert!(refused.contains("rejected the credential"), "{refused}");
+
+        apply(typesafe, &change("good-key")).unwrap();
+        assert_eq!(discover(typesafe).await.unwrap().unwrap().len(), 2);
+        let asked = asked.join().unwrap();
+        assert!(asked[1].starts_with("GET /v1/models "), "{}", asked[1]);
+        assert!(asked[1].contains("Bearer good-key"), "{}", asked[1]);
+
+        let row = row();
+        assert_eq!(row["connected"], true);
+        assert_eq!(row["modelCount"], 2);
+        assert_eq!(row["decisionModels"][1]["id"], "jev-latest");
+        assert!(!row.to_string().contains("good-key"));
+
+        let catalog = crate::provider::catalog_all().unwrap();
+        assert!(catalog.iter().all(|m| m.provider != "typesafe"));
+        // Its key is no reason to pick it, as the default or by name.
+        for model in [None, Some("typesafe/jev-latest"), Some("jev-latest")] {
+            let resolved = crate::provider::resolve(None, model, None, None, None);
+            if let Ok(resolved) = resolved {
+                assert_ne!(resolved.model.provider, "typesafe");
+                assert!(resolved.providers.iter().all(|p| p.id() != "typesafe"));
+            }
+        }
     }
 
     #[test]

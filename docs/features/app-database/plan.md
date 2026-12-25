@@ -97,6 +97,7 @@ Shell commands: `chat_delete`, `workspace_remove`. Engine RPC: `get_provider_usa
 | GitHub Copilot | GitHub device flow; per-account API host (`api.business.githubcopilot.com` for Business seats) | Chat Completions or Responses per model (`supported_endpoints`); `x-initiator` and vision header per request |
 | Amazon Bedrock | Bedrock API key (Bearer), IAM keys, or an AWS profile (`~/.aws`: keys, `credential_process`, SSO with token refresh, assume-role via `source_profile` / `credential_source` / `web_identity_token_file`) / env keys, EKS web identity or the ECS/EKS container endpoint (SigV4); region from the saved setting, else `AWS_REGION` / `AWS_DEFAULT_REGION` | Converse stream (AWS event-stream); adaptive thinking with an effort for Claude models models.dev gives named efforts. Models models.dev serves on the Mantle endpoint (`provider.shape: responses`) use Responses at `bedrock-mantle.<region>.api.aws`, Bearer or SigV4 (`bedrock-mantle`) |
 | Microsoft Foundry | Resource + API key, deployments listed by the user | OpenAI v1; Anthropic model deployments via `/anthropic` |
+| TypeSafe | API key | System One (`systemone`): decision models only, listed but never sent a chat (`kind: "decision"`) |
 
 **Thinking:** models.dev says *what* a model supports (levels, budgets,
 whether it can stop thinking); the provider's `thinkingFormat` says *how* its
@@ -118,7 +119,14 @@ vision input, `reasoning_options` → Evo's thinking-level map (efforts, off
 toggle, token budget), `interleaved` → reasoning replay, per-model
 `provider.npm/api` → wire protocol and endpoint. The provider catalog
 (`evo-runtime/data/provider_catalog.json`) holds connection facts only (wire
-API, endpoint, credential variable, headers, routes, `modelsDevId`).
+API, endpoint, credential variable, headers, routes, `modelsDevId`), and
+`kind: "decision"` for a provider whose models cannot chat; an entry without
+`kind` is for chat. `CatalogProvider::models` is empty for a decision
+provider, so nothing that chooses a model can meet one; the settings page
+reads its models from the discovered list (`decisionModels`). Providers that
+neither EvoFlux nor models.dev has are written in `data/own_providers.json`;
+`gen_provider_catalog.py` copies them into every catalog it makes, and a test
+fails when one is missing.
 
 ### 3.4 Data and storage
 
