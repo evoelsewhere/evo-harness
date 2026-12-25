@@ -28,7 +28,7 @@ Done when: the first release is out.
 
 - [x] T5 [FR-4] After the ACP changes for keelgate: offer no other mode, and no sign-in — `crates/evo-cli/src/acp/`
 - [x] T6 [FR-6, FR-10] Commands fail without `EVO_SHELL_PATH`; sessions go on; slow tools — `crates/evo-cli/src/keelgate.rs`, `crates/evo-cli/tests/keelgate.rs`
-- [ ] T7 [FR-9] The first release, `keelgate-v0.1.0`
+- [x] T7 [FR-9] The first release, `keelgate-v0.1.0`
 
 ### Phase 4 — As the other harnesses in keelgate
 
@@ -45,7 +45,7 @@ Done when: its tests pass in CI.
 | FR-1 to FR-7, FR-10 to FR-14, NFR-1 | `cargo test … --test keelgate` | 26 passed, Linux x64 in CI and Intel macOS, 2026-12-26 |
 | FR-3, that the workspace of the test is hostile | the same files with `evo` 4.21.1: the hooks ran, the library was opened, and the model was told of the skill, the agent type, `SYSTEM.md` and `AGENTS.md` | by hand, macOS, 2026-12-25 |
 | FR-8, NFR-3 | `keelgate-build.yml`: both packages, each with a turn in `alpine:3.22` | passed, 2026-12-26 |
-| FR-9 | the first release | not run |
+| FR-9 | the release `keelgate-v0.1.0`: both packages and the sums, which match; the latest release is still the app's | passed, 2026-12-26 |
 | NFR-2 | `cargo test --workspace` with the default features | 3618 passed, 14 ignored, Linux, 2026-12-26 |
 | HTTPS and DNS from the static program | a turn against `https://example.com` in `alpine:3.22`: its HTTP answer came back | by hand, x64, 2026-12-26 |
 | SC-1 | a real task in keelgate | not run |

@@ -5,7 +5,7 @@
 | Status | In progress |
 | Area | engine · `evo-cli` · `evo-extensions` · release pipeline |
 | Created | 2026-12-25 |
-| Updated | 2026-12-25 |
+| Updated | 2026-12-26 |
 | Plan | [plan.md](plan.md) |
 | Tasks | [tasks.md](tasks.md) |
 | Related | [Evo in other apps (ACP)](../acp/spec.md), [Command line](../command-line/spec.md) |
