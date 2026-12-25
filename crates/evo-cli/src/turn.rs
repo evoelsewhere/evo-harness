@@ -550,7 +550,7 @@ impl<'a> Watch<'a> {
                 self.end_line();
                 let id = message["toolCallId"].as_str().unwrap_or_default();
                 if !id.is_empty() && !self.look.calls.contains_key(id) {
-                    if let Some(call) = engine.late_call(id).await {
+                    if let Some(call) = engine.late_call(|start| start["toolCallId"] == id).await {
                         Box::pin(self.handle(engine, &call)).await?;
                     }
                 }

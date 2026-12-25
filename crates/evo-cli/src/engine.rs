@@ -397,21 +397,10 @@ impl Engine {
         })
     }
 
-    /// What tells of the tool call `id`, when it comes only after the question
-    /// about the call. Other messages keep their order.
-    pub async fn late_call(&mut self, id: &str) -> Option<Value> {
-        const WITHIN: Duration = Duration::from_millis(500);
-        let tells = |message: &Value| {
-            message["type"] == "tool_execution_start" && message["toolCallId"] == id
-        };
-        let end = tokio::time::Instant::now() + WITHIN;
-        loop {
-            if let Some(at) = self.waiting.iter().position(&tells) {
-                return self.waiting.remove(at);
-            }
-            let message = tokio::time::timeout_at(end, self.messages.recv()).await;
-            self.waiting.push_back(message.ok().flatten()?);
-        }
+    /// The start of the tool call that `is_meant` picks, when it comes only
+    /// after the question about the call. Other messages keep their order.
+    pub async fn late_call(&mut self, is_meant: impl Fn(&Value) -> bool) -> Option<Value> {
+        late_call(&mut self.waiting, &mut self.messages, is_meant).await
     }
 
     /// The engine's next message. Can be dropped while it waits.
@@ -620,5 +609,63 @@ pub fn same_folder(a: &Path, b: &Path) -> bool {
     match (a.canonicalize(), b.canonicalize()) {
         (Ok(a), Ok(b)) => a == b,
         _ => a == b,
+    }
+}
+
+async fn late_call(
+    waiting: &mut VecDeque<Value>,
+    messages: &mut mpsc::UnboundedReceiver<Value>,
+    is_meant: impl Fn(&Value) -> bool,
+) -> Option<Value> {
+    const WITHIN: Duration = Duration::from_millis(500);
+    let tells = |message: &Value| message["type"] == "tool_execution_start" && is_meant(message);
+    let end = tokio::time::Instant::now() + WITHIN;
+    loop {
+        if let Some(at) = waiting.iter().position(&tells) {
+            return waiting.remove(at);
+        }
+        let message = tokio::time::timeout_at(end, messages.recv()).await;
+        waiting.push_back(message.ok().flatten()?);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn start(id: &str, args: Value) -> Value {
+        json!({"type":"tool_execution_start", "toolCallId":id, "toolName":"mcp__a__b", "args":args})
+    }
+
+    #[tokio::test]
+    async fn a_late_call_is_found_and_the_other_messages_keep_their_order() {
+        let (sender, mut messages) = mpsc::unbounded_channel();
+        let mut waiting = VecDeque::from([json!({"n": 1})]);
+        let other = start("x", json!({"text": "tea"}));
+        let meant = start("y", json!({"text": "milk"}));
+        for message in [
+            json!({"n": 2}),
+            other.clone(),
+            meant.clone(),
+            json!({"n": 3}),
+        ] {
+            sender.send(message).unwrap();
+        }
+        let is_meant = |call: &Value| call["args"] == json!({"text": "milk"});
+        let found = late_call(&mut waiting, &mut messages, is_meant).await;
+        assert_eq!(found, Some(meant));
+        assert_eq!(waiting, [json!({"n": 1}), json!({"n": 2}), other]);
+        assert_eq!(messages.recv().await, Some(json!({"n": 3})));
+    }
+
+    #[tokio::test]
+    async fn a_call_nobody_tells_of_is_not_waited_for_long() {
+        let (sender, mut messages) = mpsc::unbounded_channel();
+        let mut waiting = VecDeque::new();
+        sender.send(json!({"n": 1})).unwrap();
+        let wait = late_call(&mut waiting, &mut messages, |_| true);
+        let found = tokio::time::timeout(Duration::from_secs(5), wait).await;
+        assert_eq!(found, Ok(None));
+        assert_eq!(waiting, [json!({"n": 1})]);
     }
 }

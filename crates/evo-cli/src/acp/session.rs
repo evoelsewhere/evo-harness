@@ -248,11 +248,7 @@ impl Worker {
         let call = message["toolCallId"].as_str().filter(|id| !id.is_empty());
         if let Some(id) = call {
             if self.translator.call(Some(id), "", &Value::Null).is_none() {
-                if let Some(start) = self.engine.late_call(id).await {
-                    for update in self.translator.updates(&start) {
-                        self.tell(update);
-                    }
-                }
+                self.late_call(|start| start["toolCallId"] == id).await;
             }
         }
         let about = call.and_then(|id| self.translator.call(Some(id), "", &Value::Null));
@@ -262,6 +258,16 @@ impl Worker {
         }
         self.open.insert(id.to_string(), Open::Engine(message));
         Ok(())
+    }
+
+    /// Show the client a call that the engine asks about before it tells of it:
+    /// a question must not come before its call.
+    async fn late_call(&mut self, is_meant: impl Fn(&Value) -> bool) {
+        if let Some(start) = self.engine.late_call(is_meant).await {
+            for update in self.translator.updates(&start) {
+                self.tell(update);
+            }
+        }
     }
 
     /// Put `question` to the person, in a task of its own; `false` when it has
@@ -345,11 +351,17 @@ impl Worker {
         if self.stopping {
             return self.give(id, connectors::failed("Stopped.")).await;
         }
+        let args = &message["arguments"];
+        let asks = tool.asks() && self.engine.approval != Approval::Auto;
+        if asks && self.translator.call(None, name, args).is_none() {
+            self.late_call(|start| start["toolName"] == name && start["args"] == *args)
+                .await;
+        }
         if self.engine.is_closed(id) {
             return Ok(());
         }
-        let about = self.translator.call(None, name, &message["arguments"]);
-        if tool.asks() && self.engine.approval != Approval::Auto {
+        let about = self.translator.call(None, name, args);
+        if asks {
             // The engine's time limit rests while the person decides.
             self.waiting(id, true).await?;
             self.ask(id, about, &tool.question(id, &arguments));
