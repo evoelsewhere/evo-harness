@@ -1749,6 +1749,18 @@ fn schema(types: &[AgentType]) -> Tool {
     }
 }
 
+/// The tools of `active` that the limits of `agent` leave (the keelgate build,
+/// docs/features/keelgate-build/spec.md, FR-14). A subagent never delegates.
+fn within_limits(agent: &AgentType, active: Vec<String>) -> Vec<String> {
+    let named = |names: &[String], tool: &str| names.iter().any(|name| agents::means(name, tool));
+    active
+        .into_iter()
+        .filter(|tool| !matches!(tool.as_str(), "agent" | "message_agent"))
+        .filter(|tool| agent.tools.as_ref().is_none_or(|only| named(only, tool)))
+        .filter(|tool| !named(&agent.without, tool))
+        .collect()
+}
+
 #[async_trait]
 impl AgentTool for SubagentTool {
     fn schema(&self) -> &Tool {
@@ -1826,17 +1838,20 @@ impl AgentTool for SubagentTool {
         };
 
         // An agent type's tool list narrows the parent's active tools.
-        let requested = agent.tools.as_ref().map(|wanted| {
+        let limited = agent.tools.is_some() || !agent.without.is_empty();
+        let requested = limited.then(|| {
             let active: Vec<String> = parent
                 .execution_context()
                 .ok()
                 .and_then(|context| context.get("tools").cloned())
                 .and_then(|tools| serde_json::from_value(tools).ok())
                 .unwrap_or_default();
+            if cfg!(not(feature = "full")) {
+                return within_limits(&agent, active);
+            }
             // Talking to other agents is part of every agent type.
+            let wanted = agent.tools.iter().flatten().map(String::as_str);
             wanted
-                .iter()
-                .map(String::as_str)
                 .chain(crate::tools::mesh::TOOL_NAMES)
                 .filter(|name| active.iter().any(|a| a == name))
                 .map(str::to_string)

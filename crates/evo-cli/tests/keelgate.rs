@@ -924,3 +924,45 @@ fn only_plain_files_of_the_repository_are_read() {
     client.say(&session, "hello again");
     assert!(!json!(world.requests()).to_string().contains("OUTSIDE"));
 }
+
+// ── agent files (spec FR-14) ─────────────────────────────────────────────────
+
+#[cfg(unix)]
+#[test]
+fn the_limits_of_an_agent_file_hold() {
+    let world = World::new();
+    let agents = world.agent().join("agents");
+    std::fs::create_dir(&agents).unwrap();
+    for (name, limits) in [
+        ("reader", "tools: [Read, Skill]"),
+        ("quiet", "disallowedTools: Bash, Write, Grep, mcp__echo"),
+        ("careful", "access: read-only"),
+    ] {
+        let text = format!("---\nname: {name}\ndescription: x\n{limits}\n---\nYou are {name}.\n");
+        std::fs::write(agents.join(format!("{name}.md")), text).unwrap();
+    }
+    let mut client = Client::start(&world, |_| {});
+    let server = json!([{"name": "echo", "command": echo_server(), "args": [], "env": []}]);
+    let session = client.session(&world, server);
+    let mut tools_of = |name: &str, prompt: &str| {
+        let call = json!({"description": "x", "prompt": prompt, "agentType": name});
+        client.say(&session, &format!("call agent {call}"));
+        let requests = world.requests();
+        let its_own = |request: &&Value| {
+            let messages = request["messages"].to_string();
+            messages.contains(&format!("You are {name}."))
+                && messages.contains("You are a subagent")
+        };
+        sorted(&offered(requests.iter().find(its_own).unwrap()))
+    };
+    assert_eq!(tools_of("reader", "look"), ["read", "skill"]);
+    assert_eq!(
+        tools_of("quiet", "look"),
+        ["edit", "read", "skill", "update_todos"]
+    );
+    tools_of("careful", "child, run: echo x > made");
+    assert!(!world.work().join("made").exists());
+    assert!(json!(world.requests())
+        .to_string()
+        .contains("this agent is read-only"));
+}

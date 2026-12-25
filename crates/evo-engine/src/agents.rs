@@ -40,6 +40,8 @@ pub struct AgentType {
     pub description: String,
     /// `None`: every tool the parent has.
     pub tools: Option<Vec<String>>,
+    /// Tools it does not have, whatever `tools` says.
+    pub without: Vec<String>,
     /// `None` or `inherit`: the parent's model.
     pub model: Option<String>,
     pub worktree: bool,
@@ -139,6 +141,7 @@ pub fn builtin() -> Vec<AgentType> {
         name: name.into(),
         description: description.into(),
         tools: None,
+        without: Vec::new(),
         model: None,
         worktree: false,
         read_only: false,
@@ -256,6 +259,25 @@ fn evo_tool_name(name: &str) -> String {
     }
 }
 
+/// The tool a name in `disallowedTools` leaves out. Searching is `bash` here, so
+/// a name of a search tool leaves out nothing: it must not take every command.
+fn left_out_name(name: &str) -> Option<String> {
+    match name.trim().to_ascii_lowercase().as_str() {
+        "" | "grep" | "glob" | "ls" => None,
+        _ => Some(evo_tool_name(name)),
+    }
+}
+
+/// Whether `name` in an agent file means `tool`: a connector's tool in any case,
+/// and `mcp__server` or `mcp__server__*` all tools of a connector.
+pub fn means(name: &str, tool: &str) -> bool {
+    let tool = tool.to_ascii_lowercase();
+    let name = name.to_ascii_lowercase();
+    let server = name.trim_end_matches('*').trim_end_matches("__");
+    let whole_server = server.starts_with("mcp__") && !server["mcp__".len()..].contains("__");
+    tool == name || whole_server && tool.starts_with(&format!("{server}__"))
+}
+
 /// Every agent type for `cwd`: project, user, then built-in; first name wins.
 pub fn load(cwd: &Path) -> Vec<AgentType> {
     let mut types = load_sourced(&sourced_dirs(cwd));
@@ -365,6 +387,19 @@ pub fn parse(file: &Path) -> Result<AgentType, String> {
         tools.retain(|tool| seen.insert(tool.clone()));
         tools
     });
+    // Only the keelgate build knows `disallowedTools`.
+    let without = match front.get("disallowedTools") {
+        _ if cfg!(feature = "full") => Vec::new(),
+        None | Some(Value::Null) => Vec::new(),
+        Some(Value::Array(items)) => items
+            .iter()
+            .filter_map(Value::as_str)
+            .filter_map(left_out_name)
+            .collect(),
+        Some(Value::String(list)) => list.split(',').filter_map(left_out_name).collect(),
+        // A limit that cannot be read must not be a limit that is missing.
+        Some(_) => return Err("disallowedTools must be a list of tool names".into()),
+    };
     let model = front
         .get("model")
         .and_then(Value::as_str)
@@ -412,6 +447,7 @@ pub fn parse(file: &Path) -> Result<AgentType, String> {
         name,
         description: description.to_string(),
         tools,
+        without,
         model,
         worktree,
         read_only,
