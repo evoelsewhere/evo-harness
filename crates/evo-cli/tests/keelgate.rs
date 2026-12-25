@@ -139,6 +139,17 @@ fn offered(request: &Value) -> Vec<String> {
     tools.iter().map(name).collect()
 }
 
+/// What the tools answered, of the agent and its subagents.
+fn tool_results(world: &World) -> Vec<String> {
+    let requests = world.requests();
+    let messages = requests.iter().filter_map(|r| r["messages"].as_array());
+    messages
+        .flatten()
+        .filter(|message| message["role"] == "tool")
+        .map(|message| message["content"].to_string())
+        .collect()
+}
+
 fn sorted<S: ToString>(names: &[S]) -> Vec<String> {
     let mut names: Vec<String> = names.iter().map(S::to_string).collect();
     names.sort();
@@ -847,6 +858,24 @@ fn a_compaction_waits_for_its_hook() {
     assert_eq!(compactions[0]["trigger"], "auto");
 }
 
+/// Also the one that a provider makes necessary, which calls the conversation
+/// too long.
+#[cfg(unix)]
+#[test]
+fn a_compaction_after_a_refused_request_waits_for_its_hook() {
+    let world = World::new();
+    let relay = Relay::new(&world);
+    let mut client = Client::start(&world, |_| {});
+    let session = client.session(&world, json!([]));
+    client.say(&session, &"tea and cake ".repeat(3000));
+    client.say(&session, "and more tea");
+    assert!(relay.events("PreCompact").is_empty());
+    client.say(&session, "too long once");
+    let compactions = relay.events("PreCompact");
+    assert_eq!(compactions.len(), 1, "{compactions:?}");
+    assert_eq!(compactions[0]["trigger"], "auto");
+}
+
 // ── the repository's text (spec FR-13) ───────────────────────────────────────
 
 #[test]
@@ -962,6 +991,10 @@ fn the_limits_of_an_agent_file_hold() {
         ("quiet", "disallowedTools: Bash, Write, Grep, mcp__echo"),
         ("careful", "access: read-only"),
         ("mute", "tools: []"),
+        (
+            "searcher",
+            "tools: [Read, Grep, Edit, mcp__echo]\naccess: read-only-commands",
+        ),
     ] {
         let text = format!("---\nname: {name}\ndescription: x\n{limits}\n---\nYou are {name}.\n");
         std::fs::write(agents.join(format!("{name}.md")), text).unwrap();
@@ -991,4 +1024,68 @@ fn the_limits_of_an_agent_file_hold() {
     assert!(json!(world.requests())
         .to_string()
         .contains("this agent is read-only"));
+
+    // Commands that read, and its other tools without that limit.
+    std::fs::write(world.work().join("list.txt"), "tea\n").unwrap();
+    let before = tool_results(&world).len();
+    let tools = tools_of("searcher", "child, run: touch made");
+    assert!(
+        tools.contains(&"bash".into()) && tools.contains(&"edit".into()),
+        "{tools:?}"
+    );
+    let echo = tools.iter().find(|t| t.ends_with("__echo")).unwrap();
+    assert!(!world.work().join("made").exists());
+    tools_of("searcher", "child, run: grep -n tea list.txt");
+    let edit = json!({"path": "list.txt", "oldText": "tea", "newText": "cake"});
+    tools_of("searcher", &format!("child, call edit {edit}"));
+    let words = json!({"message": "said to the server"});
+    tools_of("searcher", &format!("child, call {echo} {words}"));
+    let results = tool_results(&world).split_off(before);
+    let has = |text: &str| results.iter().any(|result| result.contains(text));
+    assert!(has("may only run commands that read"), "{results:?}");
+    assert!(has("1:tea"), "{results:?}");
+    assert!(has("echo: said to the server"), "{results:?}");
+    let list = std::fs::read_to_string(world.work().join("list.txt")).unwrap();
+    assert_eq!(list, "cake\n");
+}
+
+/// With very many tools the client's are offered through one that calls them:
+/// the limits hold for the tool that is meant.
+#[test]
+fn the_limits_of_an_agent_file_hold_for_very_many_tools() {
+    let world = World::new();
+    let agents = world.agent().join("agents");
+    std::fs::create_dir(&agents).unwrap();
+    for (name, limits) in [
+        ("one", "tools: [Read, mcp__echo__echo]"),
+        ("without", "disallowedTools: [mcp__echo__add_note]"),
+        ("none", "tools: [Read]"),
+    ] {
+        let text = format!("---\nname: {name}\ndescription: x\n{limits}\n---\nYou are {name}.\n");
+        std::fs::write(agents.join(format!("{name}.md")), text).unwrap();
+    }
+    let mut client = Client::start(&world, |_| {});
+    let many = json!([{"name": "ECHO_MORE_TOOLS", "value": "60"}]);
+    let server = json!([{"name": "echo", "command": echo_server(), "args": [], "env": many}]);
+    let session = client.session(&world, server);
+    let mut answer = |kind: &str, tool: &str| {
+        let call = json!({"name": tool, "arguments": {"message": "hi", "text": "hi"}});
+        let prompt = format!("child, call mcp_call_tool {call}");
+        let call = json!({"description": "x", "prompt": prompt, "agentType": kind});
+        client.say(&session, &format!("call agent {call}"));
+        tool_results(&world).pop().unwrap()
+    };
+    for kind in ["one", "without"] {
+        let said = answer(kind, "mcp__echo__echo");
+        assert!(said.contains("echo: hi"), "{kind}: {said}");
+        let said = answer(kind, "mcp__echo__add_note");
+        assert!(
+            said.contains("does not have `mcp__echo__add_note`"),
+            "{kind}: {said}"
+        );
+    }
+    let said = answer("one", "mcp__echo__more_1");
+    assert!(said.contains("does not have"), "{said}");
+    let said = answer("none", "mcp__echo__echo");
+    assert!(!said.contains("echo: hi"), "{said}");
 }

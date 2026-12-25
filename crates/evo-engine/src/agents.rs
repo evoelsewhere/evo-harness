@@ -47,6 +47,8 @@ pub struct AgentType {
     pub worktree: bool,
     /// Refuse writes and state-changing commands (see [`crate::read_only`]).
     pub read_only: bool,
+    /// Refuse only state-changing commands; its other tools work as usual.
+    pub commands_read_only: bool,
     /// `None` or `inherit`: the parent's thinking level.
     pub thinking: Option<ThinkingLevel>,
     /// `None`: [`DEFAULT_MAX_TURNS`].
@@ -145,6 +147,7 @@ pub fn builtin() -> Vec<AgentType> {
         model: None,
         worktree: false,
         read_only: false,
+        commands_read_only: false,
         thinking: None,
         max_turns: None,
         prompt: prompt.into(),
@@ -410,11 +413,14 @@ pub fn parse(file: &Path) -> Result<AgentType, String> {
         })
         .map(str::to_string);
     let worktree = front.get("isolation").and_then(Value::as_str) == Some("worktree");
-    let read_only = match front.get("access") {
-        None | Some(Value::Null) => false,
+    let (read_only, commands_read_only) = match front.get("access") {
+        None | Some(Value::Null) => (false, false),
         Some(Value::String(access)) => match access.trim() {
-            "read-only" | "readonly" => true,
-            "full" => false,
+            "read-only" | "readonly" => (true, false),
+            // Only the keelgate build knows it: for an agent that may search,
+            // which is `bash` here, but not run commands.
+            "read-only-commands" if cfg!(not(feature = "full")) => (false, true),
+            "full" => (false, false),
             other => return Err(format!("access `{other}` must be `read-only` or `full`")),
         },
         Some(_) => return Err("access must be `read-only` or `full`".into()),
@@ -451,6 +457,7 @@ pub fn parse(file: &Path) -> Result<AgentType, String> {
         model,
         worktree,
         read_only,
+        commands_read_only,
         thinking,
         max_turns,
         prompt,

@@ -54,7 +54,7 @@ use evo_agent::error::AgentError;
 use evo_agent::types::{AgentToolResult, TextContentOrImage, ToolExecutionMode, ToolResultPartial};
 use evo_agent::{AgentEmitter, AgentEvent, AgentMessage};
 use evo_ai::types::{AssistantMessageEvent, Schema, Tool, Usage};
-use evo_harness::agent_harness::{AgentHarness, WeakAgentHarness};
+use evo_harness::agent_harness::{AgentHarness, ChildToolGuard, WeakAgentHarness};
 use evo_harness::session::memory::{InMemorySessionStorage, SystemClock};
 use evo_harness::session::session::DefaultIdGenerator;
 use evo_harness::session::types::SessionMetadata;
@@ -1752,13 +1752,51 @@ fn schema(types: &[AgentType]) -> Tool {
 /// The tools of `active` that the limits of `agent` leave (the keelgate build,
 /// docs/features/keelgate-build/spec.md, FR-14). A subagent never delegates.
 fn within_limits(agent: &AgentType, active: Vec<String>) -> Vec<String> {
-    let named = |names: &[String], tool: &str| names.iter().any(|name| agents::means(name, tool));
+    let connectors = |name: &String| name.to_ascii_lowercase().starts_with("mcp__");
+    let some = agent.tools.iter().flatten().any(connectors);
     active
         .into_iter()
         .filter(|tool| !matches!(tool.as_str(), "agent" | "message_agent"))
-        .filter(|tool| agent.tools.as_ref().is_none_or(|only| named(only, tool)))
-        .filter(|tool| !named(&agent.without, tool))
+        .filter(|tool| match tool.as_str() {
+            // With many tools of the client these two stand for all of them:
+            // `limits_guard` looks at the one that is meant.
+            MCP_SEARCH | MCP_CALL => agent.tools.is_none() || some,
+            tool => allowed(agent, tool),
+        })
         .collect()
+}
+
+/// How `evo` offers very many tools of MCP servers (`evo-cli`, `connectors.rs`).
+const MCP_SEARCH: &str = "mcp_search_tools";
+const MCP_CALL: &str = "mcp_call_tool";
+
+fn allowed(agent: &AgentType, tool: &str) -> bool {
+    let named = |names: &[String]| names.iter().any(|name| agents::means(name, tool));
+    agent.tools.as_deref().is_none_or(named) && !named(&agent.without)
+}
+
+/// What checks every tool call of `agent`: its `access`, and which tool a call
+/// through [`MCP_CALL`] means.
+fn limits_guard(agent: &AgentType) -> Option<ChildToolGuard> {
+    let access: Option<fn(&str, &Value) -> Result<(), String>> = if agent.read_only {
+        Some(crate::read_only::guard)
+    } else if agent.commands_read_only {
+        Some(crate::read_only::guard_commands)
+    } else {
+        None
+    };
+    let limited = agent.tools.is_some() || !agent.without.is_empty();
+    if cfg!(feature = "full") || !limited {
+        return access.map(|check| Arc::new(check) as ChildToolGuard);
+    }
+    let agent = agent.clone();
+    Some(Arc::new(move |tool: &str, args: &Value| {
+        let meant = args["name"].as_str().unwrap_or_default();
+        if tool == MCP_CALL && !allowed(&agent, meant) {
+            return Err(format!("Refused: this agent does not have `{meant}`."));
+        }
+        access.map_or(Ok(()), |check| check(tool, args))
+    }))
 }
 
 #[async_trait]
@@ -1938,10 +1976,8 @@ impl AgentTool for SubagentTool {
                 .into_iter()
                 .map(evo_harness::types::HarnessTool::new),
         );
-        // A read-only type is held to it by a guard on every tool call.
-        let guard = agent.read_only.then(|| {
-            Arc::new(crate::read_only::guard) as evo_harness::agent_harness::ChildToolGuard
-        });
+        // A type is held to its limits by a guard on every tool call.
+        let guard = limits_guard(&agent);
         let child = match parent
             .create_child_guarded(
                 session,

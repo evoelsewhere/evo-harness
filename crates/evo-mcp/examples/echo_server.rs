@@ -65,7 +65,18 @@ impl ServerHandler for Echo {
             "Store a note (changes the server's state)",
             schema(serde_json::json!({"text": {"type": "string"}}), &["text"]),
         );
-        Ok(ListToolsResult::with_all_items(vec![echo, note]))
+        let mut tools = vec![echo, note];
+        // Many tools, for tests of how they are offered.
+        let more = std::env::var("ECHO_MORE_TOOLS").ok();
+        for index in 0..more.and_then(|more| more.parse().ok()).unwrap_or(0) {
+            let name = format!("more_{index}");
+            tools.push(Tool::new(
+                name,
+                "One of many",
+                schema(serde_json::json!({}), &[]),
+            ));
+        }
+        Ok(ListToolsResult::with_all_items(tools))
     }
 
     async fn call_tool(

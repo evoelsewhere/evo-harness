@@ -317,7 +317,9 @@ impl ExternalToolBackend for ExternalTools {
         // Child requests have no trusted session routing in the external bridge.
         // Host task-local provenance, never caller arguments, controls this gate.
         // Fail before allocating a request or emitting any external event.
-        if evo_agent::tool_execution_scope::is_child_execution() {
+        // The keelgate build has no such tools of the session itself, only those
+        // of the client's MCP servers, which answer a subagent as anybody.
+        if cfg!(feature = "full") && evo_agent::tool_execution_scope::is_child_execution() {
             return Err(AgentError::Tool(
                 "external tools are unsupported in child agents: the external bridge does not support child-session routing".into(),
             ));
@@ -419,6 +421,7 @@ Review only.
 
     include!("external_tools_result_tests.rs");
     include!("external_tools_broker_tests.rs");
+    #[cfg(feature = "full")]
     include!("external_tools_child_tests.rs");
     include!("external_tools_failure_ordering_tests.rs");
 }

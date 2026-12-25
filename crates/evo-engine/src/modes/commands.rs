@@ -22,6 +22,8 @@ pub(super) struct Answerer<'a, 'p> {
 /// The reply to one command. The match is exhaustive over [`Command`], so a
 /// command added to the table without an answer here or in the loop does not
 /// compile.
+// The keelgate build answers fewer commands and needs less of the context.
+#[cfg_attr(not(feature = "full"), allow(unused_variables))]
 pub(super) async fn answer(
     ctx: Answerer<'_, '_>,
     command: Command,

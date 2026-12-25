@@ -76,6 +76,9 @@ fn script(request: &Value) -> Value {
     } else if let Some((_, command)) = text.split_once("child, run: ") {
         // The engine can put its own words around a child's task.
         tool("bash", json!({ "command": command.lines().next() }))
+    } else if let Some((_, call)) = text.split_once("child, call ") {
+        let (name, args) = call.lines().next().unwrap().split_once(' ').unwrap();
+        tool(name, serde_json::from_str(args).unwrap())
     } else if text.contains("child: read the notes") {
         std::thread::sleep(Duration::from_secs(2));
         tool("read", json!({"path": "notes.txt"}))
@@ -255,13 +258,31 @@ fn answer(mut stream: TcpStream, requests: &Mutex<Vec<Value>>) {
     };
     let path = head.split(' ').nth(1).unwrap_or_default().to_string();
     let request = as_chat(request, &path);
-    requests.lock().unwrap().push(request.clone());
+    let last = request["messages"].as_array().and_then(|all| all.last());
+    let last = last.map(Value::to_string).unwrap_or_default();
+    let too_long = {
+        let mut requests = requests.lock().unwrap();
+        // Refused once: the engine makes the conversation shorter and asks again.
+        let refused = |earlier: &Value| earlier.to_string().contains("too long once");
+        let too_long = last.contains("too long once") && !requests.iter().any(refused);
+        requests.push(request.clone());
+        too_long
+    };
+    if too_long {
+        let body = r#"{"error":{"message":"prompt is too long: 9 tokens > 8 maximum"}}"#;
+        let _ = write!(
+            stream,
+            "HTTP/1.1 400 Bad Request\r\ncontent-type: application/json\r\nconnection: close\r\ncontent-length: {}\r\n\r\n{body}",
+            body.len()
+        );
+        hang_up(stream);
+        return;
+    }
     // Models whose usage is used up: `spent` always, `tired` after its first
     // step, `busy` as one that only has too much to do.
     let model = request["model"].as_str().unwrap_or_default();
     // A provider that refuses for good.
-    let last = request["messages"].as_array().and_then(|all| all.last());
-    if model == "denied" || last.is_some_and(|last| last.to_string().contains("deny this")) {
+    if model == "denied" || last.contains("deny this") {
         let body = r#"{"error":{"message":"budget exceeded: the run's limit is 2 USD"}}"#;
         let _ = write!(
             stream,

@@ -42,7 +42,7 @@ Done when: its tests pass in CI.
 
 | Requirement | Test or check | Result |
 | --- | --- | --- |
-| FR-1 to FR-7, FR-10 to FR-14, NFR-1 | `cargo test … --test keelgate` | 24 passed, Linux x64 in CI and Intel macOS, 2026-12-26 |
+| FR-1 to FR-7, FR-10 to FR-14, NFR-1 | `cargo test … --test keelgate` | 26 passed, Linux x64 in CI and Intel macOS, 2026-12-26 |
 | FR-3, that the workspace of the test is hostile | the same files with `evo` 4.21.1: the hooks ran, the library was opened, and the model was told of the skill, the agent type, `SYSTEM.md` and `AGENTS.md` | by hand, macOS, 2026-12-25 |
 | FR-8, NFR-3 | `keelgate-build.yml`: both packages, each with a turn in `alpine:3.22` | passed, 2026-12-26 |
 | FR-9 | the first release | not run |

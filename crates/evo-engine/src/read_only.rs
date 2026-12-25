@@ -53,6 +53,23 @@ pub fn guard(tool: &str, args: &Value) -> Result<(), String> {
     })
 }
 
+/// Check one tool call of an agent with `access: read-only-commands`: its
+/// commands as those of a read-only agent, and no other tool.
+pub fn guard_commands(tool: &str, args: &Value) -> Result<(), String> {
+    let shell = match tool {
+        "bash" => Shell::Bash,
+        "powershell" => Shell::PowerShell,
+        _ => return Ok(()),
+    };
+    let command = args.get("command").and_then(Value::as_str).unwrap_or("");
+    check_command(command, shell).map_err(|reason| {
+        format!(
+            "Refused: this agent may only run commands that read, and the command {reason}. Use \
+             commands that search, list or read; split a complex command into simple ones."
+        )
+    })
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Shell {
     Bash,
