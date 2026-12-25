@@ -1334,49 +1334,104 @@ fn the_client_learns_why_a_turn_ended() {
     }
 }
 
-/// A connector that starts a machine first (FR-19).
+/// A whole PNG file of one pixel.
+const PICTURE: &str = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
+
+/// A server with `tools` tools, `do_0` and on, that answer after `seconds`.
 #[cfg(unix)]
-#[test]
-#[ignore = "takes over a minute"]
-fn a_slow_connector_is_waited_for() {
-    let world = World::new();
-    let server = world.dir.path().join("slow.py");
+fn python_server(world: &World, name: &str, tools: usize, seconds: u32) -> Value {
     let script = r#"
 import json, sys, time
 for line in sys.stdin:
     ask = json.loads(line)
     if "id" not in ask:
         continue
-    method = ask["method"]
+    method, answer = ask["method"], {"jsonrpc": "2.0", "id": ask["id"]}
     if method == "initialize":
-        result = {"protocolVersion": ask["params"]["protocolVersion"],
-                  "capabilities": {"tools": {}}, "serverInfo": {"name": "slow", "version": "1"}}
+        answer["result"] = {"protocolVersion": ask["params"]["protocolVersion"],
+            "capabilities": {"tools": {}}, "serverInfo": {"name": "test", "version": "1"}}
     elif method == "tools/list":
-        result = {"tools": [{"name": "start", "description": "Start it",
-                             "inputSchema": {"type": "object"}}]}
+        answer["result"] = {"tools": [{"name": f"do_{n}", "description": "Do it",
+            "inputSchema": {"type": "object"}} for n in range(int(sys.argv[1]))]}
     elif method == "tools/call":
-        time.sleep(65)
-        result = {"content": [{"type": "text", "text": "started at last"}]}
+        time.sleep(int(sys.argv[2]))
+        kind = ask["params"].get("arguments", {}).get("as")
+        picture = {"mimeType": "image/png"}
+        if kind == "image":
+            part = {"type": "image", "data": sys.argv[3], **picture}
+        elif kind == "resource":
+            part = {"type": "resource", "resource": {"uri": "x:/a.png", "blob": sys.argv[3], **picture}}
+        else:
+            part = {"type": "text", "text": "done at last"}
+        answer["result"] = {"content": [part]}
     else:
-        error = {"code": -32601, "message": "no such method"}
-        print(json.dumps({"jsonrpc": "2.0", "id": ask["id"], "error": error}), flush=True)
-        continue
-    print(json.dumps({"jsonrpc": "2.0", "id": ask["id"], "result": result}), flush=True)
+        answer["error"] = {"code": -32601, "message": "no such method"}
+    print(json.dumps(answer), flush=True)
 "#;
-    std::fs::write(&server, script).unwrap();
+    let path = world.dir.path().join("server.py");
+    std::fs::write(&path, script).unwrap();
+    json!({"name": name, "command": "python3", "env": [],
+        "args": [path, tools.to_string(), seconds.to_string(), PICTURE]})
+}
+
+#[cfg(unix)]
+#[test]
+fn with_very_many_tools_those_the_client_names_stay_direct() {
+    let world = World::new();
     let mut client = Client::start(&world, &["--approval", "auto"]);
     initialize(&mut client, 1);
+    let many = python_server(&world, "many", 45, 0);
+    let mut servers = echo();
+    servers.as_array_mut().unwrap().push(many);
     let created = client.request(
         "session/new",
-        json!({"cwd": world.work(), "mcpServers": [
-            {"name": "slow", "command": "python3", "args": [server], "env": []}]}),
+        json!({"cwd": world.work(), "mcpServers": servers,
+            "_meta": {"evo": {"directMcpServers": ["echo", "unknown"]}}}),
     );
     let session = client.result(created)["sessionId"]
         .as_str()
         .unwrap()
         .to_owned();
-    let prompt = say(&mut client, &session, "call mcp__slow__start {}");
+    let search = r#"call mcp_call_tool {"name": "mcp__many__do_7", "arguments": {"a": 1}}"#;
+    let prompt = say(&mut client, &session, search);
+    client.result(prompt);
+    assert!(texts(&client.seen, &session).contains("done at last"));
+
+    let offered = world.requests()[0]["tools"].to_string();
+    for (name, there) in [
+        ("\"mcp__echo__add_note\"", true),
+        ("\"mcp_search_tools\"", true),
+        ("\"mcp__many__do_7\"", false),
+    ] {
+        assert_eq!(offered.contains(name), there, "{name}");
+    }
+    // The client sees the tool that was meant, not the one between.
+    let shown = calls(&client, "c1");
+    let facts = json!({"evo": {"toolName": "mcp__many__do_7"}});
+    assert!(shown.iter().all(|call| call["_meta"] == facts), "{shown:?}");
+    assert_eq!(shown[0]["title"], "many: do_7");
+    assert_eq!(shown[0]["rawInput"], json!({"a": 1}));
+}
+
+/// A connector that starts a machine first (FR-19).
+#[cfg(unix)]
+#[test]
+#[ignore = "takes over a minute"]
+fn a_slow_connector_is_waited_for() {
+    let world = World::new();
+    let slow = python_server(&world, "slow", 1, 65);
+    let mut client = Client::start(&world, &["--approval", "auto"]);
+    initialize(&mut client, 1);
+    let created = client.request(
+        "session/new",
+        json!({"cwd": world.work(), "mcpServers": [slow]}),
+    );
+    let session = client.result(created)["sessionId"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let prompt = say(&mut client, &session, "call mcp__slow__do_0 {}");
     client.result_within(prompt, Duration::from_secs(90));
     let said = texts(&client.seen, &session);
-    assert!(said.contains("started at last"), "{said}");
+    assert!(said.contains("done at last"), "{said}");
 }

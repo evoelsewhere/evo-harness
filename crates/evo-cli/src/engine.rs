@@ -6,7 +6,6 @@ use std::process::Stdio;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use evo_mcp::AppServer;
 use serde_json::{json, Value};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::process::{Child, ChildStdin, Command};
@@ -15,7 +14,7 @@ use tokio::task::JoinHandle;
 
 use crate::agents::Agents;
 use crate::cli::{Approval, Options};
-use crate::connectors::Connectors;
+use crate::connectors::{Connectors, Sent};
 use crate::fallback::Backups;
 use crate::{info, settings, ui, worktree, Failure};
 
@@ -335,20 +334,21 @@ impl Engine {
     }
 
     /// Start with the person's connectors, for a session that works (FR-19),
-    /// and with `servers` for this session only.
+    /// and with those the client sent for this session only.
     pub async fn start_with_connectors(
         options: &Options,
         session: &Session,
-        servers: Vec<AppServer>,
+        sent: impl Into<Sent>,
     ) -> Result<Engine, Failure> {
-        if options.no_mcp && servers.is_empty() {
+        let sent = sent.into();
+        if options.no_mcp && sent.servers.is_empty() {
             return Engine::start(options, session, &[]).await;
         }
         let agent_dir = agent_dir()?;
         // They connect while the engine starts.
         let mut connectors =
             Connectors::start(&agent_dir, work_dir(options)?, !options.no_mcp).await;
-        if let Err(error) = connectors.add(servers) {
+        if let Err(error) = connectors.add(sent) {
             ui::warn(&format!("the client's connectors are left out: {error}"));
         }
         let mut engine = match Engine::start(options, session, &[]).await {

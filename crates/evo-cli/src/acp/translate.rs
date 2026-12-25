@@ -110,13 +110,15 @@ impl Translator {
         if todos {
             return vec![SessionUpdate::Plan(plan(args))];
         }
+        let meta = meta(facts(tool, args));
+        let (tool, args) = connectors::called(tool, args);
         let call = ToolCall::new(id.to_string(), title(tool, args))
             .kind(kind(tool))
             .status(ToolCallStatus::Pending)
             .locations(self.locations(args))
             .raw_input(args.clone())
             .content(self.diffs(tool, args))
-            .meta(meta(facts(tool, args)));
+            .meta(meta);
         vec![SessionUpdate::ToolCall(call)]
     }
 
@@ -182,6 +184,7 @@ impl Translator {
     }
 
     fn fields(&self, tool: &str, args: &Value, status: ToolCallStatus) -> ToolCallUpdateFields {
+        let (tool, args) = connectors::called(tool, args);
         let mut fields = ToolCallUpdateFields::new()
             .title(title(tool, args))
             .kind(kind(tool))
@@ -246,7 +249,7 @@ impl Translator {
 
 /// What a client reads of a call instead of its title (spec FR-17).
 fn facts(tool: &str, args: &Value) -> Value {
-    json!({ "toolName": connectors::called(tool, args) })
+    json!({ "toolName": connectors::called(tool, args).0 })
 }
 
 /// A tool call of the subagent `id`, which works for the call `parent`; other

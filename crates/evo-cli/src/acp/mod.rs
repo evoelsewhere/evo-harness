@@ -37,6 +37,7 @@ use tokio::sync::{mpsc, oneshot};
 use tokio_util::sync::CancellationToken;
 
 use crate::cli::{Options, VERSION};
+use crate::connectors::Sent;
 use crate::engine::{self, Engine};
 use crate::fallback::Backups;
 use crate::{agents, info, login, pane, ui, Failure};
@@ -159,7 +160,8 @@ pub async fn serve(options: &Options) -> Result<u8, Failure> {
             async move |request: NewSessionRequest, responder, client: ConnectionTo<Client>| {
                 let server = new.clone();
                 tokio::spawn(async move {
-                    let (cwd, servers) = (request.cwd, request.mcp_servers);
+                    let direct = direct(request.meta.as_ref());
+                    let (cwd, servers) = (request.cwd, (request.mcp_servers, direct));
                     let opened = server.open(Open::New, cwd, servers, client).await;
                     let _ = responder.respond_with_result(opened.map(|opened| {
                         NewSessionResponse::new(opened.id)
@@ -175,7 +177,8 @@ pub async fn serve(options: &Options) -> Result<u8, Failure> {
             async move |request: ResumeSessionRequest, responder, client: ConnectionTo<Client>| {
                 let server = resume.clone();
                 tokio::spawn(async move {
-                    let (cwd, servers) = (request.cwd, request.mcp_servers);
+                    let direct = direct(request.meta.as_ref());
+                    let (cwd, servers) = (request.cwd, (request.mcp_servers, direct));
                     let again = Open::Again {
                         id: request.session_id,
                         show: false,
@@ -195,7 +198,8 @@ pub async fn serve(options: &Options) -> Result<u8, Failure> {
             async move |request: LoadSessionRequest, responder, client: ConnectionTo<Client>| {
                 let server = load.clone();
                 tokio::spawn(async move {
-                    let (cwd, servers) = (request.cwd, request.mcp_servers);
+                    let direct = direct(request.meta.as_ref());
+                    let (cwd, servers) = (request.cwd, (request.mcp_servers, direct));
                     let again = Open::Again {
                         id: request.session_id,
                         show: true,
@@ -361,7 +365,7 @@ impl Server {
         &self,
         which: Open,
         cwd: PathBuf,
-        servers: Vec<McpServer>,
+        (servers, direct): (Vec<McpServer>, Vec<String>),
         client: ConnectionTo<Client>,
     ) -> Result<Opened, Error> {
         if !cwd.is_absolute() || !cwd.is_dir() {
@@ -393,9 +397,10 @@ impl Server {
             use evo_harness::session::types::IdGenerator;
             evo_harness::session::session::DefaultIdGenerator.next()
         }));
-        let mut engine = Engine::start_with_connectors(&options, &session, servers)
-            .await
-            .map_err(from)?;
+        let mut engine =
+            Engine::start_with_connectors(&options, &session, Sent { servers, direct })
+                .await
+                .map_err(from)?;
         if engine.has_no_model() {
             engine.stop().await;
             return Err(sign_in());
@@ -545,6 +550,16 @@ fn in_use(path: &Path) -> bool {
         return false; // Never locked, or the engine tells what is wrong.
     };
     matches!(file.try_lock(), Err(std::fs::TryLockError::WouldBlock))
+}
+
+/// The servers whose tools the client wants offered themselves, however many
+/// tools there are (spec FR-23).
+fn direct(meta: Option<&Meta>) -> Vec<String> {
+    let names = meta.and_then(|meta| meta.get("evo")?["directMcpServers"].as_array());
+    let names = names.into_iter().flatten();
+    names
+        .filter_map(|name| Some(name.as_str()?.to_string()))
+        .collect()
 }
 
 /// A server the client sends, as `evo-mcp` connects one.

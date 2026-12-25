@@ -8,6 +8,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use evo_mcp::pool::exposed_name;
 use evo_mcp::{AppServer, Permission, Pool};
 use serde_json::{json, Map, Value};
 use tokio::sync::{mpsc, watch};
@@ -38,6 +39,25 @@ pub struct Connectors {
     /// Weak: the engine's end shows as the end of its messages.
     results: Option<mpsc::WeakUnboundedSender<Value>>,
     running: HashMap<String, AbortHandle>,
+    /// Servers of the client whose tools are always offered themselves.
+    direct: Vec<String>,
+}
+
+/// The servers a client sends for one session.
+#[derive(Default)]
+pub struct Sent {
+    pub servers: Vec<AppServer>,
+    /// The names of those whose tools the agent must not have to search for.
+    pub direct: Vec<String>,
+}
+
+impl From<Vec<AppServer>> for Sent {
+    fn from(servers: Vec<AppServer>) -> Self {
+        Sent {
+            servers,
+            direct: Vec::new(),
+        }
+    }
 }
 
 /// Servers a client sent for one session. Their pool has a file of its own,
@@ -186,11 +206,14 @@ impl Connectors {
             folder,
             results: None,
             running: HashMap::new(),
+            direct: Vec::new(),
         }
     }
 
-    /// Connect `servers` too, for this session.
-    pub fn add(&mut self, servers: Vec<AppServer>) -> Result<(), String> {
+    /// Connect the client's servers too, for this session.
+    pub fn add(&mut self, sent: Sent) -> Result<(), String> {
+        let Sent { servers, direct } = sent;
+        self.direct = direct;
         if servers.is_empty() {
             return Ok(());
         }
@@ -278,8 +301,21 @@ impl Connectors {
         let tools = self.tools();
         match exposures {
             Some(saved) => tools.iter().map(|t| t.code_definition(saved)).collect(),
-            None if too_many(&tools) => search_definitions(&tools),
-            None => tools.iter().map(Tool::definition).collect(),
+            None => {
+                let direct = |tool: &Tool| {
+                    let of = |server| tool.name().starts_with(&exposed_name(server, ""));
+                    tool.1 && self.direct.iter().any(|server| of(server))
+                };
+                let (mut offered, others): (Vec<_>, Vec<_>) = tools.into_iter().partition(direct);
+                let search = too_many(&others);
+                let mut pair = Vec::new();
+                match search {
+                    true => pair = search_definitions(&others),
+                    false => offered.extend(others),
+                }
+                let offered = offered.iter().map(Tool::definition);
+                offered.chain(pair).collect()
+            }
         }
     }
 
@@ -463,11 +499,12 @@ fn fit(mut result: Value, limit: usize) -> Value {
 
 // ── many tools ───────────────────────────────────────────────────────────────
 
-/// The tool a call is about: with very many, one tool calls all others.
-pub fn called<'a>(tool: &'a str, args: &'a Value) -> &'a str {
+/// The tool a call is about, and its arguments: with very many tools, one
+/// calls all others.
+pub fn called<'a>(tool: &'a str, args: &'a Value) -> (&'a str, &'a Value) {
     match args["name"].as_str() {
-        Some(name) if tool == CALL_TOOL => name,
-        _ => tool,
+        Some(name) if tool == CALL_TOOL => (name, &args["arguments"]),
+        _ => (tool, args),
     }
 }
 
