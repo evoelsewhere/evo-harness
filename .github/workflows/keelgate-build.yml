@@ -1,0 +1,153 @@
+# `evo-keelgate`, the small build of Evo that keelgate runs
+# (docs/features/keelgate-build, ADR 0033). Pull requests and pushes test it and
+# build both packages; a tag `keelgate-v<version>` publishes them. Such a tag
+# does not start the desktop release, which listens to `v*`.
+name: Keelgate build
+
+on:
+  push:
+    branches: [main]
+    tags: ["keelgate-v*"]
+    paths:
+      - "crates/**"
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - "rust-toolchain.toml"
+      - ".github/workflows/keelgate-build.yml"
+      - ".github/scripts/keelgate_smoke.py"
+  pull_request:
+    paths:
+      - "crates/**"
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - "rust-toolchain.toml"
+      - ".github/workflows/keelgate-build.yml"
+      - ".github/scripts/keelgate_smoke.py"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: keelgate-build-${{ github.ref }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
+
+env:
+  CARGO_TERM_COLOR: always
+  SLIM: -p evo-cli --no-default-features --features keelgate --locked
+
+jobs:
+  test:
+    name: clippy and tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions-rust-lang/setup-rust-toolchain@v1
+        with:
+          components: clippy
+          rustflags: ""
+          cache-key: keelgate-test
+      - run: cargo clippy $SLIM --bin evo-keelgate --test keelgate --no-deps -- -D warnings
+      # Nothing of these may come back through another crate.
+      - name: The left out crates are not in the build
+        run: |
+          tree=$(cargo tree $SLIM --edges normal --prefix none --format '{p}' | cut -d' ' -f1 | sort -u)
+          for name in evo-office evo-web evo-lsp evo-plugins evo-hooks rquickjs notify libloading crossterm; do
+            if grep -qx "$name" <<<"$tree"; then
+              echo "::error::$name is in the keelgate build"
+              exit 1
+            fi
+          done
+      - run: cargo build --locked -p evo-mcp --example echo_server
+      - run: cargo test $SLIM --bin evo-keelgate --test keelgate --no-fail-fast
+
+  build:
+    name: package (${{ matrix.arch }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { arch: x64, os: ubuntu-24.04, target: x86_64-unknown-linux-musl }
+          - { arch: arm64, os: ubuntu-24.04-arm, target: aarch64-unknown-linux-musl }
+    env:
+      TARGET: ${{ matrix.target }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Version
+        run: |
+          case "$GITHUB_REF" in
+            refs/tags/keelgate-v*) version="${GITHUB_REF#refs/tags/keelgate-v}" ;;
+            *) version="0.0.0-${GITHUB_SHA::8}" ;;
+          esac
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]] || {
+            echo "::error::not a version: $version"; exit 1; }
+          echo "EVO_RELEASE_VERSION=$version" >> "$GITHUB_ENV"
+          echo "PACKAGE=evo-keelgate_${version}_linux-${{ matrix.arch }}.tar.gz" >> "$GITHUB_ENV"
+      - run: sudo apt-get update -q && sudo apt-get install -qy musl-tools
+      - uses: actions-rust-lang/setup-rust-toolchain@v1
+        with:
+          target: ${{ matrix.target }}
+          rustflags: ""
+          cache-key: keelgate-${{ matrix.arch }}
+      - name: Build
+        run: |
+          export "CC_${TARGET//-/_}=musl-gcc"
+          cargo build $SLIM --bin evo-keelgate --profile keelgate --target "$TARGET"
+      - name: Package
+        run: |
+          binary="target/$TARGET/keelgate/evo-keelgate"
+          file "$binary"
+          if readelf -lW "$binary" | grep -q INTERP || readelf -dW "$binary" | grep -q NEEDED; then
+            echo "::error::the binary is not static"
+            exit 1
+          fi
+          mkdir -p dist staged
+          install -m 755 "$binary" staged/evo-keelgate
+          install -m 644 LICENSE NOTICE staged/
+          tar -C staged --owner=0 --group=0 --numeric-owner -czf "dist/$PACKAGE" evo-keelgate LICENSE NOTICE
+          {
+            echo "### $PACKAGE"
+            echo "binary: $(stat -c %s "$binary") bytes, package: $(stat -c %s "dist/$PACKAGE") bytes"
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Try it in a plain Alpine container
+        run: python3 .github/scripts/keelgate_smoke.py "dist/$PACKAGE" "$EVO_RELEASE_VERSION"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: evo-keelgate-linux-${{ matrix.arch }}
+          path: dist/*
+          if-no-files-found: error
+          retention-days: 30
+
+  release:
+    name: publish
+    if: startsWith(github.ref, 'refs/tags/keelgate-v')
+    needs: [test, build]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: evo-keelgate-linux-*
+          merge-multiple: true
+          path: dist
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          version="${TAG#keelgate-v}"
+          cd dist
+          sha256sum "evo-keelgate_${version}_linux-x64.tar.gz" "evo-keelgate_${version}_linux-arm64.tar.gz" \
+            | tee "evo-keelgate_${version}_SHA256SUMS.txt"
+          # Never the latest release: installed desktop apps read `latest.json` from that one.
+          gh release create "$TAG" --verify-tag --latest=false \
+            --title "Evo for keelgate $version" \
+            --notes "The small build of Evo that keelgate runs, for Linux x64 and arm64 (static). See docs/features/keelgate-build." \
+            "evo-keelgate_${version}_linux-x64.tar.gz" \
+            "evo-keelgate_${version}_linux-arm64.tar.gz" \
+            "evo-keelgate_${version}_SHA256SUMS.txt"
