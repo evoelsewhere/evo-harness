@@ -4,7 +4,7 @@
 | --- | --- |
 | Spec | [spec.md](spec.md) |
 | Plan | [plan.md](plan.md) |
-| Updated | 2026-12-24 |
+| Updated | 2026-12-25 |
 
 Tasks with [P] are done by OpenCode agents at the same time, one file each.
 
@@ -42,17 +42,31 @@ the task of the success criteria.
 
 Done when: the registry's check passes on a released `evo`.
 
-- [ ] T13 [P] [FR-11] A session's messages as updates — `crates/evo-cli/src/acp/history.rs`
+- [x] T13 [P] [FR-11] A session's messages as updates — `crates/evo-cli/src/acp/history.rs`
 - [ ] T14 [P] [FR-12] Skills as commands — `crates/evo-cli/src/acp/commands.rs`
-- [ ] T15 [FR-11, FR-12] Connect both; list and delete without printing — `crates/evo-cli/src/acp/mod.rs`, `session.rs`, `info.rs`
+- [ ] T15 [FR-11, FR-12] Connect commands (`history.rs` is, with T18); list and delete without printing — `crates/evo-cli/src/acp/mod.rs`, `session.rs`, `info.rs`
 - [ ] T16 [US-5] Entry and icon for the ACP registry, once a release has `evo acp`
+
+### Phase 5 — Evo in a sandbox
+
+Done when: the new tests of `tests/acp.rs` pass on Linux and macOS.
+
+- [x] T17 [FR-13 to FR-18] Tests that fail for now — `crates/evo-cli/tests/acp.rs`, `tests/support/mod.rs`
+- [x] T18 [FR-13] Resume and load — `crates/evo-cli/src/acp/mod.rs`, `history.rs`, `info.rs`
+- [x] T19 [FR-14] Messages during a turn — `crates/evo-cli/src/acp/session.rs`, `mod.rs` — check: at 60 moments around the end of a turn; while only agents work; overtaken by a stop
+- [x] T20 [FR-15] The shell — `crates/evo-tools/src/os_env.rs`, `crates/evo-engine/src/skill_runtime.rs` — check: `crates/evo-tools/tests/shell_path.rs`
+- [x] T21 [FR-16] A folder that cannot be written — `crates/evo-engine/src/resource_management.rs`
+- [x] T22 [FR-17, FR-18] Facts of calls and errors — `crates/evo-cli/src/acp/translate.rs`, `mod.rs`
 
 ## 2. Verification
 
 | Requirement | Test or check | Result |
 | --- | --- | --- |
 | FR-1 to FR-10, NFR-1, NFR-3 | `cargo test -p evo-cli --test acp` | 19 passed, Windows, 2026-12-24 |
-| FR-11, FR-12 | `cargo test -p evo-cli --test acp`, slice 2 | not run |
+| FR-11 (list, delete), FR-12 | `cargo test -p evo-cli --test acp`, slice 2 | not run |
+| FR-13 to FR-18 | `cargo test -p evo-cli --test acp` | not run |
+| FR-15 | `cargo test -p evo-tools --test shell_path` | not run |
+| FR-16 | `cargo test -p evo-engine --lib resource_management` | not run |
 | FR-4, FR-6, FR-3 | `cargo test -p evo-cli acp::` | 68 passed, Windows, 2026-12-24 |
 | NFR-2 | `proof verify`, check `engine-untouched` | not run |
 | Success criteria | a script as the client, with `mimo-v2.6-flash` and `-pro`: ask, edit as a diff, stop, switch model | passed, 2026-12-24 |

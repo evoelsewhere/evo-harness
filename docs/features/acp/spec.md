@@ -3,8 +3,8 @@
 | | |
 | --- | --- |
 | Status | In progress |
-| Updated | 2026-12-24 |
-| Area | `evo-cli` |
+| Updated | 2026-12-25 |
+| Area | `evo-cli`, `evo-tools`, `evo-engine` |
 | Plan | [plan.md](plan.md) |
 | Tasks | [tasks.md](tasks.md) |
 
@@ -64,11 +64,23 @@ and has Evo as its agent, with the engine's own tools, prompt and rules.
 1. When a person picks Evo in their editor's list of agents, then it is
    installed and works without configuration.
 
+### US-6 An app runs Evo in a sandbox (P1)
+
+1. Given the app was killed in the middle of a turn, when it opens the session
+   again with the same folders, then the agent remembers what was said.
+2. When a person writes while the agent works, then the agent reads it in that
+   turn; when the turn has just ended, the app is told to send it as a prompt.
+3. Given the app names a shell, then no command of the agent, its subagents or
+   its skills runs in another one.
+4. Given a configuration folder that cannot be written, then a session works.
+
 ### Edge cases
 
 - The editor closes or crashes: no engine is left running.
 - Two sessions at the same time, in different folders.
 - A second message while a turn runs in the same session.
+- A message that arrives while the turn ends, or is overtaken by a stop.
+- A session that an earlier process still holds for a moment.
 - A stop while the editor shows a permission question.
 - A message with a picture, a linked file, or a pasted file of the editor.
 
@@ -90,13 +102,19 @@ and has Evo as its agent, with the engine's own tools, prompt and rules.
 | FR-10 | When a model's usage is used up, a backup model goes on as with `evo run`, and the client is told of the new model | US-1 |
 | FR-11 | `session/load`, `resume`, `list`, `close` and `delete` work on the sessions `evo sessions` lists | US-4 |
 | FR-12 | Skills are offered as slash commands | US-1 |
+| FR-13 | `session/resume` opens an earlier session by its whole id, in its own folder, with the servers the client sends, also after its process was killed. It replays nothing; `session/load` sends the messages first. An unknown id, another folder or a session that is open is an error, and nothing is created | US-4, US-6.1 |
+| FR-14 | `_session/steering` hands a message to the turn that runs. The answer is `injected`, `promptRequired` (no turn runs; nothing was kept) or `failed` (the engine refused it; nothing was kept). An injected message is read exactly once: in that turn, or, when the turn is stopped or fails first, with the next prompt. It never starts a turn. `initialize` says so in `_meta.steering.supported` | US-6.2 |
+| FR-15 | With `EVO_SHELL_PATH` set, every command of the agent, its subagents and its skills runs as `<shell> -c <command>`. When it is not the absolute path of a file, commands fail. A build can require it (`evo_tools::require_shell_path`) | US-6.3 |
+| FR-16 | A session starts, works and is opened again with a read-only `EVO_CODING_AGENT_DIR` when `EVO_CODING_AGENT_SESSION_DIR` can be written | US-6.4 |
+| FR-17 | Each tool call says its tool in `_meta.evo.toolName`, a connector's as `mcp__<server>__<tool>`; a command that ended with another code than 0 has `exitCode`, a loaded skill `skill` with name and path | US-1, US-6 |
+| FR-18 | A failed turn keeps the provider's text in the error's message, and its HTTP status in `data.evo.httpStatus` | US-6 |
 
 ### 4.2 Non-functional
 
 | ID | Requirement |
 | --- | --- |
 | NFR-1 | Standard output has only protocol messages. Anything else goes to standard error |
-| NFR-2 | No existing crate changes; the desktop app is untouched |
+| NFR-2 | Slice 1 changes no existing crate. FR-15 and FR-16 change `evo-tools` and `evo-engine`; without the variable, and with a folder that can be written, the app and `evo` work as before |
 | NFR-3 | When the client closes the input or ends, every engine and connector ends |
 | NFR-4 | No key or token is in any message |
 
@@ -117,6 +135,8 @@ None.
 
 - 2026-12-24 — Evo inside other apps, not other agents inside Evo; no
   containers.
+- 2026-12-25 — The user wants Evo as the agent of keelgate, which runs it in a
+  sandbox and needs FR-13 to FR-18.
 
 ### 6.3 Assumptions
 
@@ -125,7 +145,12 @@ None.
   person's approval, as in the app.
 - A2 `ask_user` is left out: the agent asks in its reply. Clients seldom have
   the protocol's forms yet.
+- A3 A message that a stop overtook is kept for the next prompt instead of
+  dropped: the person sees it in their chat, so the agent should know it.
+- A4 Hooks and `!command` keys in the configuration keep their own shell: they
+  are the host's configuration, not commands of the agent.
 
 ## 7. History
 
 - 2026-12-24 — Drafted.
+- 2026-12-25 — FR-13 to FR-18: what an app that runs Evo in a sandbox needs.

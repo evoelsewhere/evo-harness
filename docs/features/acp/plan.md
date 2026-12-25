@@ -4,7 +4,7 @@
 | --- | --- |
 | Spec | [spec.md](spec.md) |
 | Tasks | [tasks.md](tasks.md) |
-| Updated | 2026-12-24 |
+| Updated | 2026-12-25 |
 | ADRs | [0031 A thin command line client of the engine](../../architecture/decisions/0031-a-thin-command-line-client-of-the-engine.md) |
 
 ## 1. Context and constraints
@@ -51,7 +51,7 @@ the engine: they can be written and tested apart from each other.
 | `content.rs` | the blocks of a prompt to the engine's `message` and `images` | FR-3 |
 | `mod.rs` | connection, `initialize`, sign-in, table of sessions | FR-1, FR-2, FR-8, NFR-1, NFR-3 |
 | `session.rs` | a session's task: turn, cancel, options, backups, background agents | FR-3, FR-5, FR-7, FR-10 |
-| `history.rs` | earlier sessions as updates | FR-11 |
+| `history.rs` | earlier sessions as updates | FR-11, FR-13 |
 
 `connectors.rs` gains the client's servers, `cli.rs` the command. The client's
 servers go in a second `Pool`, on a file in a temporary folder: `set_app_servers`
@@ -120,13 +120,45 @@ index, because the engine takes an index.
   for `agent_settled`. From then on the answer is `cancelled`, also when the
   engine reports an error or had completed and only background agents worked. No
   backup model takes over, and no report is read.
-- A second prompt while a turn runs is refused with an error.
+- A second prompt while a turn runs is refused with an error; a message for the
+  turn goes through `_session/steering`.
 - A question can come before its `tool_execution_start`; `Engine::late_call`
   handles that, so the client knows the call first.
 - After `agent_settled` with background agents at work, the turn goes on like
   `evo run`, and only then answers.
 - Mode, model and thinking are config options. The mode is also sent as session
   modes, for older clients. A change of the mode uses `set_approval_mode`.
+
+**Opening a session again** (FR-13). `Server::open` serves `new`, `resume` and
+`load`. An earlier session is looked up by its whole id before an engine starts,
+because `--session-id` makes a session that is not there. Its folder must be the
+client's `cwd`. The engine of a killed `evo` ends up to half a second after it
+and holds the session's lock until then, so `earlier` waits for the lock, ten
+seconds at most. `load` feeds the messages through a new `Translator`.
+
+**A message during a turn** (FR-14). Only the session's task knows whether a turn
+runs, so it alone decides.
+
+| When it comes | What happens |
+| --- | --- |
+| no turn, or it is being stopped | `promptRequired` |
+| the engine has a run | `queue_message` as `steer`; `injected` once the engine has it |
+| between runs, while agents work in the background | `injected`; run at once |
+
+The engine's queue also takes a message when its run has just ended, and nobody
+would read it before the next prompt. So after each run `take_back` waits for
+open answers and cancels every entry (`cancel_queued` tells whether it was read);
+an `abort` tells how many it gave back. What was unread runs as a prompt of its
+own before the client gets its answer. After a stop or an error it goes into the
+queue for the next prompt (`nextTurn`), which survives the process.
+
+**The shell** (FR-15). `OsExecutionEnv` asks `chosen_shell` for every command, so
+no place that builds an environment can miss it; the shell lines of skills ask it
+too. `require_shell_path` is a switch of the process without a way back.
+
+**A read-only configuration** (FR-16). The engine's lease on the folder keeps the
+app from changing resources under it. Where the folder cannot be written, an
+existing lease is joined through a read-only handle, and none is created.
 
 ### 3.6 Errors and edge cases
 
@@ -146,6 +178,7 @@ index, because the engine takes an index.
 
 - The mode starts as "Ask" whatever the app has saved.
 - Unknown outcomes, unknown option ids and lost connections are refusals.
+- A shell that is set but missing is an error, never the system's own.
 - `print!`, `println!` and `text::print` are not allowed under `acp/`.
 
 ## 4. Alternatives considered
@@ -155,6 +188,8 @@ index, because the engine takes an index.
 | Our own JSON-RPC and types | more code, and the types change with the protocol |
 | ACP in the engine | the engine keeps one protocol (ADR 0001, 0031) |
 | Reuse `turn.rs` behind a trait | most of it is drawing; a trait would touch code that works |
+| Answer `injected` only when the agent has read it | a client would wait as long as a tool runs |
+| `EVO_SHELL_PATH` read where the tools are built | three places today, and the next one would be forgotten |
 | Version 2 now | a preview; editors speak version 1 |
 
 ## 5. Building it with OpenCode
