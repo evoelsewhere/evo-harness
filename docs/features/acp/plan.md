@@ -160,6 +160,10 @@ too. `require_shell_path` is a switch of the process without a way back.
 app from changing resources under it. Where the folder cannot be written, an
 existing lease is joined through a read-only handle, and none is created.
 
+**Slow connectors** (FR-19). The engine gives a call of a connector a minute, but
+the clock rests while the client says so (`external_tool_waiting`). `evo acp`
+says it for the whole call and has a limit of its own (`CALL_WITHIN`).
+
 ### 3.6 Errors and edge cases
 
 - An engine that ends by itself fails the open prompt with its last words; the

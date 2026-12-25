@@ -51,12 +51,13 @@ Done when: the registry's check passes on a released `evo`.
 
 Done when: the new tests of `tests/acp.rs` pass on Linux and macOS.
 
-- [x] T17 [FR-13 to FR-18] Tests that fail for now — `crates/evo-cli/tests/acp.rs`, `tests/support/mod.rs`
+- [x] T17 [FR-13 to FR-19] Tests that fail for now — `crates/evo-cli/tests/acp.rs`, `tests/support/mod.rs`
 - [x] T18 [FR-13] Resume and load — `crates/evo-cli/src/acp/mod.rs`, `history.rs`, `info.rs`
 - [x] T19 [FR-14] Messages during a turn — `crates/evo-cli/src/acp/session.rs`, `mod.rs` — check: at 60 moments around the end of a turn; while only agents work; overtaken by a stop
 - [x] T20 [FR-15] The shell — `crates/evo-tools/src/os_env.rs`, `crates/evo-engine/src/skill_runtime.rs` — check: `crates/evo-tools/tests/shell_path.rs`
 - [x] T21 [FR-16] A folder that cannot be written — `crates/evo-engine/src/resource_management.rs`
 - [x] T22 [FR-17, FR-18] Facts of calls and errors — `crates/evo-cli/src/acp/translate.rs`, `mod.rs`
+- [x] T23 [FR-19] Slow connectors — `crates/evo-cli/src/acp/session.rs`, `connectors.rs` — check: `cargo test -p evo-cli --test acp slow -- --ignored`, over a minute
 
 ## 2. Verification
 
@@ -65,6 +66,7 @@ Done when: the new tests of `tests/acp.rs` pass on Linux and macOS.
 | FR-1 to FR-10, NFR-1, NFR-3 | `cargo test -p evo-cli --test acp` | 19 passed, Windows, 2026-12-24 |
 | FR-11 (list, delete), FR-12 | `cargo test -p evo-cli --test acp`, slice 2 | not run |
 | FR-13 to FR-18 | `cargo test -p evo-cli --test acp` | not run |
+| FR-19 | `cargo test -p evo-cli --test acp slow -- --ignored` | not run |
 | FR-15 | `cargo test -p evo-tools --test shell_path` | not run |
 | FR-16 | `cargo test -p evo-engine --lib resource_management` | not run |
 | FR-4, FR-6, FR-3 | `cargo test -p evo-cli acp::` | 68 passed, Windows, 2026-12-24 |

@@ -108,6 +108,7 @@ and has Evo as its agent, with the engine's own tools, prompt and rules.
 | FR-16 | A session starts, works and is opened again with a read-only `EVO_CODING_AGENT_DIR` when `EVO_CODING_AGENT_SESSION_DIR` can be written | US-6.4 |
 | FR-17 | Each tool call says its tool in `_meta.evo.toolName`, a connector's as `mcp__<server>__<tool>`; a command that ended with another code than 0 has `exitCode`, a loaded skill `skill` with name and path | US-1, US-6 |
 | FR-18 | A failed turn keeps the provider's text in the error's message, and its HTTP status in `data.evo.httpStatus` | US-6 |
+| FR-19 | A connector's call may take 15 minutes, not the engine's one; a stop still ends it at once | US-6 |
 
 ### 4.2 Non-functional
 
@@ -136,7 +137,7 @@ None.
 - 2026-12-24 — Evo inside other apps, not other agents inside Evo; no
   containers.
 - 2026-12-25 — The user wants Evo as the agent of keelgate, which runs it in a
-  sandbox and needs FR-13 to FR-18.
+  sandbox and needs FR-13 to FR-19.
 
 ### 6.3 Assumptions
 
@@ -153,4 +154,4 @@ None.
 ## 7. History
 
 - 2026-12-24 — Drafted.
-- 2026-12-25 — FR-13 to FR-18: what an app that runs Evo in a sandbox needs.
+- 2026-12-25 — FR-13 to FR-19: what an app that runs Evo in a sandbox needs.

@@ -369,7 +369,6 @@ impl Worker {
                 if self.engine.is_closed(id) {
                     return Ok(());
                 }
-                self.waiting(id, false).await?;
                 let question = tool.question(id, &arguments);
                 match permission::choice(&question, outcome) {
                     Some(0) => {}
@@ -384,8 +383,7 @@ impl Worker {
                         return self.give(id, result).await;
                     }
                 }
-                self.run_connector(id, &tool, arguments);
-                Ok(())
+                self.run_connector(id, &tool, arguments).await
             }
         }
     }
@@ -425,8 +423,7 @@ impl Worker {
         }
         let about = self.translator.call(None, name, args);
         if asks {
-            // The engine's time limit rests while the person decides.
-            self.waiting(id, true).await?;
+            self.rest(id).await?;
             self.ask(id, about, &tool.question(id, &arguments));
             self.open
                 .insert(id.to_string(), Open::Connector(tool, arguments));
@@ -435,19 +432,26 @@ impl Worker {
         if let Some(about) = about {
             self.started(&json!(about.tool_call_id));
         }
-        self.run_connector(id, &tool, arguments);
-        Ok(())
+        self.run_connector(id, &tool, arguments).await
     }
 
-    fn run_connector(&mut self, id: &str, tool: &Tool, arguments: Map<String, Value>) {
+    async fn run_connector(
+        &mut self,
+        id: &str,
+        tool: &Tool,
+        arguments: Map<String, Value>,
+    ) -> Result<(), String> {
+        self.rest(id).await?;
         if let Some(connectors) = &mut self.engine.connectors {
             connectors.run(id, tool, arguments);
         }
+        Ok(())
     }
 
-    async fn waiting(&mut self, id: &str, waiting: bool) -> Result<(), String> {
-        let command =
-            json!({ "type": "external_tool_waiting", "requestId": id, "waiting": waiting });
+    /// Let the engine's time limit of a minute rest, while the person decides
+    /// and while the tool works: some start a machine first (spec FR-19).
+    async fn rest(&mut self, id: &str) -> Result<(), String> {
+        let command = json!({ "type": "external_tool_waiting", "requestId": id, "waiting": true });
         self.engine.send(command).await.map(|_| ())
     }
 

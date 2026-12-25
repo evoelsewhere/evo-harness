@@ -1245,3 +1245,48 @@ fn a_providers_refusal_keeps_its_text_and_status() {
     assert!(message.contains("budget exceeded: the run's limit is 2 USD"));
     assert_eq!(error["data"], json!({"evo": {"httpStatus": 403}}));
 }
+
+/// A connector that starts a machine first (FR-19).
+#[cfg(unix)]
+#[test]
+#[ignore = "takes over a minute"]
+fn a_slow_connector_is_waited_for() {
+    let world = World::new();
+    let server = world.dir.path().join("slow.py");
+    let script = r#"
+import json, sys, time
+for line in sys.stdin:
+    ask = json.loads(line)
+    if "id" not in ask:
+        continue
+    method = ask["method"]
+    if method == "initialize":
+        result = {"protocolVersion": ask["params"]["protocolVersion"],
+                  "capabilities": {"tools": {}}, "serverInfo": {"name": "slow", "version": "1"}}
+    elif method == "tools/list":
+        result = {"tools": [{"name": "start", "description": "Start it",
+                             "inputSchema": {"type": "object"}}]}
+    elif method == "tools/call":
+        time.sleep(65)
+        result = {"content": [{"type": "text", "text": "started at last"}]}
+    else:
+        result = {}
+    print(json.dumps({"jsonrpc": "2.0", "id": ask["id"], "result": result}), flush=True)
+"#;
+    std::fs::write(&server, script).unwrap();
+    let mut client = Client::start(&world, &["--approval", "auto"]);
+    initialize(&mut client, 1);
+    let created = client.request(
+        "session/new",
+        json!({"cwd": world.work(), "mcpServers": [
+            {"name": "slow", "command": "python3", "args": [server], "env": []}]}),
+    );
+    let session = client.result(created)["sessionId"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let prompt = say(&mut client, &session, "call mcp__slow__start {}");
+    client.result_within(prompt, Duration::from_secs(90));
+    let said = texts(&client.seen, &session);
+    assert!(said.contains("started at last"), "{said}");
+}

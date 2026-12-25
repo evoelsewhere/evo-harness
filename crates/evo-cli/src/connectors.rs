@@ -146,6 +146,9 @@ pub fn pool(agent_dir: &Path) -> (Pool, watch::Receiver<u64>) {
 /// `evo-mcp` gives a connection 45 seconds, but the lists after it no limit.
 const SETTLE_WITHIN: Duration = Duration::from_secs(60);
 
+/// How long a call may take, where the engine's own minute does not count.
+const CALL_WITHIN: Duration = Duration::from_secs(15 * 60);
+
 /// Wait until no server of `pool` is still connecting, within limits. Can be
 /// dropped while it waits.
 pub async fn settle(pool: &Pool, changes: &mut watch::Receiver<u64>) {
@@ -322,9 +325,11 @@ impl Connectors {
         let (id, name) = (request_id.to_string(), tool.name().to_string());
         let results = self.results.clone();
         let call = tokio::spawn(async move {
-            let result = match pool.call(&name, Some(arguments), Some(&folder)).await {
-                Ok(result) => fit(shape(&result), MAX_RESULT_BYTES),
-                Err(error) => fit(failed(&error), MAX_RESULT_BYTES),
+            let call = pool.call(&name, Some(arguments), Some(&folder));
+            let result = match tokio::time::timeout(CALL_WITHIN, call).await {
+                Ok(Ok(result)) => fit(shape(&result), MAX_RESULT_BYTES),
+                Ok(Err(error)) => fit(failed(&error), MAX_RESULT_BYTES),
+                Err(_) => failed("The tool gave no answer in 15 minutes."),
             };
             if let Some(results) = results.and_then(|results| results.upgrade()) {
                 let _ = results.send(json!({ "type": RESULT, "requestId": id, "result": result }));
