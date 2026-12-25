@@ -11,6 +11,8 @@ Connection facts are ported from EvoFlux (``app/agent/providers``):
 - ``catalog.py``   _OVERRIDES (the descriptions a person wrote)
 - models.dev ``api.json``  the long tail of OpenAI-compatible providers
 
+Providers neither of them has are Evo's own rows (``own_providers.py``).
+
 Usage (EvoFlux's environment, so its modules import):
 
     curl -o api.json https://models.dev/api.json
@@ -26,6 +28,8 @@ from pathlib import Path
 
 from app.agent.providers import catalog as ef_catalog
 from app.agent.providers import registry as ef
+
+from own_providers import with_own, write_catalog
 
 COMPLETIONS = "openai-completions"
 RESPONSES = "openai-responses"
@@ -343,6 +347,7 @@ def main() -> None:
     providers = curated(dev)
     claimed = {p["id"] for p in providers} | {p["modelsDevId"] for p in providers if p.get("modelsDevId")}
     providers += long_tail(dev, claimed)
+    providers = with_own(providers)
     document = {
         "version": 2,
         "source": "evoflux app/agent/providers (registry.py, catalog.py) + models.dev provider envelopes",
@@ -350,7 +355,7 @@ def main() -> None:
         "providers": providers,
     }
     out.parent.mkdir(parents=True, exist_ok=True)
-    out.write_text(json.dumps(document, ensure_ascii=False, separators=(",", ":")) + "\n", encoding="utf-8")
+    write_catalog(document, out)
     print(f"{len(providers)} providers -> {out} ({out.stat().st_size // 1024} KiB)")
 
 

@@ -226,6 +226,11 @@ pub async fn models(options: &Options) -> Result<u8, Failure> {
     Ok(0)
 }
 
+/// Whether a provider's models only make decisions (`modelKind` of its row).
+pub fn cannot_chat(provider: &Value) -> bool {
+    provider["modelKind"] == "decision"
+}
+
 pub async fn providers(options: &Options) -> Result<u8, Failure> {
     let answer = ask(options, json!({ "type": "get_providers" })).await?;
     let rows: Vec<Value> = list(&answer, "providers")
@@ -236,6 +241,7 @@ pub async fn providers(options: &Options) -> Result<u8, Failure> {
                 "label": provider["label"],
                 "connected": provider["connected"],
                 "modelCount": provider["modelCount"],
+                "modelKind": provider["modelKind"],
             })
         })
         .collect();
@@ -247,9 +253,14 @@ pub async fn providers(options: &Options) -> Result<u8, Failure> {
         for provider in rows.iter().filter(|row| (row["connected"] == true) == on) {
             let mark = if on { "connected" } else { "-" };
             let line = format!(
-                "{mark:<10} {:<24} {}",
+                "{mark:<10} {:<24} {}{}",
                 string(provider, "id"),
-                string(provider, "label")
+                string(provider, "label"),
+                if cannot_chat(provider) {
+                    " (decision models only)"
+                } else {
+                    ""
+                }
             );
             text::print(&format!("{}\n", text::clean(&line)));
         }

@@ -5,7 +5,7 @@
 | Status | Implemented |
 | Area | crate `evo-store` · engine · desktop shell |
 | Created | 2026-11-06 |
-| Updated | 2026-11-07 |
+| Updated | 2026-12-25 |
 | Plan | [plan.md](plan.md) |
 | Tasks | [tasks.md](tasks.md) |
 | Related | [Usage and cost](../usage-and-cost/spec.md), [Subagents and nested sessions](../subagents-and-nested-sessions/spec.md), [Session mesh](../session-mesh-protocol/spec.md) |
@@ -132,6 +132,7 @@ Acceptance scenarios:
 | FR-14 | Workspaces (folders chats run in), chats (title, preview, model, pinned, unread, archived, totals), preferences shared across windows, mail between sessions, and one usage row per model response are stored in `evo.db`. | Given a chat's lifecycle (create, rename, pin, archive, delete), then the row follows it. |
 | FR-15 | The run log keeps entries from the shell, engines, providers, UI and database for 14 days or 50,000 rows, shown in **Settings → Data & logs** and exportable to the agent folder's `logs/`. **Settings → Data & logs** also shows the transcripts folder, the files' total size and count. | Given old entries, then pruning keeps 14 days / 50k rows. |
 | FR-16 | The providers in the support matrix (plan, section 3.3) can be configured with the listed sign-in methods; plan usage is shown for Codex, Copilot, OpenCode Go, Kimi Code, the GLM Coding Plan (Z.ai, Zhipu) and the MiniMax Coding Plan (**Settings → Providers**), each read with the key used for chat; the model picker shows the current provider's measured limits as bars under its menu; discovery reads each provider's model list and drops models without text output or tool calls. FPT (FCI) is deliberately not offered. | Manual check per provider in **Settings → Providers**. |
+| FR-17 | A provider whose models only make decisions (they answer set questions with a probability and cannot chat; TypeSafe, over the System One API) can be connected like any other: its key is checked by listing its models, and the settings page and `evo providers` show them as decision models. No chat picker, `evo models`, default model or fallback ever offers one. Evo has no feature that uses decision models yet. | Given TypeSafe with a good key, then it is connected with its decision models and the model catalog has none of them; given a wrong key, then the check fails and says so. |
 
 ### 4.2 Non-functional
 
@@ -181,3 +182,4 @@ n/a — no open questions are recorded; planned tables are listed in the plan
   and Xiaomi token plans need a console sign-in and are not shown.
 - 2026-12-07 — FR-16: the model picker shows the current provider's plan
   limits as progress bars (read when the menu opens, kept a minute).
+- 2026-12-25 — FR-17: TypeSafe, a provider of decision models only.

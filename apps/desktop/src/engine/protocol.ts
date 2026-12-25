@@ -174,6 +174,10 @@ export interface ProviderRow {
   status?: "missing" | "ready" | "expired" | "anonymous" | null;
   credentialSource?: string | null;
   modelCount: number;
+  /** `decision` models answer set questions with a probability and cannot chat: no picker lists them. */
+  modelKind?: "chat" | "decision";
+  /** The models of a `decision` provider, as it reported them. */
+  decisionModels?: { id: string; name?: string | null }[] | null;
   discoveredAt?: number | null;
   discoveryError?: string | null;
   /** Sign-in flow (`codex`, `copilot`) instead of a key. */

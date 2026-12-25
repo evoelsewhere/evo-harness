@@ -44,6 +44,13 @@ const KIND_LABEL: Record<ProviderKind, string> = {
   cloud: "Cloud",
 };
 
+const decides = (row: ProviderRow | null | undefined) => row?.modelKind === "decision";
+
+/** "12 models", "1 decision model". */
+function modelsLabel(row: ProviderRow | null | undefined, count = row?.modelCount ?? 0): string {
+  return `${count} ${decides(row) ? "decision " : ""}${count === 1 ? "model" : "models"}`;
+}
+
 /** Long-tail rows shown before "Show all". */
 const CATALOG_PREVIEW = 12;
 
@@ -314,10 +321,10 @@ function ProviderMark({ row, size = "md" }: { row: ProviderRow; size?: "md" | "l
   return <ProviderIcon id={row.id} label={row.label} size={size} />;
 }
 
-function KindBadge({ kind }: { kind: ProviderKind }) {
+function KindBadge({ children }: { children: React.ReactNode }) {
   return (
-    <span className="rounded border px-1.5 py-px font-mono text-[10px] tracking-wide text-muted-foreground uppercase">
-      {KIND_LABEL[kind]}
+    <span className="shrink-0 rounded border px-1.5 py-px font-mono text-[10px] tracking-wide text-muted-foreground uppercase">
+      {children}
     </span>
   );
 }
@@ -350,7 +357,8 @@ function ProviderListItem({ row, open, onToggle }: { row: ProviderRow; open: boo
             <div className="min-w-0 flex-1">
               <div className="flex items-center gap-2">
                 <span className="truncate text-sm font-medium">{row.label}</span>
-                <KindBadge kind={row.kind} />
+                <KindBadge>{KIND_LABEL[row.kind]}</KindBadge>
+                {decides(row) && <KindBadge>Decisions only</KindBadge>}
               </div>
               <p className={cn("mt-0.5 text-[13px] text-muted-foreground", !open && "truncate")}>
                 {row.supported ? row.description : (row.unsupportedReason ?? row.description)}
@@ -366,7 +374,7 @@ function ProviderListItem({ row, open, onToggle }: { row: ProviderRow; open: boo
               )}
               {row.connected && row.modelCount > 0 && (
                 <span className="rounded border px-1.5 py-px font-mono text-[11px] text-muted-foreground">
-                  {row.modelCount} models
+                  {modelsLabel(row)}
                 </span>
               )}
               <ChevronRightIcon className="size-4 text-muted-foreground transition-transform duration-200 group-data-[panel-open]:rotate-90" />
@@ -477,6 +485,24 @@ function ModelList({ providerId }: { providerId: string }) {
   );
 }
 
+/** What a decision provider serves. No picker offers these: they cannot chat. */
+function DecisionModels({ row }: { row: ProviderRow }) {
+  return (
+    <div className="flex flex-col gap-1.5">
+      <ul className="flex flex-wrap gap-1.5">
+        {(row.decisionModels ?? []).map((model) => (
+          <li key={model.id} className="rounded px-1.5 py-0.5 font-mono text-[11px] shadow-hairline">
+            {model.id}
+          </li>
+        ))}
+      </ul>
+      <p className="text-xs text-muted-foreground">
+        Decision models answer set questions with a probability. They cannot chat, so they are not offered where you choose a model.
+      </p>
+    </div>
+  );
+}
+
 function ProviderForm({ row }: { row: ProviderRow }) {
   const busy = useProviderStore((s) => s.busy[row.id]);
   const save = useProviderStore((s) => s.save);
@@ -521,8 +547,8 @@ function ProviderForm({ row }: { row: ProviderRow }) {
         setMessage({
           tone: "ok",
           text: result.discovery?.modelCount
-            ? `Connected — ${result.discovery.modelCount} models available.`
-            : `Saved — ${result.provider?.modelCount ?? 0} models available.`,
+            ? `Connected — ${modelsLabel(result.provider, result.discovery.modelCount)} available.`
+            : `Saved — ${modelsLabel(result.provider)} available.`,
         });
     } catch (error) {
       setMessage({ tone: "error", text: error instanceof Error ? error.message : String(error) });
@@ -535,7 +561,7 @@ function ProviderForm({ row }: { row: ProviderRow }) {
       const result = await refreshModels(row.id);
       setMessage(
         result.discovery?.ok
-          ? { tone: "ok", text: `${result.provider?.modelCount ?? result.discovery.modelCount ?? 0} models available.` }
+          ? { tone: "ok", text: `${modelsLabel(result.provider, result.provider?.modelCount ?? result.discovery.modelCount)} available.` }
           : { tone: "error", text: result.discovery?.error ?? "Could not list models." },
       );
     } catch (error) {
@@ -585,12 +611,16 @@ function ProviderForm({ row }: { row: ProviderRow }) {
             <dd>
               {row.modelCount}
               <span className="text-muted-foreground">
-                {row.discoveredAt ? ` · listed by ${row.label} ${formatRelative(row.discoveredAt * 1000)}` : " · from models.dev"}
+                {row.discoveredAt
+                  ? ` · listed by ${row.label} ${formatRelative(row.discoveredAt * 1000)}`
+                  : decides(row)
+                    ? " · listed once you connect"
+                    : " · from models.dev"}
               </span>
             </dd>
             {row.connected && row.modelCount > 0 && (
               <dd className="col-span-2 mt-1">
-                <ModelList providerId={row.id} />
+                {decides(row) ? <DecisionModels row={row} /> : <ModelList providerId={row.id} />}
               </dd>
             )}
           </>
