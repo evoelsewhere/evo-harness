@@ -1065,6 +1065,9 @@ fn every_command_runs_in_the_shell_that_is_set() {
     let text = "---\nname: brew\ndescription: Make tea\n---\nNow: !`echo from-the-skill`\n";
     std::fs::write(skill.join("SKILL.md"), text).unwrap();
 
+    // For the child with a worktree of its own: its tools are built apart.
+    world.commit_work();
+
     let start = |path: &Path| {
         let mut command = world.evo(&["acp", "--approval", "auto"]);
         command.env("EVO_SHELL_PATH", path).stderr(Stdio::inherit());
@@ -1080,6 +1083,7 @@ fn every_command_runs_in_the_shell_that_is_set() {
     for text in [
         "run: echo from-the-agent",
         "child runs: echo from-the-child",
+        "child apart runs: echo from-the-worktree",
         r#"call skill {"name": "brew"}"#,
     ] {
         let prompt = say(&mut client, &session, text);
@@ -1088,18 +1092,21 @@ fn every_command_runs_in_the_shell_that_is_set() {
     let ran = std::fs::read_to_string(&log).unwrap();
     assert_eq!(
         ran,
-        "-c echo from-the-agent\n-c echo from-the-child\n-c echo from-the-skill\n"
+        "-c echo from-the-agent\n-c echo from-the-child\n-c echo from-the-worktree\n-c echo from-the-skill\n"
     );
     drop(client);
 
     // Nothing takes the place of a shell that is not there.
     let (mut client, session) = start(&world.dir.path().join("none"));
-    for text in ["run: touch made", "child runs: touch made"] {
+    let made = world.dir.path().join("made");
+    let touch = format!("touch '{}'", made.display());
+    for who in ["run", "child runs", "child apart runs"] {
+        let text = &format!("{who}: {touch}");
         let prompt = say(&mut client, &session, text);
         client.result(prompt);
     }
     // Both the agent and the child were told so.
-    for who in ["\"run: touch made", "child, run: touch made"] {
+    for who in ["\"run: touch", "child, run: touch"] {
         assert!(world.requests().iter().any(|request| {
             let messages = request["messages"].as_array().unwrap();
             let asked = |m: &Value| m["role"] == "user" && m["content"].to_string().contains(who);
@@ -1109,7 +1116,7 @@ fn every_command_runs_in_the_shell_that_is_set() {
             messages.iter().any(asked) && messages.iter().any(refused)
         }));
     }
-    assert!(!world.work().join("made").exists());
+    assert!(!made.exists());
     let failed = calls(&client, "c1");
     assert!(failed.iter().any(|call| call["status"] == "failed"));
 }

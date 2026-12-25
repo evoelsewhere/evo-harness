@@ -61,6 +61,12 @@ fn script(request: &Value) -> Value {
             "agent",
             json!({"description": "Run it", "prompt": format!("child, run: {command}")}),
         )
+    } else if let Some(command) = text.strip_prefix("child apart runs: ") {
+        tool(
+            "agent",
+            json!({"description": "Run it", "prompt": format!("child, run: {command}"),
+                "isolation": "worktree"}),
+        )
     } else if let Some((_, command)) = text.split_once("child, run: ") {
         // The engine can put its own words around a child's task.
         tool("bash", json!({ "command": command.lines().next() }))
