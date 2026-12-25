@@ -160,9 +160,8 @@ pub async fn list_sessions(options: &Options) -> Result<u8, Failure> {
     Ok(0)
 }
 
-pub async fn show_session(options: &Options, id: &str) -> Result<u8, Failure> {
-    let session = find_session(id).await?;
-    let mut engine = Engine::start(options, &Session::Id(session.id.clone()), &[]).await?;
+/// All messages of the session `engine` has open, the oldest first.
+pub async fn messages(engine: &mut Engine) -> Result<Vec<Value>, String> {
     let mut messages: Vec<Value> = Vec::new();
     // The engine gives the latest page first.
     loop {
@@ -174,9 +173,15 @@ pub async fn show_session(options: &Options, id: &str) -> Result<u8, Failure> {
         let more = page["hasMore"] == true && !older.is_empty();
         messages.splice(0..0, older);
         if !more {
-            break;
+            return Ok(messages);
         }
     }
+}
+
+pub async fn show_session(options: &Options, id: &str) -> Result<u8, Failure> {
+    let session = find_session(id).await?;
+    let mut engine = Engine::start(options, &Session::Id(session.id.clone()), &[]).await?;
+    let messages = messages(&mut engine).await?;
     engine.stop().await;
     if options.json {
         text::print_json(&json!({

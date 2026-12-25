@@ -1,7 +1,7 @@
 //! A session of the client: its engine, and the turns it runs. One task owns
 //! both, so a turn never holds up another session or a stop.
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -42,7 +42,49 @@ pub enum Ask {
         value: String,
         done: oneshot::Sender<Result<Vec<SessionConfigOption>, String>>,
     },
+    /// A message for the turn that runs.
+    Steer(Prompt, oneshot::Sender<Steered>),
     Close(oneshot::Sender<()>),
+}
+
+/// What became of a message that came during a turn (spec FR-14).
+#[derive(Debug, Clone, Copy)]
+pub enum Steered {
+    /// The agent reads it, in this turn unless that is stopped.
+    Injected,
+    /// No turn runs: the client has to send it as a prompt. Nothing was kept.
+    PromptRequired,
+    /// The engine did not take it. Nothing was kept.
+    Failed,
+}
+
+impl Steered {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Steered::Injected => "injected",
+            Steered::PromptRequired => "promptRequired",
+            Steered::Failed => "failed",
+        }
+    }
+}
+
+/// The messages that came during a turn, each as the `prompt` command it would
+/// be. The engine's queue takes one also when its run has just ended, and then
+/// nobody would read it: whatever is unread at the end of a run is taken back
+/// and run from here, so it is read exactly once.
+#[derive(Default)]
+struct Steers {
+    /// On their way to the engine, by the id of the command.
+    sent: HashMap<String, (Value, oneshot::Sender<Steered>)>,
+    /// In the engine's queue, by the id of the entry; perhaps read by now.
+    queued: Vec<(String, Value)>,
+    /// To be run once the engine is free.
+    waiting: VecDeque<Value>,
+    /// `abort` commands without an answer yet. The answer, or the end of the
+    /// run, gives back what was unread.
+    aborts: HashSet<String>,
+    /// How many of `queued`, from the end, an `abort` gave back.
+    given_back: usize,
 }
 
 /// A question the client has not answered yet, by its `requestId`.
@@ -74,6 +116,11 @@ pub struct Worker {
         mpsc::UnboundedReceiver<Answer>,
     ),
     prompts: VecDeque<Ask>,
+    steers: Steers,
+    /// A turn of the client's runs; between the engine's runs, too.
+    in_turn: bool,
+    /// The engine has a run.
+    running: bool,
     /// The turn is being stopped.
     stopping: bool,
     /// The turn was ended so that a backup model takes over.
@@ -99,6 +146,9 @@ impl Worker {
             open: HashMap::new(),
             answers: mpsc::unbounded_channel(),
             prompts: VecDeque::new(),
+            steers: Steers::default(),
+            in_turn: false,
+            running: false,
             stopping: false,
             gave_up: false,
             closing: false,
@@ -170,6 +220,7 @@ impl Worker {
             Event::Ask(Some(Ask::SetOption { id, value, done })) => {
                 let _ = done.send(self.set_option(&id, &value).await);
             }
+            Event::Ask(Some(Ask::Steer(prompt, done))) => self.steer(prompt, done).await?,
             Event::Ask(Some(prompt)) => self.prompts.push_back(prompt),
             Event::Answer(id, outcome) => self.answered(&id, outcome.as_ref()).await?,
             Event::Message(message) => return self.handle(message).await,
@@ -185,10 +236,13 @@ impl Worker {
         for id in open {
             self.answered(&id, None).await?;
         }
-        self.engine
-            .send(json!({ "type": "abort" }))
-            .await
-            .map(|_| ())
+        self.abort().await
+    }
+
+    async fn abort(&mut self) -> Result<(), String> {
+        let id = self.engine.send(json!({ "type": "abort" })).await?;
+        self.steers.aborts.insert(id);
+        Ok(())
     }
 
     async fn handle(&mut self, message: Value) -> Result<Option<Value>, String> {
@@ -198,7 +252,16 @@ impl Worker {
         }
         let request = message["requestId"].as_str().unwrap_or_default();
         match message["type"].as_str().unwrap_or_default() {
-            "response" | "agent_settled" => return Ok(Some(message)),
+            "response" => {
+                return Ok(match self.steer_answered(&message) {
+                    true => None,
+                    false => Some(message),
+                })
+            }
+            "agent_settled" => {
+                self.steers.given_back += count(&message["reclaimed"]["steer"]);
+                return Ok(Some(message));
+            }
             "retry_scheduled" => {
                 let error = text::plain_error(message["error"].as_str().unwrap_or_default());
                 // The engine would go on for minutes.
@@ -210,7 +273,7 @@ impl Worker {
                     && !self.stopping
                     && !std::mem::replace(&mut self.gave_up, true)
                 {
-                    self.engine.send(json!({ "type": "abort" })).await?;
+                    self.abort().await?;
                 }
             }
             "ui_dialog_request" => self.question(message).await?,
@@ -393,6 +456,95 @@ impl Worker {
         self.engine.send(reply).await.map(|_| ())
     }
 
+    // ── messages during a turn ───────────────────────────────────────────────
+
+    async fn steer(
+        &mut self,
+        prompt: Prompt,
+        done: oneshot::Sender<Steered>,
+    ) -> Result<(), String> {
+        if !self.in_turn || self.stopping {
+            let _ = done.send(Steered::PromptRequired);
+            return Ok(());
+        }
+        let command = images::prompt_with(&mut self.engine, &prompt.message, prompt.images).await;
+        let command = match command {
+            Ok(command) => command,
+            Err(error) => {
+                ui::warn(&format!("a message was not taken: {error}"));
+                let _ = done.send(Steered::Failed);
+                return Ok(());
+            }
+        };
+        // Those before it first.
+        if !self.running || !self.steers.waiting.is_empty() {
+            self.steers.waiting.push_back(command);
+            let _ = done.send(Steered::Injected);
+            return Ok(());
+        }
+        let id = self.engine.send(queued(&command, "steer")).await?;
+        self.steers.sent.insert(id, (command, done));
+        Ok(())
+    }
+
+    /// Whether `response` answers a command about these messages.
+    fn steer_answered(&mut self, response: &Value) -> bool {
+        let id = response["id"].as_str().unwrap_or_default();
+        if self.steers.aborts.remove(id) {
+            self.steers.given_back += count(&response["data"]["steer"]);
+            return true;
+        }
+        let Some((command, done)) = self.steers.sent.remove(id) else {
+            return false;
+        };
+        let _ = done.send(match engine::answer(response.clone()) {
+            Ok(data) => {
+                let entry = data["entryId"].as_str().unwrap_or_default();
+                self.steers.queued.push((entry.to_string(), command));
+                Steered::Injected
+            }
+            Err(error) => {
+                ui::warn(&format!("a message was not taken: {error}"));
+                Steered::Failed
+            }
+        });
+        true
+    }
+
+    /// After a run of the engine: take back what it did not read.
+    async fn take_back(&mut self) -> Result<(), String> {
+        while !self.steers.sent.is_empty() || !self.steers.aborts.is_empty() {
+            let message = self.engine.next().await?;
+            self.handle(message).await?;
+        }
+        let mut queued = std::mem::take(&mut self.steers.queued);
+        // The engine reads them in order, so the last ones were unread.
+        let read = queued.len() - std::mem::take(&mut self.steers.given_back).min(queued.len());
+        let given_back = queued.split_off(read);
+        let mut unread = Vec::new();
+        for (entry, command) in queued {
+            let cancel = json!({ "type": "cancel_queued", "entryId": entry });
+            if self.engine.request(cancel).await?["outcome"] == "cancelled" {
+                unread.push(command);
+            }
+        }
+        unread.extend(given_back.into_iter().map(|(_, command)| command));
+        for command in unread.into_iter().rev() {
+            self.steers.waiting.push_front(command);
+        }
+        Ok(())
+    }
+
+    /// The turn is over with messages nobody read, because it was stopped or
+    /// failed: the agent reads them with the client's next prompt.
+    async fn keep_unread(&mut self) {
+        for command in std::mem::take(&mut self.steers.waiting) {
+            if let Err(error) = self.engine.request(queued(&command, "nextTurn")).await {
+                ui::warn(&format!("a message was lost: {error}"));
+            }
+        }
+    }
+
     // ── turns ────────────────────────────────────────────────────────────────
 
     /// A message of the person's, and what the agents it started report.
@@ -403,26 +555,55 @@ impl Worker {
     ) -> Result<StopReason, String> {
         self.gave_up = false;
         let command = images::prompt_with(&mut self.engine, &prompt.message, prompt.images).await?;
+        if stop.is_cancelled() {
+            self.stopping = true;
+            return Ok(StopReason::Cancelled);
+        }
+        self.in_turn = true;
+        let done = self.whole_turn(command, stop).await;
+        self.in_turn = false;
+        self.keep_unread().await;
+        match done {
+            Ok(true) if !self.stopping => Ok(StopReason::EndTurn),
+            Err(error) if !self.stopping => Err(error),
+            _ => Ok(StopReason::Cancelled),
+        }
+    }
+
+    /// Run `command`, and then what else there is to read: messages that came
+    /// too late for a run, and the reports of agents. Whether all completed.
+    async fn whole_turn(
+        &mut self,
+        command: Value,
+        stop: &CancellationToken,
+    ) -> Result<bool, String> {
         let mut done = self.finish(command, stop).await?;
-        for _ in 0..MAX_WAKES {
-            if !done || !self.reports(stop).await? {
+        let mut wakes = 0;
+        while done && !self.stopping {
+            if stop.is_cancelled() {
+                self.stopping = true;
+            } else if let Some(command) = self.steers.waiting.pop_front() {
+                let ended = self.finish(command.clone(), stop).await;
+                if ended.is_err() && self.stopping {
+                    // Refused, because of the stop: it was not read.
+                    self.steers.waiting.push_front(command);
+                }
+                done = ended?;
+            } else if wakes < MAX_WAKES && self.reports(stop).await? {
+                let Some(wake) = self.engine.agents.take_wake() else {
+                    break;
+                };
+                wakes += 1;
+                done = self.finish(wake, stop).await?;
+            } else if self.engine.agents.at_work() > 0 {
+                // Past the limit agents still finish their work.
+                let event = self.next(stop).await?;
+                self.take(event).await?;
+            } else if self.steers.waiting.is_empty() {
                 break;
             }
-            let Some(wake) = self.engine.agents.take_wake() else {
-                break;
-            };
-            done = self.finish(wake, stop).await?;
         }
-        // Past the limit agents still finish their work.
-        while done && !self.stopping && self.engine.agents.at_work() > 0 {
-            let event = self.next(stop).await?;
-            self.take(event).await?;
-        }
-        Ok(if done && !self.stopping {
-            StopReason::EndTurn
-        } else {
-            StopReason::Cancelled
-        })
+        Ok(done)
     }
 
     /// Run a turn to its end, on the next model whenever one's usage is used
@@ -461,16 +642,24 @@ impl Worker {
                 ))),
             )));
             self.tell_options().await?;
+            if stop.is_cancelled() {
+                self.stopping = true;
+                return Ok(false);
+            }
             command = json!({ "type": "prompt", "message": fallback::TAKE_OVER });
         }
     }
 
-    /// One turn of the engine; its `agent_settled`.
+    /// One run of the engine; its `agent_settled`.
     async fn turn(&mut self, command: Value, stop: &CancellationToken) -> Result<Value, String> {
-        if stop.is_cancelled() {
-            self.stopping = true;
-            return Ok(Value::Null);
-        }
+        self.running = true;
+        let ended = self.settled(command, stop).await;
+        self.running = false;
+        self.take_back().await?;
+        ended
+    }
+
+    async fn settled(&mut self, command: Value, stop: &CancellationToken) -> Result<Value, String> {
         let mut id = self.engine.send(command.clone()).await?;
         let mut again = 0;
         loop {
@@ -486,7 +675,7 @@ impl Worker {
                 if !engine::still_ending(&message) || again == engine::SEND_AGAIN {
                     engine::answer(message)?;
                 } else if self.stopping {
-                    return Ok(Value::Null);
+                    return Err("stopped before it ran".into());
                 } else {
                     again += 1;
                     tokio::time::sleep(engine::SEND_PAUSE).await;
@@ -496,10 +685,13 @@ impl Worker {
         }
     }
 
-    /// Wait until no agent works in the background; whether reports wait to
-    /// be read.
+    /// Wait until no agent works in the background, or a message comes; whether
+    /// reports wait to be read.
     async fn reports(&mut self, stop: &CancellationToken) -> Result<bool, String> {
-        while self.engine.agents.any_background() && !self.stopping {
+        while self.engine.agents.any_background()
+            && !self.stopping
+            && self.steers.waiting.is_empty()
+        {
             match tokio::time::timeout(QUIET, self.next(stop)).await {
                 Ok(event) => {
                     self.take(event?).await?;
@@ -621,6 +813,18 @@ pub async fn options(engine: &mut Engine) -> Result<Vec<SessionConfigOption>, St
         );
     }
     Ok(all)
+}
+
+/// A `prompt` command as one for the engine's queue.
+fn queued(prompt: &Value, deliver_as: &str) -> Value {
+    let mut command = prompt.clone();
+    command["type"] = json!("queue_message");
+    command["deliverAs"] = json!(deliver_as);
+    command
+}
+
+fn count(messages: &Value) -> usize {
+    messages.as_array().map_or(0, Vec::len)
 }
 
 /// The text a `write` replaces.

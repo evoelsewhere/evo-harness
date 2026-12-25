@@ -3,11 +3,13 @@
 use std::path::{Path, PathBuf};
 
 use agent_client_protocol::v1::schema::{
-    ContentBlock, ContentChunk, Diff, ImageContent, Plan, PlanEntry, PlanEntryPriority,
+    ContentBlock, ContentChunk, Diff, ImageContent, Meta, Plan, PlanEntry, PlanEntryPriority,
     PlanEntryStatus, SessionUpdate, ToolCall, ToolCallContent, ToolCallLocation, ToolCallStatus,
     ToolCallUpdate, ToolCallUpdateFields, ToolKind,
 };
-use serde_json::Value;
+use serde_json::{json, Value};
+
+use crate::connectors;
 
 struct OpenCall {
     id: String,
@@ -65,10 +67,9 @@ impl Translator {
                     .find(|call| !call.in_progress),
             }
         }?;
-        Some(ToolCallUpdate::new(
-            open.id.clone(),
-            self.fields(&open.tool, &open.args, ToolCallStatus::Pending),
-        ))
+        let fields = self.fields(&open.tool, &open.args, ToolCallStatus::Pending);
+        let meta = meta(facts(&open.tool, &open.args));
+        Some(ToolCallUpdate::new(open.id.clone(), fields).meta(meta))
     }
 
     fn message_update(&self, message: &Value) -> Vec<SessionUpdate> {
@@ -114,7 +115,8 @@ impl Translator {
             .status(ToolCallStatus::Pending)
             .locations(self.locations(args))
             .raw_input(args.clone())
-            .content(self.diffs(tool, args));
+            .content(self.diffs(tool, args))
+            .meta(meta(facts(tool, args)));
         vec![SessionUpdate::ToolCall(call)]
     }
 
@@ -130,10 +132,10 @@ impl Translator {
             return Vec::new();
         }
         call.in_progress = true;
-        vec![SessionUpdate::ToolCallUpdate(ToolCallUpdate::new(
-            call.id.clone(),
-            ToolCallUpdateFields::new().status(ToolCallStatus::InProgress),
-        ))]
+        let fields = ToolCallUpdateFields::new().status(ToolCallStatus::InProgress);
+        vec![SessionUpdate::ToolCallUpdate(
+            ToolCallUpdate::new(call.id.clone(), fields).meta(meta(facts(&call.tool, &call.args))),
+        )]
     }
 
     fn end(&mut self, message: &Value) -> Vec<SessionUpdate> {
@@ -165,10 +167,18 @@ impl Translator {
         if failed || !matches!(tool, Some("edit") | Some("write")) {
             fields = fields.content(result_content(message));
         }
-        vec![SessionUpdate::ToolCallUpdate(ToolCallUpdate::new(
-            id.to_string(),
-            fields,
-        ))]
+        let args = open.as_ref().map_or(&Value::Null, |call| &call.args);
+        let mut facts = facts(tool.unwrap_or_default(), args);
+        if let Some(code) = failed.then(|| exit_code(tool, message)).flatten() {
+            facts["exitCode"] = json!(code);
+        }
+        let skill = &message["result"]["details"]["skill"];
+        if !failed && tool == Some("skill") && skill.is_object() {
+            facts["skill"] = json!({ "name": skill["name"], "path": skill["path"] });
+        }
+        vec![SessionUpdate::ToolCallUpdate(
+            ToolCallUpdate::new(id.to_string(), fields).meta(meta(facts)),
+        )]
     }
 
     fn fields(&self, tool: &str, args: &Value, status: ToolCallStatus) -> ToolCallUpdateFields {
@@ -232,6 +242,30 @@ impl Translator {
             _ => Vec::new(),
         }
     }
+}
+
+/// What a client reads of a call instead of its title (spec FR-17).
+fn facts(tool: &str, args: &Value) -> Value {
+    json!({ "toolName": connectors::called(tool, args) })
+}
+
+fn meta(facts: Value) -> Meta {
+    Meta::from_iter([("evo".to_string(), facts)])
+}
+
+/// The code a command ended with. The engine puts it on the last line of the
+/// result, after all output: what a command prints cannot take its place.
+fn exit_code(tool: Option<&str>, message: &Value) -> Option<i64> {
+    let start = match tool? {
+        "bash" => "Command exited with code ",
+        "powershell" => "PowerShell exited with code ",
+        _ => return None,
+    };
+    let blocks = message["result"]["content"].as_array()?;
+    let last = blocks.last()?["text"].as_str()?.lines().last()?;
+    // Without output the line has the engine's prefix.
+    let last = last.strip_prefix("tool error: ").unwrap_or(last);
+    last.strip_prefix(start)?.parse().ok()
 }
 
 fn id_of(message: &Value) -> Option<&str> {

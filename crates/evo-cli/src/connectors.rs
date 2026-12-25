@@ -458,6 +458,14 @@ fn fit(mut result: Value, limit: usize) -> Value {
 
 // ── many tools ───────────────────────────────────────────────────────────────
 
+/// The tool a call is about: with very many, one tool calls all others.
+pub fn called<'a>(tool: &'a str, args: &'a Value) -> &'a str {
+    match args["name"].as_str() {
+        Some(name) if tool == CALL_TOOL => name,
+        _ => tool,
+    }
+}
+
 fn too_many(tools: &[Tool]) -> bool {
     let chars = |tool: &Tool| {
         let schema = tool.0["inputSchema"].to_string();
