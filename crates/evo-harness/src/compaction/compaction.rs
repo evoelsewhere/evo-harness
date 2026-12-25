@@ -514,6 +514,10 @@ pub fn is_retryable_assistant_error(message: &AssistantMessage) -> bool {
     let Some(msg) = &message.error_message else {
         return false;
     };
+    // The same again is as long again. (Its numbers can look like a status.)
+    if super::overflow::is_context_overflow_text(msg) {
+        return false;
+    }
     let lower = msg.to_lowercase();
     const NON_RETRYABLE: &[&str] = &[
         "gousagelimiterror",
@@ -764,6 +768,35 @@ pub async fn generate_turn_prefix_summary(
     Ok((text, response.usage.clone()))
 }
 
+/// How often a history that is itself too long for the model is halved.
+const HALVINGS: u32 = 3;
+
+/// The summary of `messages`. When they do not fit the model either, the first
+/// half is summarized and then goes on into the summary of the second.
+fn summarize<'a>(
+    messages: &'a [AgentMessage],
+    reserve_tokens: i64,
+    previous_summary: Option<&'a str>,
+    opts: &'a CompactionLlmOptions,
+    halvings: u32,
+) -> futures::future::BoxFuture<'a, Result<(String, Usage), CompactionError>> {
+    Box::pin(async move {
+        let whole =
+            generate_summary_with_usage(messages, reserve_tokens, previous_summary, opts).await;
+        let too_long = matches!(&whole, Err(error)
+            if super::overflow::is_context_overflow_text(&error.message));
+        if !too_long || halvings == 0 || messages.len() < 2 {
+            return whole;
+        }
+        let (first, second) = messages.split_at(messages.len() / 2);
+        let (so_far, usage) =
+            summarize(first, reserve_tokens, previous_summary, opts, halvings - 1).await?;
+        let (text, more) =
+            summarize(second, reserve_tokens, Some(&so_far), opts, halvings - 1).await?;
+        Ok((text, combine_usage(&usage, &more)))
+    })
+}
+
 // ---------------------------------------------------------------------------
 // compact — split-turn TWO LLM calls (invariant §10)
 // ---------------------------------------------------------------------------
@@ -796,21 +829,35 @@ pub async fn compact(
             let (history_text, history_usage) = if preparation.messages_to_summarize.is_empty() {
                 ("No prior history.".to_string(), None)
             } else {
-                let (t, u) = generate_summary_with_usage(
+                let (t, u) = summarize(
                     &preparation.messages_to_summarize,
                     preparation.settings.reserve_tokens,
                     previous_summary.as_deref(),
                     opts,
+                    HALVINGS,
                 )
                 .await?;
                 (t, Some(u))
             };
-            let (turn_text, turn_usage) = generate_turn_prefix_summary(
+            let turn = generate_turn_prefix_summary(
                 &preparation.turn_prefix_messages,
                 preparation.settings.reserve_tokens,
                 opts,
             )
-            .await?;
+            .await;
+            let (turn_text, turn_usage) = match turn {
+                Err(error) if super::overflow::is_context_overflow_text(&error.message) => {
+                    summarize(
+                        &preparation.turn_prefix_messages,
+                        preparation.settings.reserve_tokens,
+                        None,
+                        opts,
+                        HALVINGS,
+                    )
+                    .await?
+                }
+                turn => turn?,
+            };
             let combined =
                 format!("{history_text}\n\n---\n\n**Turn Context (split turn):**\n\n{turn_text}");
             let combined_usage = match history_usage {
@@ -819,11 +866,12 @@ pub async fn compact(
             };
             (combined, combined_usage)
         } else {
-            let (t, u) = generate_summary_with_usage(
+            let (t, u) = summarize(
                 &preparation.messages_to_summarize,
                 preparation.settings.reserve_tokens,
                 previous_summary.as_deref(),
                 opts,
+                HALVINGS,
             )
             .await?;
             (t, Some(u))

@@ -5,7 +5,7 @@
 | Status | In progress |
 | Area | harness, engine, desktop shell, desktop UI |
 | Created | 2026-11-23 |
-| Updated | 2026-11-23 |
+| Updated | 2026-12-26 |
 | Plan | [plan.md](plan.md) |
 | Tasks | [tasks.md](tasks.md) |
 | Related | [Engines run without a window](../shell-hosted-engines/spec.md) (settings fan-out) · [Code mode](../code-mode/spec.md) (the same live-setting path) |
@@ -81,7 +81,8 @@ buffer" segment grows, "until auto-compact" shrinks to the tokens left before
 - An engine that is still starting takes the value once it is set up.
 - `settings.json` has `compaction.reserveTokens` and no percent, and the app
   has never saved the setting: that threshold stays (window − reserve).
-- The model's window is unknown (0): nothing compacts, as today.
+- The model's window is unknown (0), or smaller than said: nothing compacts
+  before the provider refuses the conversation; then FR-8 applies.
 
 ## 4. Requirements
 
@@ -96,6 +97,7 @@ buffer" segment grows, "until auto-compact" shrinks to the tokens left before
 | FR-5 | The context panel has the same switch and slider. "Autocompact buffer" is `window − threshold`; "until auto-compact" is `threshold − tokens` (never below 0). | Breakdown test; running app. |
 | FR-6 | `settings.json` `compaction.{enabled, triggerPercent}` is read as the default for a person who never set the app setting; `reserveTokens` without `triggerPercent` keeps the old threshold. The app setting wins. | Settings tests. |
 | FR-7 | The **Compact session** button and manual compaction ignore the threshold and the switch. | Existing behaviour unchanged. |
+| FR-8 | When the provider refuses a request because the conversation is too long, the chat compacts and the run goes on, with any of the three APIs and through a gateway, also when the window is not known. Once until the model has answered: when it still does not fit, the run ends with the provider's error. The refusal is no part of the conversation. Off means not at all. | `cargo test -p evo-harness --test context_overflow` |
 
 ### 4.2 Non-functional
 
@@ -134,8 +136,11 @@ n/a — all answered.
 - The 2 × `keepRecentTokens` floor (40k with the default 20k) keeps a
   compaction useful; the slider does not show it.
 - The percent is stored as a whole number.
+- After a refusal at most a quarter of the conversation is kept word for word:
+  `keepRecentTokens` can be more than the whole window of a small model.
 
 ## 7. History
 
 - 2026-11-23 — Draft from the framing (Q1–Q4 answered); accepted to build.
 - 2026-11-23 — Built (T1–T9); every test passes, the running app was not checked (the person's own app was open).
+- 2026-12-26 — FR-8: recover when the provider says the conversation is too long.

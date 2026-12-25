@@ -23,6 +23,7 @@
 pub mod branch_summary;
 pub mod compaction;
 pub mod cut_point;
+pub mod overflow;
 pub mod settings;
 pub mod tokens;
 pub mod user_messages;
@@ -34,6 +35,7 @@ pub use compaction::{
     CompactResult, CompactionDetails, CompactionError, CompactionLlmOptions, CompactionPreparation,
 };
 pub use cut_point::{find_cut_point, find_turn_start_index, find_valid_cut_points, CutPointResult};
+pub use overflow::{is_context_overflow, is_context_overflow_text};
 pub use settings::{should_compact, CompactionSettings, DEFAULT_COMPACTION_SETTINGS};
 pub use tokens::{
     build_session_context, compute_file_lists, estimate_context_tokens, estimate_tokens,

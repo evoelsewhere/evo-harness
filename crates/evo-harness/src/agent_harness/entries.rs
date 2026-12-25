@@ -345,13 +345,7 @@ impl AgentHarness {
         new_messages: &[AgentMessage],
         settle: &crate::settle::SettleState,
     ) -> HarnessResult<Vec<AgentMessage>> {
-        let retry = self.inner.lock().unwrap().retry.clone();
-        if crate::settle::will_retry(
-            assistant,
-            retry.enabled,
-            settle.attempt(),
-            retry.max_retries,
-        ) {
+        if settle.will_go_on(assistant) {
             return Ok(Vec::new());
         }
         let gate = self.message_writes.lock().await;

@@ -4,7 +4,7 @@
 | --- | --- |
 | Spec | [spec.md](spec.md) |
 | Plan | [plan.md](plan.md) |
-| Updated | 2026-11-23 |
+| Updated | 2026-12-26 |
 
 ## 1. Phases
 
@@ -32,6 +32,13 @@ Done when: the slider and switch work in Settings and in the context panel, and 
 - [x] T8 [FR-4, FR-5, NFR-1] `Slider`; the compaction store; the shared control; Settings row; context panel row; protocol types — `apps/desktop/src/components/ui/slider.tsx`, `stores/compaction-store.ts`, `features/chat/compaction-control.tsx`, `features/settings/sections/general-settings.tsx`, `features/chat/context-panel.tsx`, `engine/protocol.ts` — check: `bun run typecheck`; running app
 - [x] T9 UI map and feature catalogue — `apps/desktop/README.md`, `docs/features/README.md` — check: review
 
+### Phase 4 — The provider refuses
+
+Done when: a run survives the refusal of a too long conversation, or ends with it, but never loops.
+
+- [x] T10 [FR-8] Tests: the words of each API and of a gateway; with and without a window; a history too long to summarize; no help; off — `crates/evo-harness/tests/context_overflow.rs`, `src/compaction/overflow.rs` — check: they fail before T11
+- [x] T11 [FR-8] The recovery — `crates/evo-harness/src/agent_harness/run_loop.rs`, `settle.rs`, `agent_harness/entries.rs`, `compaction/compaction.rs` — check: T10 passes; `cargo test -p evo-harness`
+
 ## 2. Verification
 
 | Requirement | Test or check | Result |
@@ -46,3 +53,4 @@ Done when: the slider and switch work in Settings and in the context panel, and 
 | NFR-1 | Keyboard walkthrough (Base UI slider: arrows, Home, End; labelled) | not run |
 | NFR-2 | Code review: saved on release, on a key press or after a 250 ms pause | not run in the app |
 | NFR-3 | Light and dark | not run |
+| FR-8 | `cargo test -p evo-harness --test context_overflow` (4) and `cargo test -p evo-harness` | passed, Linux, 2026-12-26 |

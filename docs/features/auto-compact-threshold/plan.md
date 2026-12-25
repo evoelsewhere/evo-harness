@@ -65,6 +65,15 @@ No schema change: the value is one more key in the app settings table. `settings
 - Default for an engine with neither the arg nor `settings.json`: 90 %. `reserveTokens` in `settings.json` without `triggerPercent` → `None` (old rule).
 - The slider saves on release (and per key press); the panel reloads its breakdown shortly after.
 
+**A refused conversation** (FR-8). `compaction/overflow.rs` knows the words of the
+providers. The settle state decides once, when the refusal arrives, whether the
+run goes on (`SettleState::will_go_on`): the same answer keeps the refusal out of
+the history and lets the run loop compact (`compact_after_overflow`), so the two
+cannot disagree. The history to summarize can itself be too long for the model:
+then its first half is summarized and goes on into the summary of the second, up
+to three times. Such an error is never "retryable": the same request is as long
+again, and its numbers can look like a status (`205000` has a `500` in it).
+
 ### 3.6 Errors and edge cases
 
 An out-of-range percent is clamped to 30–95 by the engine; a non-number is refused with a message. An engine without `set_compaction` (older sidecar) logs it and takes the value at its next start.

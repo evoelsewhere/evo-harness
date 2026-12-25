@@ -37,7 +37,7 @@
 //! reason this is a deliberate trade rather than an oversight.
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
-use std::sync::atomic::{AtomicU32, AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Instant;
 
@@ -188,6 +188,11 @@ pub struct SettleState {
     attempt: AtomicU32,
     retry_enabled: bool,
     max_retries: u32,
+    /// Whether a conversation that the provider calls too long is compacted
+    /// and sent again. Only once until the model has answered: compacting did
+    /// not help then.
+    compacts_on_overflow: bool,
+    compacted: AtomicBool,
     run_id: String,
     /// Per-tool replay policy, from the run's tool snapshot. A `ToolStarted`
     /// record has to carry it, and the settle observer sees only the event.
@@ -246,6 +251,8 @@ impl SettleState {
             attempt: AtomicU32::new(0),
             retry_enabled,
             max_retries,
+            compacts_on_overflow: false,
+            compacted: AtomicBool::new(false),
             run_id: run_id.into(),
             tool_replays,
             assistant_settled: AtomicUsize::new(0),
@@ -265,6 +272,37 @@ impl SettleState {
             identity_error: Mutex::new(None),
             diagnostics: SettleDiagnostics::new(),
         }
+    }
+
+    /// Go on after a compaction when the provider calls the conversation too
+    /// long, if `on`.
+    pub fn compacting_on_overflow(mut self, on: bool) -> Self {
+        self.compacts_on_overflow = on;
+        self
+    }
+
+    /// Whether the attempt that ended with `message` is followed by another
+    /// one, so that `message` does not become history.
+    pub(crate) fn will_go_on(&self, message: &AssistantMessage) -> bool {
+        self.will_compact(message)
+            || will_retry(
+                message,
+                self.retry_enabled,
+                self.attempt(),
+                self.max_retries,
+            )
+    }
+
+    /// Whether `message` says that the conversation is too long, and a
+    /// compaction can still help.
+    pub(crate) fn will_compact(&self, message: &AssistantMessage) -> bool {
+        self.compacts_on_overflow
+            && !self.compacted.load(Ordering::Acquire)
+            && crate::compaction::is_context_overflow(message)
+    }
+
+    pub(crate) fn note_compacted(&self) {
+        self.compacted.store(true, Ordering::Release);
     }
 
     pub(crate) fn identity_error(&self) -> Option<String> {
@@ -374,15 +412,7 @@ impl SettleState {
     pub(crate) fn required_prefix_len(&self, messages: &[AgentMessage]) -> usize {
         match messages.last() {
             Some(AgentMessage::Assistant(message))
-                if !needs_early_commit(
-                    message,
-                    will_retry(
-                        message,
-                        self.retry_enabled,
-                        self.attempt(),
-                        self.max_retries,
-                    ),
-                ) =>
+                if !needs_early_commit(message, self.will_go_on(message)) =>
             {
                 messages.len() - 1
             }
@@ -976,12 +1006,10 @@ impl SettlingEmitter {
                 // `seen` was advanced by this message's `MessageStart`; the index
                 // of the message that just settled is one less.
                 let index = self.state.seen.load(Ordering::Acquire).saturating_sub(1);
-                let retrying = will_retry(
-                    assistant,
-                    self.state.retry_enabled,
-                    self.state.attempt.load(Ordering::Acquire),
-                    self.state.max_retries,
-                );
+                let retrying = self.state.will_go_on(assistant);
+                if assistant.stop_reason != StopReason::Error {
+                    self.state.compacted.store(false, Ordering::Release);
+                }
                 let stream_index = self.state.assistant_settled.fetch_add(1, Ordering::AcqRel);
                 self.state
                     .assistant_streams

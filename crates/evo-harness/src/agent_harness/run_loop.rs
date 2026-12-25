@@ -340,7 +340,7 @@ impl AgentHarness {
         // Commit-on-settle: persist an assistant message carrying tool calls as
         // soon as it is final, so the tools it calls can be recorded before they
         // run (`tool_started` requires the assistant entry to exist).
-        let settle_state = Arc::new(crate::settle::SettleState::new(
+        let settle_state = crate::settle::SettleState::new(
             run_id.clone(),
             retry_policy.enabled,
             retry_policy.max_retries,
@@ -358,7 +358,8 @@ impl AgentHarness {
                     (tool.tool.schema().name.clone(), replay)
                 })
                 .collect(),
-        ));
+        );
+        let settle_state = Arc::new(settle_state.compacting_on_overflow(snap.compaction.enabled));
         // A deferred poll's assistant is already history, but this fresh run
         // has not observed its MessageEnd. Seed call registrations from the
         // durable source entry, never by searching for matching text/content
@@ -603,6 +604,40 @@ impl AgentHarness {
             if let Some(error) = settle_state.identity_error() {
                 return Err(HarnessError::io(error));
             }
+            let last_reply = attempt_result.as_ref().ok().and_then(|messages| {
+                messages.iter().rev().find_map(|message| match message {
+                    AgentMessage::Assistant(assistant) => Some(assistant.as_ref()),
+                    _ => None,
+                })
+            });
+            // The provider says that the conversation is too long: compact it
+            // and ask again, once until the model has answered
+            // (docs/features/auto-compact-threshold/spec.md, FR-8).
+            if !from_assistant && last_reply.is_some_and(|reply| settle_state.will_compact(reply)) {
+                settle_state.note_compacted();
+                let options = CompactionLlmOptions {
+                    provider: Self::resolve_provider(&snap.models, &snap.model)?,
+                    model: snap.model.clone(),
+                    api_key: None,
+                    signal: signal.clone(),
+                    thinking_level: Some(snap.thinking_level),
+                    retry: retry_policy.enabled.then(|| retry_policy.clone()),
+                    custom_instructions: None,
+                    stream_options: snap.stream_options.clone(),
+                };
+                let compacted = self
+                    .compact_after_overflow(&run_id, snap.compaction, &options)
+                    .await?;
+                if !compacted || signal.is_cancelled() {
+                    break attempt_result;
+                }
+                Self::discard_last_generation(&attempt_result, &settle_state, &frame_recorder)
+                    .await;
+                settle_state.set_attempt(retry_attempt);
+                post_compaction_cut.store(0, Ordering::Release);
+                agent_context.messages = self.durable_context(&build_opts).await?;
+                continue;
+            }
             let retry_error = attempt_result
                 .as_ref()
                 .ok()
@@ -652,23 +687,7 @@ impl AgentHarness {
             {
                 tracing::warn!(%error, "could not record a scheduled retry");
             }
-            // Discard only this failed generation, not every stream in the run.
-            // Once the next generation starts, recovery must retain its progress.
-            if let Some(stream_index) = attempt_result.as_ref().ok().and_then(|messages| {
-                messages
-                    .iter()
-                    .enumerate()
-                    .rev()
-                    .find_map(|(index, message)| {
-                        matches!(message, AgentMessage::Assistant(_))
-                            .then(|| settle_state.stream_at(index))
-                            .flatten()
-                    })
-            }) {
-                if let Err(error) = frame_recorder.clear_stream(stream_index).await {
-                    tracing::warn!(%error, "could not retire the failed retry generation");
-                }
-            }
+            Self::discard_last_generation(&attempt_result, &settle_state, &frame_recorder).await;
             let delay_ms = retry_policy
                 .base_delay_ms
                 .saturating_mul(1u64 << retry_attempt.saturating_sub(1))
@@ -706,14 +725,7 @@ impl AgentHarness {
             post_compaction_cut.store(0, Ordering::Release);
             // Prior tools and delivered context are durable. Rebuild after the
             // wait so any writes accepted during it are included as well.
-            agent_context.messages = if build_opts.entry_transforms.is_empty()
-                && build_opts.entry_projectors.is_empty()
-            {
-                self.branch_context_default().await?.messages
-            } else {
-                let path = self.branch_path_oldest_first().await?;
-                build_session_context_owned(path, &build_opts).messages
-            };
+            agent_context.messages = self.durable_context(&build_opts).await?;
         };
 
         if let Some(error) = context_write_error.lock().unwrap().take() {
@@ -743,6 +755,76 @@ impl AgentHarness {
         self.finish_run_result(&run_id, &mut outcome).await?;
 
         Ok(RunResult { run_id, outcome })
+    }
+
+    /// The conversation as the session has it now.
+    async fn durable_context(
+        &self,
+        build_opts: &SessionContextBuildOptions,
+    ) -> HarnessResult<Vec<AgentMessage>> {
+        if build_opts.entry_transforms.is_empty() && build_opts.entry_projectors.is_empty() {
+            return Ok(self.branch_context_default().await?.messages);
+        }
+        let path = self.branch_path_oldest_first().await?;
+        Ok(build_session_context_owned(path, build_opts).messages)
+    }
+
+    /// Discard only the failed generation of an attempt that is followed by
+    /// another, not every stream in the run. Once the next generation starts,
+    /// recovery must retain its progress.
+    async fn discard_last_generation<E>(
+        attempt: &Result<Vec<AgentMessage>, E>,
+        settle_state: &crate::settle::SettleState,
+        frame_recorder: &crate::frame_progress::FrameRecordingEmitter,
+    ) {
+        let last = attempt.as_ref().ok().and_then(|messages| {
+            messages
+                .iter()
+                .rposition(|message| matches!(message, AgentMessage::Assistant(_)))
+        });
+        let Some(stream) = last.and_then(|index| settle_state.stream_at(index)) else {
+            return;
+        };
+        if let Err(error) = frame_recorder.clear_stream(stream).await {
+            tracing::warn!(%error, "could not retire the failed generation");
+        }
+    }
+
+    /// Compact because the provider called the conversation too long. `false`:
+    /// nothing could be made shorter, and the provider's error stands.
+    async fn compact_after_overflow(
+        &self,
+        run_id: &str,
+        mut settings: crate::types::CompactionSettings,
+        options: &CompactionLlmOptions,
+    ) -> HarnessResult<bool> {
+        let path = self.branch_path_oldest_first().await?;
+        // What is kept as it is must be a small part of what did not fit: the
+        // setting can be more than the whole window of this model.
+        let size = estimate_context_tokens(&self.branch_context_default().await?.messages).tokens;
+        settings.keep_recent_tokens = settings.keep_recent_tokens.min(size / 4);
+        let Ok(Some(prep)) = prepare_compaction(&path, settings) else {
+            return Ok(false);
+        };
+        if prep.messages_to_summarize.is_empty() && prep.turn_prefix_messages.is_empty() {
+            return Ok(false);
+        }
+        let result = {
+            let _progress =
+                crate::events::CompactionProgressGuard::new(&self.bus, &self.lane, false);
+            compact(&prep, options).await
+        };
+        match result {
+            Ok(result) => {
+                self.persist_compaction_entry(run_id, &result, CompactionReason::Overflow)
+                    .await?;
+                Ok(true)
+            }
+            Err(error) => {
+                tracing::warn!(error = %error.message, "could not compact a too long conversation");
+                Ok(false)
+            }
+        }
     }
 
     /// Explicit compaction. Drives `prepare_compaction` + `compact` and
