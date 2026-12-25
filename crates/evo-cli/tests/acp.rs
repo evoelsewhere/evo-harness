@@ -1277,7 +1277,9 @@ for line in sys.stdin:
         time.sleep(65)
         result = {"content": [{"type": "text", "text": "started at last"}]}
     else:
-        result = {}
+        error = {"code": -32601, "message": "no such method"}
+        print(json.dumps({"jsonrpc": "2.0", "id": ask["id"], "error": error}), flush=True)
+        continue
     print(json.dumps({"jsonrpc": "2.0", "id": ask["id"], "result": result}), flush=True)
 "#;
     std::fs::write(&server, script).unwrap();
