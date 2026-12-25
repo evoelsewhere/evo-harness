@@ -76,6 +76,9 @@ pub struct Hooks {
     pub disabled: bool,
     /// Entries that could not be read.
     pub problems: Vec<String>,
+    /// A hook's own time limit holds for every event, also for a prompt.
+    #[serde(skip)]
+    pub own_limits: bool,
     /// Extra environment for the commands of one `source` (a plugin's
     /// `plugin:<name>`: its host API address and key). Never shown.
     #[serde(skip)]

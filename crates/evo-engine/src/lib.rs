@@ -30,7 +30,7 @@ pub use evo_store as app_db;
 mod absent;
 #[cfg(not(feature = "full"))]
 pub(crate) use absent::{
-    channel, checkpoints, code_mode, hooks, learning, mates, memory, models_dev, office, plugins,
+    channel, checkpoints, code_mode, learning, mates, memory, models_dev, office, plugins,
     provider_login, provider_usage,
 };
 pub(crate) mod agents;
@@ -54,7 +54,6 @@ pub(crate) mod customize;
 pub(crate) mod extensions_actions;
 #[cfg(feature = "full")]
 pub(crate) mod fs_watch;
-#[cfg(feature = "full")]
 pub(crate) mod hooks;
 pub mod host;
 pub(crate) mod instructions;

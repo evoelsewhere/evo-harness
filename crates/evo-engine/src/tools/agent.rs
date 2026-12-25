@@ -762,6 +762,8 @@ async fn run(
             }
         }
     }
+    #[cfg(not(feature = "full"))]
+    let outcome = stop_hooks(&job, lane.as_ref(), outcome, &stops).await;
     let _ = tokio::time::timeout(Duration::from_secs(5), child.execution_scope.wait_idle()).await;
     match outcome {
         Ok(outcome) => {
@@ -793,6 +795,43 @@ async fn run(
     }
 }
 
+/// The `SubagentStop` hooks of the keelgate build, after an agent that ended by
+/// itself: as long as one blocks, the agent goes on with its reason
+/// (docs/features/keelgate-build/spec.md, FR-12).
+#[cfg(not(feature = "full"))]
+async fn stop_hooks(
+    job: &Job,
+    lane: &dyn evo_harness::agent_harness::AgentLane,
+    mut outcome: Result<Value, String>,
+    stops: &Stops<'_>,
+) -> Result<Value, String> {
+    use crate::hooks::waited;
+    let kind = lock(&job.progress).agent_type.clone();
+    for round in 0..waited::MAX_BLOCKS {
+        let Ok(ended) = &outcome else { break };
+        if ended["status"] != "completed" {
+            break;
+        }
+        let said = ended["text"].as_str().unwrap_or_default();
+        // The hook is at work, so the agent is not quiet.
+        let awake = async {
+            loop {
+                lock(&job.progress).last_event = Instant::now();
+                tokio::time::sleep(Duration::from_secs(30)).await;
+            }
+        };
+        let feedback = tokio::select! {
+            biased;
+            reason = stopped(job, stops) => return Err(reason),
+            _ = awake => unreachable!("it has no end"),
+            feedback = waited::subagent_stop(&job.id, &kind, said, round > 0) => feedback,
+        };
+        let Some(feedback) = feedback else { break };
+        outcome = step(job, lane, &feedback, stops).await;
+    }
+    outcome
+}
+
 /// What a subagent is asked when a run ends without any text (FR-8). Its
 /// type's report format (FR-2) still applies.
 const REPORT_REQUEST: &str = "You stopped without writing a report, and the requester sees only your final reply. \
@@ -808,6 +847,31 @@ struct Stops<'a> {
     deadline: tokio::time::Instant,
 }
 
+/// Waits for whatever ends the run early, and says what it was.
+async fn stopped(job: &Job, stops: &Stops<'_>) -> String {
+    let foreground_abort = async {
+        match stops.foreground {
+            Some(signal) => signal.cancelled().await,
+            None => std::future::pending::<()>().await,
+        }
+    };
+    tokio::select! {
+        biased;
+        _ = stops.cancel.cancelled() => "cancelled".to_string(),
+        _ = foreground_abort => "cancelled".to_string(),
+        // Read now: a foreground run may have moved to the background since it started.
+        _ = stops.scope.cancelled() => if job.background.load(Ordering::Acquire) {
+            "the session closed"
+        } else {
+            "the parent run ended"
+        }
+        .to_string(),
+        _ = tokio::time::sleep_until(stops.deadline) => {
+            format!("timed out after {} minutes", TIMEOUT.as_secs() / 60)
+        }
+    }
+}
+
 /// One prompt to the child, as the run outcome's JSON, or why it stopped.
 async fn step(
     job: &Job,
@@ -817,24 +881,9 @@ async fn step(
 ) -> Result<Value, String> {
     let prompt = lane.prompt_text(text, Vec::new());
     tokio::pin!(prompt);
-    let foreground_abort = async {
-        match stops.foreground {
-            Some(signal) => signal.cancelled().await,
-            None => std::future::pending::<()>().await,
-        }
-    };
     let outcome = tokio::select! {
         biased;
-        _ = stops.cancel.cancelled() => Err("cancelled".to_string()),
-        _ = foreground_abort => Err("cancelled".to_string()),
-        // Read now: a foreground run may have moved to the background since it started.
-        _ = stops.scope.cancelled() => Err(if job.background.load(Ordering::Acquire) {
-            "the session closed"
-        } else {
-            "the parent run ended"
-        }
-        .to_string()),
-        _ = tokio::time::sleep_until(stops.deadline) => Err(format!("timed out after {} minutes", TIMEOUT.as_secs() / 60)),
+        reason = stopped(job, stops) => Err(reason),
         result = &mut prompt => result
             .map(|result| crate::extensions_actions::run_outcome_json(result.outcome))
             .map_err(|e| e.to_string()),
@@ -1946,6 +1995,11 @@ impl AgentTool for SubagentTool {
              your final reply, so end with a complete, concise report.\n\nTask:\n{task}",
             agent.prompt
         );
+        #[cfg(not(feature = "full"))]
+        let brief = match crate::hooks::waited::subagent_start(&id, &agent.name, &signal).await {
+            Some(context) => format!("{brief}\n\n{context}"),
+            None => brief,
+        };
 
         let meta = {
             let progress = lock(&progress);

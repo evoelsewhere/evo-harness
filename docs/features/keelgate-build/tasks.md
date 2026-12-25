@@ -30,6 +30,14 @@ Done when: the first release is out.
 - [x] T6 [FR-6, FR-10] Commands fail without `EVO_SHELL_PATH`; sessions go on; slow tools — `crates/evo-cli/src/keelgate.rs`, `crates/evo-cli/tests/keelgate.rs`
 - [ ] T7 [FR-9] The first release, `keelgate-v0.1.0`
 
+### Phase 4 — As the other harnesses in keelgate
+
+Done when: its tests pass in CI.
+
+- [ ] T8 [FR-11, FR-12] Hooks — `crates/evo-hooks/`, `crates/evo-engine/src/hooks/`, `modes/prompt.rs`, `tools/agent.rs`, `crates/evo-harness/`
+- [ ] T9 [FR-13] The text of a repository — `crates/evo-engine/src/repository.rs`, `session/`
+- [ ] T10 [FR-14] The limits of an agent file — `crates/evo-engine/src/agents.rs`, `tools/agent.rs`
+
 ## 2. Verification
 
 | Requirement | Test or check | Result |
@@ -38,8 +46,9 @@ Done when: the first release is out.
 | FR-3, that the workspace of the test is hostile | the same files with `evo` 4.21.1: the hooks ran, the library was opened, and the model was told of the skill, the agent type, `SYSTEM.md` and `AGENTS.md` | by hand, macOS, 2026-12-25 |
 | FR-8, NFR-3 | `keelgate-build.yml`: both packages, each with a turn in `alpine:3.22` | passed, 2026-12-26 |
 | FR-9 | the first release | not run |
+| FR-11 to FR-14 | `cargo test … --test keelgate` | not run |
 | NFR-2 | `cargo test --workspace` with the default features | 3597 passed, 14 ignored, Linux, 2026-12-26 |
-| HTTPS to a provider from the static program | — | not run: the tests' model and keelgate's gateway are HTTP |
+| HTTPS and DNS from the static program | a turn against `https://example.com` in `alpine:3.22`: its HTTP answer came back | by hand, x64, 2026-12-26 |
 | SC-1 | a real task in keelgate | not run |
 
 ## 3. Measurements

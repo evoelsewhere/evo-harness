@@ -37,6 +37,11 @@ pub(crate) mod plugins {
         Vec::new()
     }
 
+    /// The plugins' hooks: none. keelgate names its own in `settings.json`.
+    pub fn hooks() -> Vec<(String, serde_json::Map<String, serde_json::Value>)> {
+        Vec::new()
+    }
+
     pub fn commands() -> Vec<Skill> {
         Vec::new()
     }
@@ -46,71 +51,6 @@ pub(crate) mod plugins {
     }
 
     pub fn plugin_of(_path: &Path) -> Option<String> {
-        None
-    }
-}
-
-/// Hooks: none run, whoever configures them.
-pub(crate) mod hooks {
-    use std::path::{Path, PathBuf};
-    use std::sync::OnceLock;
-
-    use serde_json::Value;
-    use tokio_util::sync::CancellationToken;
-
-    static CWD: OnceLock<PathBuf> = OnceLock::new();
-
-    pub fn cwd() -> Option<PathBuf> {
-        CWD.get().cloned()
-    }
-
-    pub fn trusted() -> bool {
-        false
-    }
-
-    pub fn init(cwd: &Path, _trusted: bool) {
-        let _ = CWD.set(cwd.to_path_buf());
-    }
-
-    pub fn reload() {}
-
-    pub fn set_session_id(_id: &str) {}
-
-    pub fn session_start(_source: &str) {}
-
-    pub async fn prompt_submit(_text: &str) -> Result<Vec<String>, String> {
-        Ok(Vec::new())
-    }
-
-    pub fn context_block(_context: &[String]) -> Option<String> {
-        None
-    }
-
-    pub fn stop(_outcome: &str) {}
-
-    pub fn subagent_stop(_snapshot: &Value, _report: &str) {}
-
-    pub async fn session_end(_reason: &str) {}
-
-    /// Nobody is ever asked, so what would be asked is refused.
-    pub(crate) async fn confirm(
-        _ui_dialog: &evo_extensions::UiDialogMailbox,
-        _call: &str,
-        _tool: &str,
-        _reason: &str,
-        _signal: &CancellationToken,
-    ) -> bool {
-        false
-    }
-
-    pub fn before_tool_call(
-        previous: Option<evo_agent::BeforeToolCall>,
-        _ui_dialog: evo_extensions::UiDialogMailbox,
-    ) -> Option<evo_agent::BeforeToolCall> {
-        previous
-    }
-
-    pub fn after_tool_call() -> Option<evo_agent::AfterToolCall> {
         None
     }
 }

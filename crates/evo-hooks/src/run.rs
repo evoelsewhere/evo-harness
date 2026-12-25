@@ -1,6 +1,8 @@
 //! Running the hooks of one event and combining what they decide.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
+#[cfg(feature = "shell")]
+use std::path::PathBuf;
 use std::process::Stdio;
 use std::time::{Duration, Instant};
 
@@ -92,7 +94,7 @@ pub async fn run_event(
         object.entry("cwd").or_insert_with(|| json!(cwd));
     }
     let payload = input.to_string();
-    let cap = if event == "UserPromptSubmit" {
+    let cap = if event == "UserPromptSubmit" && !hooks.own_limits {
         Some(PROMPT_TIMEOUT)
     } else {
         None
@@ -294,13 +296,33 @@ async fn run_one(
         } => {
             let limit =
                 Duration::from_secs(cap.unwrap_or(u64::MAX).min(timeout.unwrap_or(HTTP_TIMEOUT)));
-            run_http(url, headers, payload, limit, started).await
+            #[cfg(feature = "http")]
+            return run_http(url, headers, payload, limit, started).await;
+            #[cfg(not(feature = "http"))]
+            {
+                let _ = (url, headers, limit);
+                not_built("web requests", started)
+            }
         }
+    }
+}
+
+/// A kind of hook this build leaves out: an error, which does not block.
+#[cfg(not(all(feature = "shell", feature = "http")))]
+fn not_built(kind: &str, started: Instant) -> Raw {
+    Raw {
+        exit: None,
+        stdout: String::new(),
+        stderr: String::new(),
+        ms: started.elapsed().as_millis() as u64,
+        timed_out: false,
+        failed_to_start: Some(format!("this build has no hooks that are {kind}")),
     }
 }
 
 /// `command` run by `shell` (`powershell`), else Git Bash or PowerShell on
 /// Windows and `sh` elsewhere.
+#[cfg(feature = "shell")]
 pub fn shell_command(command: &str, shell: Option<&str>) -> tokio::process::Command {
     let powershell = |cmd: &str| {
         let exe = if cfg!(windows) { "powershell" } else { "pwsh" };
@@ -325,6 +347,7 @@ pub fn shell_command(command: &str, shell: Option<&str>) -> tokio::process::Comm
     c
 }
 
+#[cfg(feature = "shell")]
 fn find_bash() -> Option<PathBuf> {
     let path = std::env::var_os("PATH")?;
     std::env::split_paths(&path)
@@ -356,7 +379,13 @@ async fn run_command(
             c.args(args);
             c
         }
+        #[cfg(feature = "shell")]
         None => shell_command(command, shell),
+        #[cfg(not(feature = "shell"))]
+        None => {
+            let _ = shell;
+            return not_built("a line for the shell", started);
+        }
     };
     cmd.current_dir(cwd)
         .env("EVO_PROJECT_DIR", cwd)
@@ -420,6 +449,7 @@ async fn run_command(
 }
 
 /// `${VAR}` from the environment in header values.
+#[cfg(feature = "http")]
 fn expand(text: &str) -> String {
     let mut out = String::new();
     let mut rest = text;
@@ -436,6 +466,7 @@ fn expand(text: &str) -> String {
     out
 }
 
+#[cfg(feature = "http")]
 async fn run_http(
     url: &str,
     headers: &std::collections::BTreeMap<String, String>,

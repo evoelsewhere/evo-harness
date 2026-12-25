@@ -45,6 +45,11 @@ evo-cli
 | crate | `crates/evo-extensions/src/loader.rs` | without `native` nothing is loaded, and no folder is looked at | FR-3 |
 | engine | `crates/evo-engine/src/keelgate.rs` | the tools and the fixed start options | FR-2, FR-3, FR-4 |
 | engine | `crates/evo-engine/src/absent.rs` | what kept code calls of the parts that are gone | FR-5, FR-6 |
+| engine | `crates/evo-engine/src/hooks.rs`, `hooks/waited.rs` | hooks as programs; those that are waited for | FR-11, FR-12 |
+| engine | `crates/evo-engine/src/repository.rs` | the text of a repository | FR-13 |
+| engine | `crates/evo-engine/src/agents.rs`, `tools/agent.rs` | the limits of an agent file | FR-14 |
+| crate | `crates/evo-hooks` | features `shell` and `http`, both off here | FR-11 |
+| crate | `crates/evo-harness/src/agent_harness/` | a callback that is awaited before a compaction | FR-11 |
 | engine | `cfg!(feature = "full")` in `agents.rs`, `customize.rs`, `provider_settings.rs`, `resource_management.rs`, `skill_runtime.rs`, `session/` | no agent types or skills from the workspace or the home folder, no database, no lease file, no shell lines | FR-3, FR-6, NFR-1 |
 | cli | `crates/evo-cli/src/keelgate.rs`, `src/keelgate/` | the program; requires `EVO_SHELL_PATH` before anything else | FR-1, FR-6 |
 | cli | `cfg!(feature = "full")` in `crates/evo-cli/src/acp/` | one mode, no sign-in | FR-4 |
@@ -71,7 +76,7 @@ A release has `evo-keelgate_<version>_linux-x64.tar.gz`, `…_linux-arm64.tar.gz
 
 Out of the binary: Office and its skills, web search and fetch, `docs`, widgets,
 the UI guide, document preview, memory and learning, code mode, language servers,
-the loading of native extensions, plugins and marketplaces, hooks, provider
+the loading of native extensions, plugins and marketplaces, provider
 sign-ins and usage, the bundled models.dev copy and its updates, channels and
 mates, plugin AI, turn checkpoints, commit messages, the terminal chat and every
 other command of `evo`.
@@ -89,7 +94,18 @@ Too entangled to cut now, and not reachable:
 
 ### 3.5 Behaviour
 
-n/a — as [acp plan 3.5](../acp/plan.md#35-behaviour), with no questions.
+As [acp plan 3.5](../acp/plan.md#35-behaviour), with no questions, and:
+
+- After a run that completed, the engine runs the `Stop` hooks and only then sends
+  `agent_settled`. A block starts another run in the same `prompt`. So a client
+  sees one long turn, and nothing from the engine while a hook runs.
+- `SubagentStop` works the same inside the subagent's run. While a hook runs the
+  subagent does not count as quiet.
+- The normal engine runs both in the background, where they cannot block. That is
+  documented and stays.
+- The repository is looked at again before each prompt, because the agent often
+  fetches it itself. What changed reaches the model as an update note
+  ([prompt cache](../prompt-cache/spec.md)).
 
 ### 3.6 Errors and edge cases
 
@@ -104,7 +120,12 @@ n/a — as [acp plan 3.5](../acp/plan.md#35-behaviour), with no questions.
 The workspace and what the agent writes are hostile. So nothing of this program
 starts another program because of a file there: `git` would follow the
 repository's own settings, and shell lines of skills would run beside
-`EVO_SHELL_PATH`. The client's MCP servers are trusted like its command line.
+`EVO_SHELL_PATH`. The client's MCP servers and the hooks of the config folder are
+trusted like its command line.
+
+The text of a repository can mislead the agent, as with every harness that reads
+it. `repositoryContent` is the switch for that; what the agent can do then is
+limited around this program, not in it.
 
 ### 3.8 Configuration
 

@@ -702,6 +702,8 @@ pub async fn build_prepared(
     // Each response's prompt cache outcome reaches the usage history
     // (docs/features/prompt-cache/spec.md, FR-6, FR-10).
     harness.set_prefix_observer(Some(crate::prompt_cache::observer()));
+    #[cfg(not(feature = "full"))]
+    harness.set_before_compaction(Some(crate::hooks::waited::before_compaction()));
     // Manual skill commands read current bodies through the same environment
     // that discovered these host-owned resources, including after /reload.
     harness.set_skill_execution_env(env_dyn.clone());

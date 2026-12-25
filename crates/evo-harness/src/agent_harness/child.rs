@@ -239,6 +239,8 @@ impl AgentHarness {
         .await?;
         child.is_child = true;
         child.inner.lock().unwrap().prefix_observer = prefix_observer;
+        let before_compaction = self.inner.lock().unwrap().before_compaction.clone();
+        child.set_before_compaction(before_compaction);
         child.max_turns = Some(max_turns);
         child.inner.lock().unwrap().execution_scope = Some(execution_scope.clone());
         Ok(ChildHarness {

@@ -778,7 +778,14 @@ struct HarnessInner {
     prefix: Arc<Mutex<crate::prompt_prefix::PrefixState>>,
     /// Told about each response with its request's prefix (prompt-cache FR-6).
     prefix_observer: Option<Arc<dyn crate::prompt_prefix::PrefixObserver>>,
+    /// Awaited before each compaction.
+    before_compaction: Option<BeforeCompaction>,
 }
+
+/// Something to wait for before a compaction, which it cannot stop: whether a
+/// person asked for the compaction, and the signal that ends the wait.
+pub type BeforeCompaction =
+    Arc<dyn Fn(bool, CancellationToken) -> BoxFuture<'static, ()> + Send + Sync>;
 
 // ===========================================================================
 // AgentHarness - a lane-bound runner. Drives run_agent_loop over its session

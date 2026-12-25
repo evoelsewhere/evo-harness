@@ -431,6 +431,7 @@ impl AgentHarness {
                                 message: message.clone(), terminate: None,
                             })).collect();
                             let prep = match prepare_compaction(&entries, settings) { Ok(Some(p)) => p, _ => return None };
+                            harness.before_compaction(false, &compaction_signal).await;
                             let opts = CompactionLlmOptions { provider, model: model.clone(), api_key: None, signal: compaction_signal, thinking_level: None, retry: None, custom_instructions: None, stream_options };
                             let result = match { let _progress = crate::events::CompactionProgressGuard::new(&harness.bus, &harness.lane, false); compact(&prep, &opts).await } { Ok(r) => r, Err(_) => return None };
                             // Mid-loop compaction fires because the turn pushed the
@@ -926,6 +927,7 @@ impl AgentHarness {
                         custom_instructions: custom_instructions.clone(),
                         stream_options: snap.stream_options.clone(),
                     };
+                    self.before_compaction(true, &signal).await;
                     match {
                         let _progress = crate::events::CompactionProgressGuard::new(
                             &self.bus, &self.lane, true,
@@ -1059,6 +1061,7 @@ impl AgentHarness {
                             custom_instructions: None,
                             stream_options: snap.stream_options.clone(),
                         };
+                        self.before_compaction(false, signal).await;
                         match {
                             let _progress = crate::events::CompactionProgressGuard::new(
                                 &self.bus, &self.lane, false,

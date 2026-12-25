@@ -252,6 +252,7 @@ impl AgentHarness {
             prompt_parts: None,
             prefix: Default::default(),
             prefix_observer: None,
+            before_compaction: None,
         };
         for (kind, item) in rebuilt_queue {
             let queue = match kind {

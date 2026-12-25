@@ -29,7 +29,7 @@ evo-store = { path = "crates/evo-store", version = "0.1.0" }
 evo-tools = { path = "crates/evo-tools", version = "0.1.0" }
 evo-worktrees = { path = "crates/evo-worktrees", version = "0.1.0" }
 evo-mesh = { path = "crates/evo-mesh", version = "0.1.0" }
-evo-hooks = { path = "crates/evo-hooks", version = "0.1.0" }
+evo-hooks = { path = "crates/evo-hooks", version = "0.1.0", default-features = false }
 evo-web = { path = "crates/evo-web", version = "0.1.0" }
 evo-lsp = { path = "crates/evo-lsp", version = "0.1.0" }
 evo-office = { path = "crates/evo-office", version = "0.1.0" }

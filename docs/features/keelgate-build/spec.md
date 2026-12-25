@@ -41,15 +41,24 @@ gateway, and enforces its policy around it.
 
 ### US-2 A hostile workspace (priority P1)
 
-1. **Given** a repository with extensions, hooks, connectors, settings, agent
-   types, skills and instructions for Evo, **when** an agent works in it,
-   **then** none of them is loaded, run or shown to the model.
+1. **Given** a repository with extensions, hooks, connectors, settings and agent
+   types for Evo, **when** an agent works in it, **then** none of them is loaded,
+   run or shown to the model. Its instructions and skills are read as text.
 
 ### US-3 A new version for keelgate (priority P2)
 
 1. **Given** a tag `keelgate-v1.2.3`, **when** it is pushed, **then** a release has
    the packages for x64 and arm64 and their checksums, and is not the latest
    release.
+
+### US-4 As with the other harnesses (priority P1)
+
+1. **Given** a plugin with a hook that says "not before the tests pass", **when**
+   the agent wants to stop, **then** it goes on with that reason.
+2. **Given** a repository with an `AGENTS.md`, **when** an agent works in it,
+   **then** it follows it, unless keelgate has switched that off.
+3. **Given** a plugin's agent that may only read, **when** it is started, **then**
+   it cannot write.
 
 ### Edge cases
 
@@ -65,7 +74,7 @@ gateway, and enforces its policy around it.
 | --- | --- | --- |
 | FR-1 | `--version` prints `evo-keelgate <version>`; `tools [--json]` lists the tools; `prompt` prints the system prompt; `acp --model <provider>/<id> [--thinking <level>] [--append-system-prompt <file>]` serves ACP. There are no other commands or options | `it_says_its_name_and_version`, `the_other_commands_of_evo_are_not_there` |
 | FR-2 | The tools are `read`, `bash`, `edit`, `write`, `agent`, `message_agent`, `skill`, `update_todos` and those of the client's MCP servers | `it_has_these_tools_and_no_others`, `the_model_is_offered_these_tools_and_the_clients` |
-| FR-3 | A workspace is never trusted, whatever is saved: no extensions, hooks, `.mcp.json`, settings, agent types, skills, commands, prompts, `SYSTEM.md` or `AGENTS.md` from it | `a_hostile_workspace_changes_nothing` |
+| FR-3 | A workspace is never trusted, whatever is saved: no extensions, hooks, `.mcp.json`, settings, agent types, commands, prompts or `SYSTEM.md` from it. What is read of it is text (FR-13) | `a_hostile_workspace_changes_nothing` |
 | FR-4 | Nothing is asked. The approval mode is always "Auto" | `nothing_is_asked_and_the_mode_cannot_be_changed` |
 | FR-5 | It calls only the model and the client's MCP servers | `the_config_folder_can_be_read_only_and_nothing_is_called` |
 | FR-6 | Commands run only in the shell of `EVO_SHELL_PATH`; without it they fail. The engine starts no `git` and no shell of its own: no turn checkpoints, no worktrees, no shell lines in skills | `commands_run_only_in_the_shell_that_is_set`, `a_worktree_is_refused`, `skills_come_from_the_config_folder_and_run_no_shell` |
@@ -73,6 +82,10 @@ gateway, and enforces its policy around it.
 | FR-8 | Packages for Linux x64 and arm64, static, each tried in a plain `alpine` container before it is kept | `keelgate-build.yml`, `keelgate_smoke.py` |
 | FR-9 | A tag `keelgate-v<version>` publishes both packages and `SHA256SUMS.txt`, never as the latest release | the first release |
 | FR-10 | A session goes on in another process with the same folders, and a tool of the client may take minutes, as in `evo acp` | `a_session_goes_on_after_the_process_was_killed`, `a_tool_of_the_client_may_take_minutes` |
+| FR-11 | Hooks of the config folder's `settings.json` run, and of no other place. Each is a program with `args`; one that needs a shell or is a web request is left out. A hook's own time limit holds. Besides Evo's events there are `SubagentStart`, which can brief the subagent, and `PreCompact`, which is waited for. A hook that wants the person asked refuses | `hooks_of_the_config_folder_run_and_decide`, `a_hook_that_needs_a_shell_or_an_address_does_not_run`, `a_compaction_waits_for_its_hook` |
+| FR-12 | `Stop` and `SubagentStop` hooks run before the turn, or the subagent, ends. A block gives its reason to the agent, which goes on, at most 20 times in a row. A cancel ends a running hook at once. A hook that fails or runs out of time does not block | `a_stop_hook_sends_the_agent_back_to_work`, `a_stop_hook_cannot_hold_the_agent_for_ever`, `a_cancel_ends_a_running_stop_hook`, `hooks_of_a_subagent_brief_it_and_send_it_back_to_work` |
+| FR-13 | Of a repository `AGENTS.md` or `CLAUDE.md` is read, from the root before each prompt and from a folder below with the first file the agent reads there, and the skills of `.agents/skills`, `.claude/skills` and `.evo/skills`, without their shell lines. `"repositoryContent": false` turns it off. Only plain files inside the folder are read, 64 KiB of an instruction file | `instructions_and_skills_of_the_repository_are_read_as_text`, `only_plain_files_of_the_repository_are_read`, `a_hostile_workspace_changes_nothing` |
+| FR-14 | `tools`, `disallowedTools` and `access: read-only` of an agent file hold | `the_limits_of_an_agent_file_hold` |
 
 ### 4.2 Non-functional
 
@@ -109,3 +122,6 @@ None.
 ## 7. History
 
 - 2026-12-25 — First version.
+- 2026-12-26 — keelgate has to offer with Evo what it offers with its other
+  harnesses: hooks are back in (FR-11, FR-12), and the text of a repository and
+  the limits of agent files count (FR-13, FR-14).

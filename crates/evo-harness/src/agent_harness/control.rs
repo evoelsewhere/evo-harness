@@ -568,6 +568,19 @@ impl AgentHarness {
         self.inner.lock().unwrap().prefix_observer = observer;
     }
 
+    /// Wait for `before` ahead of every compaction of this session and of its
+    /// child harnesses.
+    pub fn set_before_compaction(&self, before: Option<BeforeCompaction>) {
+        self.inner.lock().unwrap().before_compaction = before;
+    }
+
+    pub(super) async fn before_compaction(&self, manual: bool, signal: &CancellationToken) {
+        let before = self.inner.lock().unwrap().before_compaction.clone();
+        if let Some(before) = before {
+            before(manual, signal.clone()).await;
+        }
+    }
+
     /// Replace the compaction settings. A run in progress keeps the ones it
     /// started with; the next run's `snapshot_config` picks these up.
     pub fn set_compaction(&self, compaction: crate::types::CompactionSettings) {

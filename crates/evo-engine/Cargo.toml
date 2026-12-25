@@ -18,7 +18,6 @@ default = ["full"]
 # (ADR 0033, docs/features/keelgate-build).
 full = [
     "dep:chrono",
-    "dep:evo-hooks",
     "dep:evo-lsp",
     "dep:evo-office",
     "dep:evo-plugins",
@@ -29,6 +28,8 @@ full = [
     "dep:rquickjs",
     "dep:zip",
     "evo-extensions/native",
+    "evo-hooks/http",
+    "evo-hooks/shell",
 ]
 
 [dependencies]
@@ -38,7 +39,7 @@ evo-runtime = { workspace = true }
 evo-agent = { workspace = true }
 evo-tools = { workspace = true }
 evo-worktrees = { workspace = true }
-evo-hooks = { workspace = true, optional = true }
+evo-hooks = { workspace = true }
 evo-web = { workspace = true, optional = true }
 evo-lsp = { workspace = true, optional = true }
 evo-office = { workspace = true, optional = true }

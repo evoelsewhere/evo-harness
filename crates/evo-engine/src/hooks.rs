@@ -25,12 +25,19 @@
 //! session starts with hooks for those events; the others follow the
 //! settings as they are now (RPC `reload_resources`).
 //!
+//! The keelgate build (docs/features/keelgate-build/spec.md, FR-11) reads them
+//! from the user settings alone, starts them as programs and never through a
+//! shell, and waits for those that may send the agent back to work ([`waited`]).
+//!
 //! Plugins' hooks run only when the person approved `hooks` (the plugin
 //! store gates them). Their commands get `EVO_PLUGIN_HOST` and
 //! `EVO_PLUGIN_KEY` for the plugin host API, which the desktop sends with
 //! `set_plugin_host` (docs/features/plugin-settings/spec.md, FR-8, FR-26):
 //! only in that plugin's hook processes, never in the engine's environment,
 //! which the agent's shell commands inherit.
+
+#[cfg(not(feature = "full"))]
+pub(crate) mod waited;
 
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
@@ -87,13 +94,16 @@ pub struct PluginHost {
     pub keys: std::collections::HashMap<String, String>,
 }
 
+#[cfg(feature = "full")]
 static PLUGIN_HOST: RwLock<Option<PluginHost>> = RwLock::new(None);
 
+#[cfg(feature = "full")]
 /// `set_plugin_host`: keys for the plugins' hooks from now on.
 pub fn set_plugin_host(host: PluginHost) {
     *PLUGIN_HOST.write().unwrap() = Some(host);
 }
 
+#[cfg(feature = "full")]
 /// The environment of each plugin's hook commands, by hook source
 /// (`plugin:<name>`), for the plugins in `plugins`.
 fn plugin_env(
@@ -145,7 +155,33 @@ fn load(cwd: &Path, trusted: bool) -> Hooks {
             &format!("plugin {plugin}"),
         );
     }
+    if cfg!(not(feature = "full")) {
+        only_programs(&mut hooks);
+    }
     hooks
+}
+
+/// The hooks of the keelgate build: programs with their arguments. What needs a
+/// shell, or calls an address, is left out with a word to whoever set it up.
+fn only_programs(hooks: &mut Hooks) {
+    hooks.own_limits = true;
+    let problems = &mut hooks.problems;
+    hooks.entries.retain(|entry| {
+        let program = matches!(
+            &entry.handler,
+            evo_hooks::Handler::Command { args: Some(_), .. }
+        );
+        if !program {
+            problems.push(format!(
+                "a hook of {} was left out: it needs `command` and `args`",
+                entry.event
+            ));
+        }
+        program
+    });
+    for problem in problems {
+        eprintln!("warning: hooks: {problem}");
+    }
 }
 
 fn load_settings(cwd: &Path, trusted: bool) -> Hooks {
@@ -187,8 +223,12 @@ pub async fn run(event: &str, target: Option<&str>, input: Value) -> Outcome {
 }
 
 async fn run_in(rt: &Runtime, event: &str, target: Option<&str>, mut input: Value) -> Outcome {
+    #[cfg_attr(not(feature = "full"), allow(unused_mut))]
     let mut hooks = rt.hooks.read().unwrap().clone();
-    hooks.env = plugin_env(&crate::plugins::enabled());
+    #[cfg(feature = "full")]
+    {
+        hooks.env = plugin_env(&crate::plugins::enabled());
+    }
     if let Some(object) = input.as_object_mut() {
         object.insert("session_id".into(), json!(*rt.session_id.lock().unwrap()));
     }
@@ -255,8 +295,10 @@ fn session_start_in(rt: Arc<Runtime>, source: &str) {
     }
     let input = json!({ "source": source });
     let task = rt.clone();
+    // Only the keelgate build matches a hook with the source.
+    let target = cfg!(not(feature = "full")).then(|| source.to_string());
     let handle = tokio::spawn(async move {
-        let outcome = run_in(&task, "SessionStart", None, input).await;
+        let outcome = run_in(&task, "SessionStart", target.as_deref(), input).await;
         task.pending_context.lock().unwrap().extend(outcome.context);
     });
     *rt.session_start.lock().unwrap() = Some(handle);
@@ -316,7 +358,8 @@ pub const SUBAGENT_REPORT_CHARS: usize = 2_000;
 /// `SubagentStop`, after a subagent's run ended (in the background). The
 /// matcher is the agent type; the outcome is not used: it cannot block.
 pub fn subagent_stop(snapshot: &Value, report: &str) {
-    if !has("SubagentStop") {
+    // The keelgate build ran them before the run ended (`waited`).
+    if cfg!(not(feature = "full")) || !has("SubagentStop") {
         return;
     }
     let input = subagent_stop_input(snapshot, report);
@@ -360,6 +403,21 @@ pub async fn session_end(reason: &str) {
     .await;
 }
 
+/// What `work` gives; `None` when `signal` ends it first, in the keelgate build.
+async fn unless_stopped<T>(
+    signal: &tokio_util::sync::CancellationToken,
+    work: impl std::future::Future<Output = T>,
+) -> Option<T> {
+    if cfg!(feature = "full") {
+        return Some(work.await);
+    }
+    tokio::select! {
+        biased;
+        _ = signal.cancelled() => None,
+        done = work => Some(done),
+    }
+}
+
 // ── Tool calls ──────────────────────────────────────────────────────────────
 
 /// Ask the person to allow a call (the approval prompt in the chat input).
@@ -370,6 +428,10 @@ pub(crate) async fn confirm(
     reason: &str,
     signal: &tokio_util::sync::CancellationToken,
 ) -> bool {
+    // In the keelgate build nobody is asked, so what would be asked is refused.
+    if cfg!(not(feature = "full")) {
+        return false;
+    }
     let request_id = format!("hook:{tool_call_id}");
     let opened = ui_dialog.handle(json!({
         "op": "open",
@@ -426,7 +488,6 @@ pub fn before_tool_call(
             let ui_dialog = ui_dialog.clone();
             Box::pin(async move {
                 let input = json!({ "tool_name": tool, "tool_input": args, "tool_use_id": id });
-                let outcome = run("PreToolUse", Some(&tool), input).await;
                 let block = |reason: String| {
                     Some(evo_agent::BeforeToolCallResult {
                         block: true,
@@ -434,6 +495,10 @@ pub fn before_tool_call(
                         terminate: false,
                         args: None,
                     })
+                };
+                let hooks = run("PreToolUse", Some(&tool), input);
+                let Some(outcome) = unless_stopped(&signal, hooks).await else {
+                    return block("Stopped before it ran.".into());
                 };
                 if let Some(reason) = outcome.block.or(outcome.stop) {
                     return block(format!("Blocked by a hook: {reason}"));
@@ -602,7 +667,7 @@ pub fn after_tool_call() -> Option<evo_agent::AfterToolCall> {
         return None;
     }
     Some(Arc::new(
-        move |ctx: evo_agent::AfterToolCallContext<'_>, _signal| {
+        move |ctx: evo_agent::AfterToolCallContext<'_>, signal| {
             let event = if ctx.is_error {
                 "PostToolUseFailure"
             } else {
@@ -618,7 +683,7 @@ pub fn after_tool_call() -> Option<evo_agent::AfterToolCall> {
             });
             let result = ctx.result.clone();
             Box::pin(async move {
-                let outcome = run(event, Some(&tool), input).await;
+                let outcome = unless_stopped(&signal, run(event, Some(&tool), input)).await?;
                 post_tool_result(event, &tool, &result, &outcome)
             })
         },

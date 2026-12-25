@@ -120,6 +120,34 @@ pub(super) async fn rpc_prompt_cancellable(
     }
 }
 
+/// The `Stop` hooks of the keelgate build, after an agent that ended by itself:
+/// as long as one blocks, the agent goes on with its reason. The result of the
+/// last run, with the outcome of a cancel when one came meanwhile.
+#[cfg(not(feature = "full"))]
+async fn rpc_stop_hooks(
+    lane: &Arc<dyn AgentLane>,
+    mut result: Result<serde_json::Value, String>,
+    cancel: &tokio_util::sync::CancellationToken,
+) -> Result<serde_json::Value, String> {
+    use crate::hooks::waited;
+    for round in 0..waited::MAX_BLOCKS {
+        let Ok(ended) = &mut result else { break };
+        if ended["outcome"] != "completed" {
+            break;
+        }
+        let said = ended["finalText"].as_str().unwrap_or_default().to_string();
+        let feedback = waited::stop(&said, round > 0, cancel).await;
+        if cancel.is_cancelled() {
+            ended["outcome"] = serde_json::json!("aborted");
+            break;
+        }
+        let Some(feedback) = feedback else { break };
+        let more = crate::rpc::prompt_content::ParsedPrompt::Legacy(feedback);
+        result = rpc_prompt_cancellable(lane, more, cancel.clone()).await;
+    }
+    result
+}
+
 /// Reclaimed queue entries from an abort, for replies that also settle a run.
 pub(super) fn reclaimed_payload(
     result: &evo_harness::agent_harness::AbortResult,
@@ -502,7 +530,17 @@ pub(super) async fn run_prompt(job: PromptJob) {
     let content = if compact {
         content
     } else {
-        match rpc_prompt_hooks(content, &mesh_session).await {
+        let hooks = rpc_prompt_hooks(content, &mesh_session);
+        // A stop of the client ends the hooks; `evo` waits for them as before.
+        #[cfg(not(feature = "full"))]
+        let hooks = async {
+            tokio::select! {
+                biased;
+                _ = cancel_task.cancelled() => Err("the prompt was stopped".to_string()),
+                done = hooks => done,
+            }
+        };
+        match hooks.await {
             Ok(content) => content,
             Err(reason) => {
                 write_line(
@@ -560,6 +598,13 @@ pub(super) async fn run_prompt(job: PromptJob) {
         let text = crate::channel::coordinator::prompt_text(&content);
         crate::usage_log::set_mates_run(text.trim_start().starts_with("<evo-mates-heartbeat"));
         rpc_prompt_cancellable(&lane_task, content, cancel_task).await
+    };
+    // They may send the agent back to work, so the turn is not over yet.
+    #[cfg(not(feature = "full"))]
+    let result = if compact {
+        result
+    } else {
+        rpc_stop_hooks(&lane_task, result, &outcome_cancel).await
     };
     execute_timing.finish();
     let flush_timing = RpcPhaseTiming::start(phase_diagnostics, "event_flush");
@@ -713,7 +758,8 @@ pub(super) async fn run_prompt(job: PromptJob) {
     let enqueue_timing = RpcPhaseTiming::start(phase_diagnostics, "settled_enqueue");
     write_line(&out_task, &settled).await;
     enqueue_timing.finish();
-    if !compact {
+    // The keelgate build waited for them before (`rpc_stop_hooks`).
+    if !compact && cfg!(feature = "full") {
         crate::hooks::stop(&outcome);
     }
     mailbox_task.cancel_all();

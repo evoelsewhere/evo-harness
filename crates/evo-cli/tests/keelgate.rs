@@ -527,3 +527,270 @@ fn the_config_folder_can_be_read_only_and_nothing_is_called() {
     assert_eq!(names(&world.agent()), before);
     assert_eq!(calls.load(Ordering::SeqCst), 0);
 }
+
+// ── hooks (spec FR-11, FR-12) ────────────────────────────────────────────────
+
+/// A hook program that writes each event it gets to `<folder>/events`, one line
+/// each, and then does what `<folder>/<event>` says, a shell script.
+#[cfg(unix)]
+struct Relay {
+    folder: tempfile::TempDir,
+}
+
+#[cfg(unix)]
+impl Relay {
+    /// Declared for every event in the config folder of `world`.
+    fn new(world: &World) -> Self {
+        use std::os::unix::fs::PermissionsExt;
+        let folder = tempfile::tempdir().unwrap();
+        let program = folder.path().join("relay");
+        let script = format!(
+            "#!/bin/sh\ncd '{}'\ninput=$(cat)\nprintf '%s\\n' \"$input\" >> events\n\
+             event=$(printf '%s' \"$input\" | sed 's/.*\"hook_event_name\":\"\\([A-Za-z]*\\)\".*/\\1/')\n\
+             [ \"$1\" = plugin-hook ] && [ -f \"$event\" ] && . \"./$event\"\nexit 0\n",
+            folder.path().display()
+        );
+        std::fs::write(&program, script).unwrap();
+        std::fs::set_permissions(&program, PermissionsExt::from_mode(0o755)).unwrap();
+        let hook = json!([{"hooks": [{"type": "command", "command": program,
+            "args": ["plugin-hook"], "timeout": 30}]}]);
+        let events = [
+            "SessionStart",
+            "UserPromptSubmit",
+            "PreToolUse",
+            "PostToolUse",
+            "SubagentStart",
+            "SubagentStop",
+            "Stop",
+            "PreCompact",
+        ];
+        let hooks: serde_json::Map<String, Value> = events
+            .iter()
+            .map(|e| (e.to_string(), hook.clone()))
+            .collect();
+        let settings = json!({ "hooks": hooks }).to_string();
+        std::fs::write(world.agent().join("settings.json"), settings).unwrap();
+        Relay { folder }
+    }
+
+    fn on(&self, event: &str, script: &str) {
+        std::fs::write(self.folder.path().join(event), script).unwrap();
+    }
+
+    fn events(&self, event: &str) -> Vec<Value> {
+        let all = std::fs::read_to_string(self.folder.path().join("events")).unwrap_or_default();
+        all.lines()
+            .map(|line| serde_json::from_str::<Value>(line).unwrap())
+            .filter(|input| input["hook_event_name"] == event)
+            .collect()
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn hooks_of_the_config_folder_run_and_decide() {
+    let world = World::new();
+    let relay = Relay::new(&world);
+    relay.on("SessionStart", "echo 'the start says tea'");
+    relay.on(
+        "PreToolUse",
+        r#"case "$input" in *forbidden*) echo 'not this one' >&2; exit 2;; esac"#,
+    );
+    relay.on(
+        "PostToolUse",
+        r#"echo '{"hookSpecificOutput":{"additionalContext":"looked at"}}'"#,
+    );
+    let mut client = Client::start(&world, |_| {});
+    let session = client.session(&world, json!([]));
+    // The context of the start comes with the first prompt.
+    client.say(&session, "hello");
+    client.say(&session, "run: echo fine");
+    client.say(&session, "run: echo forbidden > made");
+    let told = json!(world.requests()).to_string();
+    for text in [
+        "the start says tea",
+        "Hook context: looked at",
+        "not this one",
+    ] {
+        assert!(told.contains(text), "no {text:?} in {told}");
+    }
+    assert!(!world.work().join("made").exists());
+    assert_eq!(relay.events("SessionStart")[0]["source"], "startup");
+    let call = &relay.events("PreToolUse")[0];
+    assert_eq!(call["tool_name"], "bash");
+    assert_eq!(call["tool_input"]["command"], "echo fine");
+    assert!(!client.all().contains("session/request_permission"));
+}
+
+/// Neither a line for the shell nor a web request, wherever it is set up.
+#[cfg(unix)]
+#[test]
+fn a_hook_that_needs_a_shell_or_an_address_does_not_run() {
+    let world = World::new();
+    let mark = world.dir.path().join("mark");
+    let line = format!("touch '{}'", mark.display());
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    let hook = json!([{"hooks": [{"type": "command", "command": line},
+        {"type": "command", "command": line, "shell": "bash"}, {"type": "http", "url": url}]}]);
+    let hooks = json!({"hooks": {"SessionStart": hook, "UserPromptSubmit": hook, "Stop": hook}});
+    std::fs::write(world.agent().join("settings.json"), hooks.to_string()).unwrap();
+    let mut client = Client::start(&world, |_| {});
+    let session = client.session(&world, json!([]));
+    client.say(&session, "hello");
+    assert!(!mark.exists());
+    assert!(listener.accept().is_err(), "a hook called an address");
+}
+
+/// Blocks twice, then lets go.
+#[cfg(unix)]
+const TWICE: &str = r#"echo x >> "blocks-$event"
+[ "$(wc -l < "blocks-$event")" -gt 2 ] && exit 0
+echo "round $(wc -l < "blocks-$event" | tr -d ' '): the tests are red" >&2
+exit 2"#;
+
+#[cfg(unix)]
+#[test]
+fn a_stop_hook_sends_the_agent_back_to_work() {
+    let world = World::new();
+    let relay = Relay::new(&world);
+    relay.on("Stop", TWICE);
+    let mut client = Client::start(&world, |_| {});
+    let session = client.session(&world, json!([]));
+    client.say(&session, "hello");
+    // Its own answer, and one to each block, before the prompt was answered.
+    let requests = world.requests();
+    assert_eq!(requests.len(), 3);
+    let last = requests[2]["messages"].to_string();
+    assert!(last.contains("round 1: the tests are red") && last.contains("round 2"));
+    let stops = relay.events("Stop");
+    let again: Vec<_> = stops
+        .iter()
+        .map(|s| s["stop_hook_active"].clone())
+        .collect();
+    assert_eq!(again, [json!(false), json!(true), json!(true)]);
+    assert_eq!(stops[0]["last_assistant_message"], "you said: hello");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_stop_hook_cannot_hold_the_agent_for_ever() {
+    let world = World::new();
+    let relay = Relay::new(&world);
+    relay.on("Stop", r#"echo '{"decision":"block","reason":"never"}'"#);
+    let mut client = Client::start(&world, |_| {});
+    let session = client.session(&world, json!([]));
+    client.say(&session, "hello");
+    assert_eq!(world.requests().len(), 21);
+    // A hook that fails has no say.
+    relay.on("Stop", "exit 1");
+    client.say(&session, "hello again");
+    assert_eq!(world.requests().len(), 22);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_cancel_ends_a_running_stop_hook() {
+    let world = World::new();
+    let relay = Relay::new(&world);
+    relay.on("Stop", "echo $$ > pid; exec sleep 25");
+    let mut client = Client::start(&world, |_| {});
+    let session = client.session(&world, json!([]));
+    let prompt = json!({"sessionId": session, "prompt": [{"type": "text", "text": "hello"}]});
+    client.next_id += 1;
+    let id = client.next_id;
+    let request = json!({"jsonrpc": "2.0", "id": id, "method": "session/prompt", "params": prompt});
+    writeln!(client.stdin, "{request}").unwrap();
+    let pid = relay.folder.path().join("pid");
+    support::until("the hook", || pid.exists(), String::new);
+    std::thread::sleep(Duration::from_millis(300));
+    let cancel = json!({"jsonrpc": "2.0", "method": "session/cancel",
+        "params": {"sessionId": session}});
+    let started = Instant::now();
+    writeln!(client.stdin, "{cancel}").unwrap();
+    let answer = loop {
+        let message = client
+            .incoming
+            .recv_timeout(Duration::from_secs(15))
+            .unwrap();
+        if message["id"] == id {
+            break message;
+        }
+    };
+    assert_eq!(answer["result"]["stopReason"], "cancelled", "{answer}");
+    assert!(started.elapsed() < Duration::from_secs(10));
+    assert_eq!(world.requests().len(), 1);
+    let pid = std::fs::read_to_string(pid)
+        .unwrap()
+        .trim()
+        .parse()
+        .unwrap();
+    support::until(
+        "the end of the hook",
+        || !support::is_running(pid),
+        String::new,
+    );
+    // The session goes on.
+    std::fs::remove_file(relay.folder.path().join("Stop")).unwrap();
+    client.say(&session, "hello again");
+}
+
+#[cfg(unix)]
+#[test]
+fn hooks_of_a_subagent_brief_it_and_send_it_back_to_work() {
+    let world = World::new();
+    let relay = Relay::new(&world);
+    relay.on(
+        "SubagentStart",
+        r#"echo '{"hookSpecificOutput":{"additionalContext":"the house rule is tea"}}'"#,
+    );
+    relay.on("SubagentStop", TWICE);
+    let mut client = Client::start(&world, |_| {});
+    let session = client.session(&world, json!([]));
+    client.say(&session, "child runs: echo fine");
+    let of_child: Vec<String> = world
+        .requests()
+        .iter()
+        .map(|request| request["messages"].to_string())
+        .filter(|messages| messages.contains("You are a subagent"))
+        .collect();
+    assert!(of_child[0].contains("the house rule is tea"));
+    let last = of_child.last().unwrap();
+    assert!(last.contains("SubagentStop hook feedback") && last.contains("round 2"));
+    let stops = relay.events("SubagentStop");
+    assert_eq!(stops.len(), 3);
+    assert_eq!(stops[0]["agent_type"], "general");
+    assert_eq!(
+        stops[0]["agent_id"],
+        relay.events("SubagentStart")[0]["agent_id"]
+    );
+    assert_eq!(stops[2]["stop_hook_active"], true);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_compaction_waits_for_its_hook() {
+    let world = World::new();
+    let relay = Relay::new(&world);
+    // A window that the second message fills.
+    let models = json!({"providers": {"fake": {"baseUrl": world.url,
+        "api": "openai-completions", "apiKey": "k",
+        "models": [{"id": "m1", "contextWindow": 40000, "maxTokens": 1000}]}}});
+    std::fs::write(world.agent().join("models.json"), models.to_string()).unwrap();
+    let file = world.agent().join("settings.json");
+    let mut settings: Value = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+    settings["compaction"] = json!({"reserveTokens": 35000, "keepRecentTokens": 100});
+    std::fs::write(file, settings.to_string()).unwrap();
+    let mut client = Client::start(&world, |_| {});
+    let session = client.session(&world, json!([]));
+    for round in 0..3 {
+        client.say(
+            &session,
+            &format!("{round} {}", "tea and cake ".repeat(3000)),
+        );
+    }
+    let compactions = relay.events("PreCompact");
+    assert!(!compactions.is_empty(), "nothing was compacted");
+    assert_eq!(compactions[0]["trigger"], "auto");
+}
