@@ -34,20 +34,19 @@ Done when: the first release is out.
 
 Done when: its tests pass in CI.
 
-- [ ] T8 [FR-11, FR-12] Hooks — `crates/evo-hooks/`, `crates/evo-engine/src/hooks/`, `modes/prompt.rs`, `tools/agent.rs`, `crates/evo-harness/`
-- [ ] T9 [FR-13] The text of a repository — `crates/evo-engine/src/repository.rs`, `session/`
-- [ ] T10 [FR-14] The limits of an agent file — `crates/evo-engine/src/agents.rs`, `tools/agent.rs`
+- [x] T8 [FR-11, FR-12] Hooks — `crates/evo-hooks/`, `crates/evo-engine/src/hooks/`, `modes/prompt.rs`, `tools/agent.rs`, `crates/evo-harness/`
+- [x] T9 [FR-13] The text of a repository — `crates/evo-engine/src/repository.rs`, `session/`
+- [x] T10 [FR-14] The limits of an agent file — `crates/evo-engine/src/agents.rs`, `tools/agent.rs`
 
 ## 2. Verification
 
 | Requirement | Test or check | Result |
 | --- | --- | --- |
-| FR-1 to FR-7, FR-10, NFR-1 | `cargo test … --test keelgate` | 13 passed, Linux x64 in CI, 2026-12-26 |
+| FR-1 to FR-7, FR-10 to FR-14, NFR-1 | `cargo test … --test keelgate` | 24 passed, Linux x64 in CI and Intel macOS, 2026-12-26 |
 | FR-3, that the workspace of the test is hostile | the same files with `evo` 4.21.1: the hooks ran, the library was opened, and the model was told of the skill, the agent type, `SYSTEM.md` and `AGENTS.md` | by hand, macOS, 2026-12-25 |
 | FR-8, NFR-3 | `keelgate-build.yml`: both packages, each with a turn in `alpine:3.22` | passed, 2026-12-26 |
 | FR-9 | the first release | not run |
-| FR-11 to FR-14 | `cargo test … --test keelgate` | not run |
-| NFR-2 | `cargo test --workspace` with the default features | 3597 passed, 14 ignored, Linux, 2026-12-26 |
+| NFR-2 | `cargo test --workspace` with the default features | 3618 passed, 14 ignored, Linux, 2026-12-26 |
 | HTTPS and DNS from the static program | a turn against `https://example.com` in `alpine:3.22`: its HTTP answer came back | by hand, x64, 2026-12-26 |
 | SC-1 | a real task in keelgate | not run |
 
@@ -58,8 +57,11 @@ an ACP session, as JSON.
 
 | | `evo` | `evo` with what keelgate does not need switched off | `evo-keelgate` |
 | --- | --- | --- | --- |
-| program, Linux x64 | 93.6 MB (75.3 MB without its symbol tables) | the same | 37.3 MB |
-| program, Linux arm64 | not released | | 31.0 MB |
-| package, Linux x64 | 32.6 MB | the same | 16.3 MB |
+| program, Linux x64 | 93.6 MB (75.3 MB without its symbol tables) | the same | 37.8 MB |
+| program, Linux arm64 | not released | | 31.4 MB |
+| package, Linux x64 | 32.6 MB | the same | 16.5 MB |
 | system prompt | 10,030 bytes | 6,374 bytes | 1,416 bytes |
 | tools | 21, 21,112 bytes | 7, 9,456 bytes | 8, 9,839 bytes |
+
+Memory of the x64 program in `alpine:3.22`, one session: 25 MB for the whole
+container when idle, 48 MB at most, with two subagents or large results.
