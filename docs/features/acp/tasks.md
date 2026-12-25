@@ -65,10 +65,10 @@ Done when: the new tests of `tests/acp.rs` pass on Linux and macOS.
 | --- | --- | --- |
 | FR-1 to FR-10, NFR-1, NFR-3 | `cargo test -p evo-cli --test acp` | 19 passed, Windows, 2026-12-24 |
 | FR-11 (list, delete), FR-12 | `cargo test -p evo-cli --test acp`, slice 2 | not run |
-| FR-13 to FR-18 | `cargo test -p evo-cli --test acp` | not run |
+| FR-13 to FR-18 | `cargo test -p evo-cli --test acp` | 30 passed, Linux, 2026-12-25; macOS not run yet |
 | FR-19 | `cargo test -p evo-cli --test acp slow -- --ignored` | not run |
-| FR-15 | `cargo test -p evo-tools --test shell_path` | not run |
-| FR-16 | `cargo test -p evo-engine --lib resource_management` | not run |
+| FR-15 | `cargo test -p evo-tools --test shell_path` | passed, Linux and macOS, 2026-12-25 |
+| FR-16 | `cargo test -p evo-engine --lib resource_management` | passed, Linux, 2026-12-25 |
 | FR-4, FR-6, FR-3 | `cargo test -p evo-cli acp::` | 68 passed, Windows, 2026-12-24 |
 | NFR-2 | `proof verify`, check `engine-untouched` | not run |
 | Success criteria | a script as the client, with `mimo-v2.6-flash` and `-pro`: ask, edit as a diff, stop, switch model | passed, 2026-12-24 |
