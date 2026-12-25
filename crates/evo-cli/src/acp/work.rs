@@ -1,6 +1,6 @@
 //! What the subagents of a session do, for its client (spec FR-20): their tool
-//! calls, and a report while they work, so that a long silence is not taken
-//! for a hanging agent.
+//! calls, and a report while they work or a hook of the turn runs, so that a
+//! long silence is not taken for a hanging agent.
 
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -36,6 +36,8 @@ pub struct Work {
     cwd: PathBuf,
     read: fn(&Path) -> Option<String>,
     agents: Vec<Agent>,
+    /// The events whose hooks the engine waits for, such as `Stop`.
+    hooks: Vec<String>,
     /// When any of them last did something.
     active: Instant,
     reported: Instant,
@@ -48,6 +50,7 @@ impl Work {
             cwd,
             read,
             agents: Vec::new(),
+            hooks: Vec::new(),
             active: now,
             reported: now,
         }
@@ -56,6 +59,9 @@ impl Work {
     /// What the client should be told of one message of the engine; often
     /// nothing.
     pub fn updates(&mut self, message: &Value) -> Vec<SessionUpdate> {
+        if message["type"] == "hook_progress" {
+            return self.hook(message);
+        }
         if message["type"] != "mesh" || message["kind"] != "evt" {
             return Vec::new();
         }
@@ -76,16 +82,20 @@ impl Work {
         changed.then(|| self.report())
     }
 
-    /// When the next report is due, if any subagent works.
+    /// When the next report is due, if a subagent works or a hook runs.
     pub fn due(&self) -> Option<Instant> {
-        let works = self.agents.iter().any(|agent| agent.running);
+        let works = !self.hooks.is_empty() || self.agents.iter().any(|agent| agent.running);
         works.then(|| self.reported + REPORT_EVERY)
     }
 
     /// Who works now, and since when nobody did anything.
     pub fn report(&mut self) -> SessionUpdate {
         self.reported = Instant::now();
-        let tasks: Vec<Value> = self
+        // A hook says nothing until it ends, and the engine ends it in time.
+        if !self.hooks.is_empty() {
+            self.active = self.reported;
+        }
+        let mut tasks: Vec<Value> = self
             .agents
             .iter()
             .filter(|agent| agent.running)
@@ -99,11 +109,28 @@ impl Work {
                 })
             })
             .collect();
+        tasks.extend(self.hooks.iter().map(|event| {
+            json!({ "id": format!("hook:{event}"), "type": "hook", "title": event,
+                "background": false })
+        }));
         let idle = u64::try_from(self.active.elapsed().as_millis()).unwrap_or(u64::MAX);
         fact(
             "work",
             json!({ "inFlight": tasks.len(), "idleMs": idle, "tasks": tasks }),
         )
+    }
+
+    fn hook(&mut self, message: &Value) -> Vec<SessionUpdate> {
+        let event = message["event"].as_str().unwrap_or_default();
+        let before = self.hooks.len();
+        self.hooks.retain(|running| running != event);
+        if message["active"] == true {
+            self.hooks.push(event.to_string());
+        }
+        match self.hooks.len() == before {
+            true => Vec::new(),
+            false => vec![self.report()],
+        }
     }
 
     fn state(&mut self, node: &Value) -> Vec<SessionUpdate> {
@@ -234,6 +261,26 @@ mod tests {
                 "eventType": "text_delta", "delta": "x" } } });
         assert!(all.updates(&text).is_empty());
         assert!(work(&all.report())["idleMs"].as_u64().unwrap() < 90_000);
+    }
+
+    #[test]
+    fn a_hook_that_the_turn_waits_for_is_work() {
+        let mut all = Work::new("/work".into(), |_| None);
+        let hook =
+            |active: bool| json!({ "type": "hook_progress", "event": "Stop", "active": active });
+        assert!(all.updates(&hook(false)).is_empty());
+        let started = work(&all.updates(&hook(true))[0]);
+        assert_eq!(started["inFlight"], 1);
+        let task =
+            json!({ "id": "hook:Stop", "type": "hook", "title": "Stop", "background": false });
+        assert_eq!(started["tasks"], json!([task]));
+        assert!(all.due().is_some());
+        assert!(all.updates(&hook(true)).is_empty());
+        // It cannot give a sign, so its time does not count as idle.
+        all.active -= Duration::from_secs(90);
+        assert!(work(&all.report())["idleMs"].as_u64().unwrap() < 1_000);
+        assert_eq!(work(&all.updates(&hook(false))[0])["inFlight"], 0);
+        assert!(all.due().is_none());
     }
 
     #[test]

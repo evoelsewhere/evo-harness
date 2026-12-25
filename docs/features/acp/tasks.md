@@ -63,6 +63,7 @@ Done when: the new tests of `tests/acp.rs` pass on Linux and macOS.
 - [x] T26 [FR-23] Very many tools — `crates/evo-cli/src/connectors.rs`, `acp/translate.rs`, `acp/mod.rs`
 - [x] T27 [FR-24] A test of three APIs in one configuration — `crates/evo-cli/tests/acp.rs`, `tests/support/mod.rs`
 - [x] T28 [FR-25] Pictures of tools — `crates/evo-ai/src/providers/openai_completions.rs`, `crates/evo-cli/src/connectors.rs`
+- [x] T29 [FR-20] Hooks that the turn waits for, from the engine's `hook_progress` — `crates/evo-cli/src/acp/work.rs`
 
 ## 2. Verification
 
