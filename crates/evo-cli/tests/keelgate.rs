@@ -733,7 +733,11 @@ fn a_slow_hook_is_told_of_as_work() {
         .filter(|work| !work.is_null())
         .collect();
     assert_eq!(work.len(), 2, "{work:?}");
-    assert_eq!(work[0]["tasks"][0]["id"], "hook:Stop");
+    let task = &work[0]["tasks"][0];
+    assert_eq!(
+        (&task["type"], &task["title"]),
+        (&json!("hook"), &json!("Stop"))
+    );
     assert_eq!(work[1]["inFlight"], 0);
 }
 
