@@ -34,7 +34,8 @@ commands (`crates/evo-engine/src/rpc/protocol.rs`) and the app's features on
 | --- | --- |
 | Saving the settings for compaction, code mode, web search and limits | they are in the app's `evo.db`, which `evo` only reads; the saved values apply |
 | Titles for sessions | the app keeps them in `evo.db`; `evo` shows the first message |
-| Custom providers, `models.json` | edit the file, or use the app |
+| Endpoints of one's own | added in the app; `evo` uses them (`--model <endpoint>/<model>`), `evo login <endpoint>` replaces the key, `evo logout <endpoint>` removes it |
+| Custom providers in `models.json` | edit the file |
 
 ## In the app only
 

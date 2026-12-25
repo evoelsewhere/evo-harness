@@ -387,6 +387,45 @@ pub fn vertex_parts(base: &str) -> Option<(String, String)> {
 }
 
 impl CatalogProvider {
+    /// A row for an endpoint of the person's own, which no catalog has. Its
+    /// models are only those it is given.
+    pub fn own(id: &str, label: &str, api: &str, base_url: &str, keyless: bool) -> Self {
+        Self {
+            id: id.into(),
+            label: label.into(),
+            description: String::new(),
+            auth: AuthKind::ApiKey,
+            model_kind: ModelKind::Chat,
+            api: api.into(),
+            base_url: base_url.into(),
+            api_key_env: None,
+            api_key_env_aliases: Vec::new(),
+            base_url_env: None,
+            docs_url: String::new(),
+            models_doc_url: String::new(),
+            headers: BTreeMap::new(),
+            routes: Vec::new(),
+            supported: true,
+            unsupported_reason: None,
+            native_web: None,
+            source: "own".into(),
+            models_dev_id: None,
+            model_prefixes: Vec::new(),
+            default_api_key: None,
+            anonymous: keyless,
+            compat: None,
+            responses_compat: None,
+            sampling_params: None,
+            session_headers: Vec::new(),
+            login: None,
+            key_login: None,
+            endpoint: None,
+            requires_model_list: true,
+            max_completion_tokens_prefixes: Vec::new(),
+            preserve_thinking_prefixes: Vec::new(),
+        }
+    }
+
     pub fn default_api(&self) -> Api {
         parse_api(&self.api)
     }

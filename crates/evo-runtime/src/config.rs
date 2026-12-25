@@ -41,6 +41,10 @@ pub enum Credential {
         key: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         env: Option<BTreeMap<String, String>>,
+        /// Extra request headers of an endpoint of the person's own. Their
+        /// values are secrets like the key, so they are kept beside it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        headers: Option<BTreeMap<String, String>>,
     },
     /// OAuth tokens (access + refresh + expiry).
     Oauth {

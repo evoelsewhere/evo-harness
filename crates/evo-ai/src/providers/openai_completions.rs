@@ -82,9 +82,14 @@ impl OpenAiCompletionsProvider {
         http: reqwest::Client,
         models: Vec<Model>,
     ) -> Self {
-        let mut provider = Self::with_models_without_env_api_key(id, None, http, models);
-        provider.require_auth = false;
-        provider
+        Self::with_models_without_env_api_key(id, None, http, models).without_auth()
+    }
+
+    /// Accept requests without a credential; a key or auth header that is
+    /// there is still sent.
+    pub fn without_auth(mut self) -> Self {
+        self.require_auth = false;
+        self
     }
 }
 

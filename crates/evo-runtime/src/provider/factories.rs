@@ -7,10 +7,12 @@ use crate::credentials::OAuthRefresher;
 use crate::ProviderDeclaration as ProviderManifest;
 
 trait ProviderFactory: Send + Sync {
+    /// `anonymous`: the declaration says requests need no credential.
     fn create(
         &self,
         provider_id: &str,
         models: Vec<Model>,
+        anonymous: bool,
         settings: &crate::RuntimeSettings,
         values: &dyn ValueSource,
     ) -> Result<Arc<dyn Provider>, ResolveError>;
@@ -22,6 +24,7 @@ impl ProviderFactory for ProtocolFactory {
         &self,
         provider_id: &str,
         models: Vec<Model>,
+        anonymous: bool,
         settings: &crate::RuntimeSettings,
         values: &dyn ValueSource,
     ) -> Result<Arc<dyn Provider>, ResolveError> {
@@ -32,24 +35,37 @@ impl ProviderFactory for ProtocolFactory {
         };
         let http = provider_http_client(&models, fallback, settings, values)?;
         let provider: Arc<dyn Provider> = match self.0 {
-            evo_ai::Api::AnthropicMessages => Arc::new(
-                AnthropicProvider::with_models_without_env_api_key(None, http, models),
-            ),
+            evo_ai::Api::AnthropicMessages => {
+                let provider =
+                    AnthropicProvider::with_models_without_env_api_key(None, http, models);
+                Arc::new(match anonymous {
+                    true => provider.without_auth(),
+                    false => provider,
+                })
+            }
             evo_ai::Api::OpenaiCompletions => {
-                Arc::new(OpenAiCompletionsProvider::with_models_without_env_api_key(
+                let provider = OpenAiCompletionsProvider::with_models_without_env_api_key(
                     provider_id,
                     None,
                     http,
                     models,
-                ))
+                );
+                Arc::new(match anonymous {
+                    true => provider.without_auth(),
+                    false => provider,
+                })
             }
             evo_ai::Api::OpenaiResponses => {
-                Arc::new(OpenAiResponsesProvider::with_models_without_env_api_key(
+                let provider = OpenAiResponsesProvider::with_models_without_env_api_key(
                     provider_id,
                     None,
                     http,
                     models,
-                ))
+                );
+                Arc::new(match anonymous {
+                    true => provider.without_auth(),
+                    false => provider,
+                })
             }
             evo_ai::Api::BedrockConverseStream => Arc::new(
                 evo_ai::providers::bedrock::BedrockProvider::with_models(provider_id, http, models),
@@ -69,6 +85,7 @@ impl ProviderFactory for ExtensionFactory {
         &self,
         _: &str,
         _: Vec<Model>,
+        _: bool,
         _: &crate::RuntimeSettings,
         _: &dyn ValueSource,
     ) -> Result<Arc<dyn Provider>, ResolveError> {
@@ -193,9 +210,14 @@ impl RuntimeFactories {
                 api: api.as_str().into(),
             })?;
         let binding = Arc::new(ExecutionBinding::new(provider_id, models, auth, oauth));
+        let anonymous = self
+            .manifests
+            .iter()
+            .any(|manifest| manifest.id == provider_id && !manifest.requires_auth);
         let inner = factory.create(
             provider_id,
             binding.descriptors().to_vec(),
+            anonymous,
             settings,
             values,
         )?;
@@ -361,6 +383,7 @@ mod tests {
             &self,
             _: &str,
             models: Vec<Model>,
+            _: bool,
             _: &crate::RuntimeSettings,
             _: &dyn ValueSource,
         ) -> Result<Arc<dyn Provider>, ResolveError> {

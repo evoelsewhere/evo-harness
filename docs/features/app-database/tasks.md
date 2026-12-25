@@ -98,7 +98,7 @@ transcript-file change; the record does not state their outcome.
 | FR-14 | `cargo test -p evo-store -- chat_lifecycle workspaces_are_unique_by_path`, `mail`, `usage` tests | not run |
 | FR-15 | `cargo test -p evo-store -- append_query_prune formats_utc`; manual check of **Settings → Data & logs** | not run |
 | FR-16 | Manual check per provider in **Settings → Providers** | not run |
-| FR-17 | `cargo test -p evo-runtime --lib provider_catalog`; `cargo test -p evo-engine a_decision_provider`; `cargo test -p evo-cli --test login a_decision_provider` | not run |
+| FR-17 | `cargo test -p evo-runtime --lib provider_catalog`; `cargo test -p evo-engine a_decision_provider`; `cargo test -p evo-cli --test login a_decision_provider` | passed (2026-12-26) |
 | NFR-1 | Code review of the transcript connection settings and `busy.rs` | not run |
 | NFR-2 | `cargo test -p evo-store -- adopt_finishes_after_a_crash_and_keeps_disagreeing_files sweep_removes_orphans_and_partials_only` | run (2026-11-06) |
 | NFR-3 | `cargo test -p evo-store -- chat_search_arrives_without_touching_legacy_transcripts usage_events_arrive_empty_and_keep_existing_chats` | not run |

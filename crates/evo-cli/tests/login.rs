@@ -3,7 +3,7 @@
 
 mod support;
 
-use std::io::{Read, Write};
+use std::io::{BufRead, BufReader, Read, Write};
 
 use base64::Engine as _;
 use ring::rand::SecureRandom;
@@ -59,6 +59,49 @@ fn a_decision_provider_connects_but_is_no_choice_of_model() {
     assert!(!world.run(&["models"]).out.contains("typesafe"));
     let done = world.run(&["run", "--model", "typesafe/deepseek-chat", "hello"]);
     assert_ne!(done.code, Some(0), "{done:?}");
+}
+
+/// docs/features/own-endpoints/spec.md, FR-5: what the app's form saves over
+/// the engine's protocol is a provider like any other here.
+#[test]
+fn an_endpoint_added_in_the_app_works_here() {
+    let world = World::new();
+    let save = serde_json::json!({"id": "1", "type": "save_endpoint", "endpoint": {
+        "name": "Lab server", "baseUrl": world.url, "api": "openai-completions",
+        "apiKey": "first-key", "models": [{"id": "llama"}]}});
+    let mut child = world
+        .evo(&["--mode", "rpc", "--no-session"])
+        .env("EVO_CLI_ENGINE", "1")
+        .env("EVO_CLI_PARENT", std::process::id().to_string())
+        .stdin(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    writeln!(child.stdin.as_mut().unwrap(), "{save}").unwrap();
+    let lines = BufReader::new(child.stdout.take().unwrap()).lines();
+    let mut messages = lines.map(|line| serde_json::from_str::<Value>(&line.unwrap()).unwrap());
+    let answer = messages.find(|message| message["type"] == "response");
+    // An engine does not exit by itself.
+    child.kill().unwrap();
+    child.wait().unwrap();
+    let answer = answer.expect("an answer to save_endpoint");
+    assert_eq!(answer["data"]["provider"]["id"], "lab-server", "{answer}");
+    assert!(!answer.to_string().contains("first-key"), "{answer}");
+
+    assert!(world.run(&["models"]).out.contains("lab-server/llama"));
+    let done = world.run(&["run", "--json", "--model", "lab-server/llama", "hello"]);
+    assert_eq!(done.json()["ok"], true, "{done:?}");
+    assert_eq!(world.requests().last().unwrap()["model"], "llama");
+    // The entry written by hand is still there, and listed.
+    assert_eq!(row(&world, "fake")["connected"], true);
+
+    let done = world.run_with(&["login", "lab-server", "--key-stdin"], b"second-key");
+    assert_eq!(done.code, Some(0), "{done:?}");
+    assert!(saved(&world).contains("second-key") && !saved(&world).contains("first-key"));
+    let done = world.run(&["logout", "lab-server"]);
+    assert_eq!(done.code, Some(0), "{done:?}");
+    assert!(done.err.contains("Lab server"), "{done:?}");
+    assert!(!world.run(&["models"]).out.contains("lab-server"));
+    assert!(!saved(&world).contains("second-key"));
 }
 
 #[test]

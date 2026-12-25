@@ -116,6 +116,20 @@ pub enum Command {
     RemoveProvider {
         provider: String,
     },
+    /// Add or change a model endpoint of the person's own
+    /// (docs/features/own-endpoints/plan.md, 3.3).
+    SaveEndpoint {
+        endpoint: Value,
+    },
+    /// The models an endpoint says it has; saves nothing.
+    FindEndpointModels {
+        endpoint: Value,
+    },
+    /// Send one short message to a model of an endpoint; saves nothing.
+    TestEndpoint {
+        endpoint: Value,
+        model: Option<String>,
+    },
     /// Re-read a provider's model list from its `/models` endpoint.
     RefreshProviderModels {
         provider: String,

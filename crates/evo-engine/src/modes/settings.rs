@@ -219,7 +219,7 @@ pub(super) async fn rpc_set_provider(
     snapshot: Option<&Arc<evo_extensions::RegistrySnapshot>>,
     msg: &serde_json::Value,
 ) -> Result<serde_json::Value, String> {
-    let provider = crate::provider_settings::find(rpc_provider_id(msg)?)?;
+    let id = rpc_provider_id(msg)?;
     // Field values arrive under `values`; `apiKey`/`baseUrl` at the top level
     // are accepted too. A JSON null clears a field like an empty string.
     let mut change = crate::provider_settings::ProviderChange::new();
@@ -241,6 +241,18 @@ pub(super) async fn rpc_set_provider(
     if let Some(values) = msg.get("values").and_then(serde_json::Value::as_object) {
         take(values);
     }
+    if crate::own_endpoints::is_own(&crate::provider_settings::load_store(), id) {
+        // `evo login <endpoint>`: only its key; the rest is `save_endpoint`.
+        if let Some(key) = change.get("apiKey") {
+            crate::own_endpoints::set_key(id, key)?;
+        }
+        let reload = rpc_reload_providers(harness, providers).await;
+        return Ok(serde_json::json!({
+            "provider": rpc_provider_row(snapshot, id),
+            "reload": reload,
+        }));
+    }
+    let provider = crate::provider_settings::find(id)?;
     crate::provider_settings::apply(provider, &change)?;
     let discovery = rpc_discovery_json(crate::provider_settings::discover(provider).await);
     let reload = rpc_reload_providers(harness, providers).await;
@@ -251,6 +263,36 @@ pub(super) async fn rpc_set_provider(
     }))
 }
 
+/// `save_endpoint {endpoint}`: add or change an endpoint of the person's own.
+pub(super) async fn rpc_save_endpoint(
+    harness: &AgentHarness,
+    providers: &RpcProviders<'_>,
+    snapshot: Option<&Arc<evo_extensions::RegistrySnapshot>>,
+    msg: &serde_json::Value,
+) -> Result<serde_json::Value, String> {
+    let draft = crate::own_endpoints::draft(msg)?;
+    let id = crate::own_endpoints::save(&draft, &rpc_package_manifests(snapshot))?;
+    let reload = rpc_reload_providers(harness, providers).await;
+    Ok(serde_json::json!({
+        "provider": rpc_provider_row(snapshot, &id),
+        "reload": reload,
+    }))
+}
+
+/// `find_endpoint_models` and `test_endpoint`: ask the endpoint, save nothing.
+pub(super) async fn rpc_ask_endpoint(
+    kind: &str,
+    msg: &serde_json::Value,
+) -> Result<serde_json::Value, String> {
+    let draft = crate::own_endpoints::draft(msg)?;
+    if kind == "test_endpoint" {
+        let model = msg.get("model").and_then(serde_json::Value::as_str);
+        return crate::own_endpoints::test(&draft, model).await;
+    }
+    let models = crate::own_endpoints::find_models(&draft).await?;
+    Ok(serde_json::json!({"models": models}))
+}
+
 /// `remove_provider {provider}`: forget its key and settings.
 pub(super) async fn rpc_remove_provider(
     harness: &AgentHarness,
@@ -258,11 +300,14 @@ pub(super) async fn rpc_remove_provider(
     snapshot: Option<&Arc<evo_extensions::RegistrySnapshot>>,
     msg: &serde_json::Value,
 ) -> Result<serde_json::Value, String> {
-    let provider = crate::provider_settings::find(rpc_provider_id(msg)?)?;
-    crate::provider_settings::remove(provider)?;
+    let id = match rpc_provider_id(msg)? {
+        id if crate::own_endpoints::is_own(&crate::provider_settings::load_store(), id) => id,
+        id => crate::provider_settings::find(id)?.id.as_str(),
+    };
+    crate::provider_settings::remove(id)?;
     let reload = rpc_reload_providers(harness, providers).await;
     Ok(serde_json::json!({
-        "provider": rpc_provider_row(snapshot, &provider.id),
+        "provider": rpc_provider_row(snapshot, id),
         "reload": reload,
     }))
 }
@@ -380,14 +425,20 @@ pub(super) async fn rpc_set_api_key(msg: &serde_json::Value) -> Result<serde_jso
         .map(str::trim)
         .filter(|value| !value.is_empty())
         .ok_or_else(|| "set_api_key requires a non-empty apiKey".to_string())?;
-    crate::config::upsert_credential(
-        provider,
-        crate::config::Credential::ApiKey {
-            key: Some(api_key.to_string()),
-            env: None,
-        },
-    )
-    .map_err(|error| error.to_string())?;
+    if crate::own_endpoints::is_own(&crate::provider_settings::load_store(), provider) {
+        // Its secret headers are kept beside the key.
+        crate::own_endpoints::set_key(provider, api_key)?;
+    } else {
+        crate::config::upsert_credential(
+            provider,
+            crate::config::Credential::ApiKey {
+                key: Some(api_key.to_string()),
+                env: None,
+                headers: None,
+            },
+        )
+        .map_err(|error| error.to_string())?;
+    }
     Ok(serde_json::json!({
         "provider": provider,
         "ready": true,

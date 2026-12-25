@@ -27,6 +27,7 @@ pub struct OpenAiResponsesProvider {
     id: String,
     api_key: Option<String>,
     allow_env_api_key: bool,
+    require_auth: bool,
     http: reqwest::Client,
     models: Vec<Model>,
 }
@@ -43,6 +44,7 @@ impl OpenAiResponsesProvider {
             id,
             api_key,
             allow_env_api_key,
+            require_auth: true,
             http,
             models,
         }
@@ -60,9 +62,17 @@ impl OpenAiResponsesProvider {
             id: id.into(),
             api_key,
             allow_env_api_key: false,
+            require_auth: true,
             http,
             models,
         }
+    }
+
+    /// Explicit opt-in for endpoints that accept requests without a
+    /// credential (a model server of the person's own).
+    pub fn without_auth(mut self) -> Self {
+        self.require_auth = false;
+        self
     }
 }
 struct PreparedRequest {
@@ -77,6 +87,7 @@ fn prepare_request<F>(
     opts: &SimpleStreamOptions,
     provider_key: &Option<String>,
     allow_env_api_key: bool,
+    require_auth: bool,
     build_body: F,
 ) -> Result<PreparedRequest, String>
 where
@@ -94,9 +105,11 @@ where
     crate::provider::apply_copilot_request_headers(model, ctx, &mut headers);
     let key = resolve_api_key(provider_key, opts, allow_env_api_key);
     apply_api_key(&mut headers, key);
-    if !headers.keys().any(|name| {
-        name.eq_ignore_ascii_case("authorization") || name.eq_ignore_ascii_case("x-api-key")
-    }) {
+    if require_auth
+        && !headers.keys().any(|name| {
+            name.eq_ignore_ascii_case("authorization") || name.eq_ignore_ascii_case("x-api-key")
+        })
+    {
         return Err("No API key".to_string());
     }
 
@@ -131,7 +144,15 @@ impl Provider for OpenAiResponsesProvider {
         // Prepare headers while the caller's Context is borrowed. The helper
         // returns an error result for the producer task, so auth failure still
         // follows the original terminal Error event path without a dummy body.
-        let preparation = prepare_request(model, ctx, opts, &key, allow_env_api_key, build_request);
+        let preparation = prepare_request(
+            model,
+            ctx,
+            opts,
+            &key,
+            allow_env_api_key,
+            self.require_auth,
+            build_request,
+        );
         let model = model.clone();
         let mut opts = opts.clone();
         opts.signal = producer.cancellation_token();
@@ -2986,6 +3007,7 @@ mod tests {
             &opts,
             &None,
             false,
+            true,
             |_, _, _| panic!("missing credentials must not build the request"),
         );
         assert!(matches!(&prepared, Err(message) if message == "No API key"));
@@ -3024,6 +3046,7 @@ mod tests {
             &opts,
             &None,
             false,
+            true,
             build_request,
         )
         .unwrap();
@@ -3063,6 +3086,7 @@ mod tests {
                 &opts,
                 &Some("fixture-key".into()),
                 false,
+                true,
                 build_request,
             )
             .unwrap();

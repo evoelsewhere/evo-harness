@@ -635,6 +635,10 @@ pub(super) async fn answer(
             rpc_set_provider(harness, &rpc_providers, oauth_snapshot.as_ref(), &msg).await
         }
         #[cfg(feature = "full")]
+        Command::SaveEndpoint { .. } => {
+            rpc_save_endpoint(harness, &rpc_providers, oauth_snapshot.as_ref(), &msg).await
+        }
+        #[cfg(feature = "full")]
         Command::RemoveProvider { .. } => {
             rpc_remove_provider(harness, &rpc_providers, oauth_snapshot.as_ref(), &msg).await
         }
@@ -721,6 +725,8 @@ pub(super) async fn answer(
         | Command::DocumentVersionsGet { .. }
         | Command::DocumentVersionsAct { .. }
         | Command::DraftCommitMessage { .. }
+        | Command::FindEndpointModels { .. }
+        | Command::TestEndpoint { .. }
         | Command::Stop { .. } => Err(format!("{kind} is handled by the RPC loop")),
         #[cfg(not(feature = "full"))]
         _ => Err(format!("{kind} is not in this build")),

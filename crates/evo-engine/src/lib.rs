@@ -73,6 +73,7 @@ pub(crate) mod models_dev;
 pub(crate) mod modes;
 #[cfg(feature = "full")]
 pub(crate) mod office;
+pub(crate) mod own_endpoints;
 pub(crate) mod packages;
 #[cfg(feature = "full")]
 pub(crate) mod plugin_ai;

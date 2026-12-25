@@ -712,6 +712,7 @@ mod tests {
             Credential::ApiKey {
                 key: Some("sk-test-123".into()),
                 env: None,
+                headers: None,
             },
         )
         .unwrap();
@@ -748,6 +749,7 @@ mod tests {
             Credential::ApiKey {
                 key: Some("k".into()),
                 env: None,
+                headers: None,
             },
         )
         .unwrap();

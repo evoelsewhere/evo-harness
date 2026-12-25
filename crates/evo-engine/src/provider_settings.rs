@@ -237,9 +237,49 @@ fn participates(provider: &CatalogProvider, saved: Option<&SavedProvider>) -> bo
     !provider.anonymous || saved.is_some_and(|saved| saved.enabled)
 }
 
-/// Provider manifests for every connectable catalog provider. Hosts declare
-/// these before package manifests, so an installed package replaces a
-/// catalog entry with the same id.
+/// Save an endpoint of the person's own ([`crate::own_endpoints`]): the
+/// models are the whole list, in the order given.
+pub(crate) fn write_endpoint(
+    id: &str,
+    base_url: &str,
+    options: &Value,
+    models: &[DiscoveredModel],
+) -> Result<(), String> {
+    transact(|tx| {
+        ensure_row(tx, id)?;
+        tx.execute(
+            "UPDATE provider_settings SET base_url = ?2, options_json = ?3, enabled = 1, updated_at = ?4
+             WHERE provider_id = ?1",
+            rusqlite::params![id, base_url, options.to_string(), now()],
+        )?;
+        tx.execute("DELETE FROM provider_models WHERE provider_id = ?1", [id])?;
+        for (position, model) in models.iter().enumerate() {
+            let metadata = DiscoveredModel {
+                id: String::new(),
+                name: None,
+                ..model.clone()
+            };
+            tx.execute(
+                "INSERT INTO provider_models
+                   (provider_id, model_id, display_name, source, metadata_json, position, seen_at)
+                 VALUES (?1, ?2, ?3, 'custom', ?4, ?5, ?6)",
+                rusqlite::params![
+                    id,
+                    model.id,
+                    model.name,
+                    serde_json::to_string(&metadata).ok(),
+                    position as i64,
+                    now()
+                ],
+            )?;
+        }
+        Ok(())
+    })
+}
+
+/// Provider manifests for every connectable catalog provider, then the
+/// person's own endpoints. Hosts declare these before package manifests, so
+/// an installed package replaces an entry with the same id.
 pub fn manifests() -> Vec<evo_extensions::ProviderManifest> {
     // Only the providers of `models.json`: a key in the environment must not
     // bring one in that goes around the gateway.
@@ -253,6 +293,9 @@ pub fn manifests() -> Vec<evo_extensions::ProviderManifest> {
         .providers
         .iter()
         .filter(|provider| participates(provider, store.providers.get(&provider.id)))
+        // A later catalog may bring a provider with the id of an endpoint the
+        // person already has: theirs keeps it.
+        .filter(|provider| !crate::own_endpoints::is_own(&store, &provider.id))
         .filter_map(|provider| {
             provider.declaration(&state_of(store.providers.get(&provider.id), &db), &values)
         })
@@ -262,6 +305,7 @@ pub fn manifests() -> Vec<evo_extensions::ProviderManifest> {
             api_key_env: declaration.api_key_env,
             requires_auth: declaration.requires_auth,
         })
+        .chain(crate::own_endpoints::manifests(&store))
         .collect()
 }
 
@@ -486,9 +530,10 @@ pub fn list(packages: &[evo_extensions::ProviderManifest]) -> Value {
     let catalog = provider_catalog::catalog();
     let logins = crate::provider_login::snapshot();
 
-    let rows: Vec<Value> = catalog
+    let mut rows: Vec<Value> = catalog
         .providers
         .iter()
+        .filter(|provider| !crate::own_endpoints::is_own(&store, &provider.id))
         .map(|provider| {
             let saved = store.providers.get(&provider.id);
             let state = states.get(&provider.id);
@@ -550,6 +595,12 @@ pub fn list(packages: &[evo_extensions::ProviderManifest]) -> Value {
             })
         })
         .collect();
+    rows.extend(crate::own_endpoints::rows(
+        &store,
+        &auth,
+        &models_cfg,
+        &states,
+    ));
     let connected = rows
         .iter()
         .filter(|row| row["connected"].as_bool() == Some(true))
@@ -587,6 +638,7 @@ fn save_key(provider: &str, key: &str) -> Result<(), String> {
             Credential::ApiKey {
                 key: Some(key.to_string()),
                 env: None,
+                headers: None,
             },
         )
     }
@@ -749,14 +801,12 @@ pub fn apply(provider: &CatalogProvider, change: &ProviderChange) -> Result<(), 
     })
 }
 
-/// Forget everything saved for `provider` (its models and discovery cascade).
-pub fn remove(provider: &CatalogProvider) -> Result<(), String> {
-    config::delete_credential(&provider.id).map_err(|error| error.to_string())?;
+/// Forget everything saved for provider `id` (its models and discovery
+/// cascade). An endpoint of the person's own is gone with it.
+pub fn remove(id: &str) -> Result<(), String> {
+    config::delete_credential(id).map_err(|error| error.to_string())?;
     transact(|tx| {
-        tx.execute(
-            "DELETE FROM provider_settings WHERE provider_id = ?1",
-            [&provider.id],
-        )?;
+        tx.execute("DELETE FROM provider_settings WHERE provider_id = ?1", [id])?;
         Ok(())
     })
 }
@@ -894,10 +944,7 @@ pub async fn discover(provider: &CatalogProvider) -> Result<Option<Vec<Discovere
             "Add an API key first".into()
         });
     }
-    let client = reqwest::Client::builder()
-        .timeout(DISCOVERY_TIMEOUT)
-        .build()
-        .map_err(|_| "Could not create an HTTP client".to_string())?;
+    let client = discovery_client()?;
     let (url, parse): (String, fn(&Value) -> Vec<DiscoveredModel>) = match provider.login.as_deref()
     {
         Some("codex") => (
@@ -911,27 +958,8 @@ pub async fn discover(provider: &CatalogProvider) -> Result<Option<Vec<Discovere
         ),
         _ => (provider.models_url(&base), parse_model_list),
     };
-    let mut request = client
-        .get(&url)
-        .header("user-agent", evo_ai::http::user_agent());
-    for (name, value) in provider
-        .headers
-        .iter()
-        .chain(saved.map(|s| &s.headers).into_iter().flatten())
-    {
-        request = request.header(name, value);
-    }
-    if let Some(key) = key.as_deref() {
-        request = if provider.default_api() == evo_ai::Api::AnthropicMessages {
-            request
-                .header("x-api-key", key)
-                .header("anthropic-version", "2023-06-01")
-        } else if provider.default_api() == evo_ai::Api::GoogleGenerativeAi {
-            request.header("x-goog-api-key", key)
-        } else {
-            request.bearer_auth(key)
-        };
-    }
+    let extra = saved.map(|s| s.headers.clone()).unwrap_or_default();
+    let request = listing_request(&client, provider, &url, key.as_deref(), &extra);
     let outcome = if provider.id == "ollama" {
         discover_ollama(&client, &base).await
     } else {
@@ -939,6 +967,57 @@ pub async fn discover(provider: &CatalogProvider) -> Result<Option<Vec<Discovere
     };
     record_discovery(provider, &outcome)?;
     outcome.map(Some)
+}
+
+fn discovery_client() -> Result<reqwest::Client, String> {
+    reqwest::Client::builder()
+        .timeout(DISCOVERY_TIMEOUT)
+        .build()
+        .map_err(|_| "Could not create an HTTP client".to_string())
+}
+
+/// `GET url` with the credential the way the provider's API takes it.
+fn listing_request(
+    client: &reqwest::Client,
+    provider: &CatalogProvider,
+    url: &str,
+    key: Option<&str>,
+    extra: &BTreeMap<String, String>,
+) -> reqwest::RequestBuilder {
+    let mut request = client
+        .get(url)
+        .header("user-agent", evo_ai::http::user_agent());
+    let anthropic = provider.default_api() == evo_ai::Api::AnthropicMessages;
+    if anthropic {
+        request = request.header("anthropic-version", "2023-06-01");
+    }
+    for (name, value) in provider.headers.iter().chain(extra) {
+        // The key wins over an `Authorization` header, as in a chat request.
+        if key.is_none() || anthropic || !name.eq_ignore_ascii_case("authorization") {
+            request = request.header(name, value);
+        }
+    }
+    match key {
+        Some(key) if anthropic => request.header("x-api-key", key),
+        Some(key) if provider.default_api() == evo_ai::Api::GoogleGenerativeAi => {
+            request.header("x-goog-api-key", key)
+        }
+        Some(key) => request.bearer_auth(key),
+        None => request,
+    }
+}
+
+/// The models `provider` lists at `base`, without saving anything.
+pub(crate) async fn list_models(
+    provider: &CatalogProvider,
+    base: &str,
+    key: Option<&str>,
+    headers: &BTreeMap<String, String>,
+) -> Result<Vec<DiscoveredModel>, String> {
+    let client = discovery_client()?;
+    let url = provider.models_url(base);
+    let request = listing_request(&client, provider, &url, key, headers);
+    fetch_models(provider, request, base, &url, parse_model_list).await
 }
 
 async fn fetch_models(

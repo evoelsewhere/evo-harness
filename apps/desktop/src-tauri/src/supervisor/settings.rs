@@ -52,7 +52,7 @@ pub const CHAT_OFF_KEY: &str = "connectors.chatOff";
 /// again once the burst is over.
 pub const SANDBOX_SETTLE: Duration = Duration::from_millis(600);
 /// Commands that change providers for every engine, not just the one asked.
-pub const PROVIDER_COMMANDS: &[&str] = &["set_api_key", "set_provider", "remove_provider", "refresh_provider_models", "refresh_models_catalog"];
+pub const PROVIDER_COMMANDS: &[&str] = &["set_api_key", "set_provider", "save_endpoint", "remove_provider", "refresh_provider_models", "refresh_models_catalog"];
 
 /// What waits for an engine that could not take a change yet: one still
 /// starting, or in a run.
@@ -559,6 +559,7 @@ mod tests {
         let response = |id: &str, command: &str, success: bool| json!({ "type": "response", "id": id, "command": command, "success": success });
         assert!(provider_change(&response("ab12cd-4", "set_api_key", true)));
         assert!(provider_change(&response("ab12cd-5", "remove_provider", true)));
+        assert!(provider_change(&response("ab12cd-6", "save_endpoint", true)));
         assert!(!provider_change(&response("ab12cd-6", "set_api_key", false)), "a failed command changed nothing");
         assert!(!provider_change(&response("ab12cd-7", "get_state", true)));
         assert!(!provider_change(&response("shell-3", "refresh_models_catalog", true)), "the shell's own requests");

@@ -805,6 +805,7 @@ async fn xiaomi_begin(
             crate::config::Credential::ApiKey {
                 key: Some(key.to_string()),
                 env: None,
+                headers: None,
             },
         )
         .map_err(|error| error.to_string())?;

@@ -7,6 +7,7 @@ import {
   KeyRoundIcon,
   LoaderCircleIcon,
   LogInIcon,
+  PlusIcon,
   RefreshCwIcon,
   SearchIcon,
   Trash2Icon,
@@ -36,6 +37,7 @@ import { useEngineStore } from "@/stores/engine-store";
 import { byRank, matchesProvider, useProviderStore } from "@/stores/provider-store";
 import { modelKey } from "@/components/ai-elements/model-selector";
 import { SettingsGroup, SettingsHeader, SettingsRow } from "../settings-controls";
+import { apiLabel, OwnEndpointForm, WrittenEndpoint } from "./own-endpoints";
 
 const KIND_LABEL: Record<ProviderKind, string> = {
   api_key: "API key",
@@ -43,6 +45,12 @@ const KIND_LABEL: Record<ProviderKind, string> = {
   local: "Local",
   cloud: "Cloud",
 };
+
+/** Endpoints the catalog does not have: added here, or written in models.json. */
+const isOwn = (row: ProviderRow) => row.source === "own" || row.source === "models.json";
+
+/** The open item while an endpoint is being added. */
+const ADDING = "add an endpoint";
 
 const decides = (row: ProviderRow | null | undefined) => row?.modelKind === "decision";
 
@@ -78,12 +86,13 @@ export function ProviderSettings() {
       rows.forEach((row) => used.add(row.id));
       return rows;
     };
-    const connectedRows = take(sorted.filter((row) => row.connected));
+    const own = take(sorted.filter(isOwn));
+    const connectedRows = take(sorted.filter((row) => !used.has(row.id) && row.connected));
     const recommended = take(sorted.filter((row) => !used.has(row.id) && row.recommended));
     const curated = take(sorted.filter((row) => !used.has(row.id) && row.source === "curated" && row.supported));
     const catalog = take(sorted.filter((row) => !used.has(row.id) && row.source !== "curated"));
     const unavailable = sorted.filter((row) => !used.has(row.id));
-    return { connectedRows, recommended, curated, catalog, unavailable };
+    return { own, connectedRows, recommended, curated, catalog, unavailable };
   }, [visible]);
   // One provider expanded at a time; clicking it again folds it.
   const toggle = React.useCallback((id: string, next: boolean) => setOpenId(next ? id : null), []);
@@ -145,6 +154,17 @@ export function ProviderSettings() {
       ) : (
         <>
           <ProviderSection title="Connected" rows={sections.connectedRows} {...list} />
+          <ProviderSection
+            title="Your endpoints"
+            description="A model server or gateway that is not in the list: its address, its API and its models."
+            rows={sections.own}
+            {...list}
+            footer={
+              !searching || "add your own custom endpoint openai-compatible".includes(query.trim().toLowerCase()) ? (
+                <AddEndpoint open={openId === ADDING} onToggle={(next) => toggle(ADDING, next)} onAdded={(id) => toggle(id, true)} />
+              ) : undefined
+            }
+          />
           <ProviderSection
             title="Recommended"
             description="Where most people start — frontier vendors, the subscriptions you may already pay for, and MiMo."
@@ -302,7 +322,7 @@ function ProviderSection({
   onToggle(id: string, open: boolean): void;
   footer?: React.ReactNode;
 }) {
-  if (rows.length === 0) return null;
+  if (rows.length === 0 && !footer) return null;
   return (
     <section>
       <h2 className="text-[15px] font-semibold">{title}</h2>
@@ -314,6 +334,31 @@ function ProviderSection({
         {footer}
       </div>
     </section>
+  );
+}
+
+/** The last row of "Your endpoints": unfolds into an empty form. */
+function AddEndpoint({ open, onToggle, onAdded }: { open: boolean; onToggle(open: boolean): void; onAdded(id: string): void }) {
+  return (
+    <Collapsible open={open} onOpenChange={onToggle}>
+      <div className={cn(open && "bg-muted/25")}>
+        <CollapsibleTrigger className="group flex w-full items-center gap-3 px-4 py-3 text-left transition-colors hover:bg-muted/50 focus-visible:bg-muted/50 focus-visible:outline-none">
+          <span className="flex size-9 shrink-0 items-center justify-center rounded-lg text-muted-foreground shadow-hairline">
+            <PlusIcon className="size-4" />
+          </span>
+          <span className="min-w-0 flex-1">
+            <span className="block text-sm font-medium">Add an endpoint</span>
+            <span className="mt-0.5 block text-[13px] text-muted-foreground">Chat Completions (OpenAI-compatible), Responses or Messages.</span>
+          </span>
+          <ChevronRightIcon className="size-4 text-muted-foreground transition-transform duration-200 group-data-[panel-open]:rotate-90" />
+        </CollapsibleTrigger>
+        <CollapsibleContent>
+          <div className="px-4 pt-1 pb-4">
+            <OwnEndpointForm onSaved={onAdded} onCancel={() => onToggle(false)} />
+          </div>
+        </CollapsibleContent>
+      </div>
+    </Collapsible>
   );
 }
 
@@ -346,7 +391,7 @@ function ProviderListItem({ row, open, onToggle }: { row: ProviderRow; open: boo
       <div ref={ref} className={cn(open && "bg-muted/25")}>
         {/* One row: the hover covers the whole header, and the link button sits in it with no
             divider, so nothing ends abruptly above the unfolded form. */}
-        <div className={cn("flex items-center transition-colors hover:bg-muted/50", !row.supported && "opacity-70")}>
+        <div className={cn("flex items-center transition-colors hover:bg-muted/50", !row.supported && !isOwn(row) && "opacity-70")}>
           <CollapsibleTrigger
             className={cn(
               "group flex min-w-0 flex-1 items-center gap-3 py-3 pl-4 text-left focus-visible:bg-muted/50 focus-visible:outline-none",
@@ -357,11 +402,12 @@ function ProviderListItem({ row, open, onToggle }: { row: ProviderRow; open: boo
             <div className="min-w-0 flex-1">
               <div className="flex items-center gap-2">
                 <span className="truncate text-sm font-medium">{row.label}</span>
-                <KindBadge>{KIND_LABEL[row.kind]}</KindBadge>
+                <KindBadge>{isOwn(row) ? apiLabel(row.api) : KIND_LABEL[row.kind]}</KindBadge>
+                {row.source === "models.json" && <KindBadge>models.json</KindBadge>}
                 {decides(row) && <KindBadge>Decisions only</KindBadge>}
               </div>
               <p className={cn("mt-0.5 text-[13px] text-muted-foreground", !open && "truncate")}>
-                {row.supported ? row.description : (row.unsupportedReason ?? row.description)}
+                {row.supported || isOwn(row) ? row.description : (row.unsupportedReason ?? row.description)}
               </p>
             </div>
             <div className="flex shrink-0 items-center gap-2">
@@ -395,7 +441,7 @@ function ProviderListItem({ row, open, onToggle }: { row: ProviderRow; open: boo
         <CollapsibleContent className="h-(--collapsible-panel-height) overflow-hidden transition-[height] duration-200 ease-out data-ending-style:h-0 data-starting-style:h-0">
           {/* The full width of the card, at the header's padding on both sides. */}
           <div className="px-4 pt-1 pb-4">
-            <ProviderForm row={row} />
+            {row.source === "own" ? <OwnEndpointForm row={row} /> : row.source === "models.json" ? <WrittenEndpoint row={row} /> : <ProviderForm row={row} />}
           </div>
         </CollapsibleContent>
       </div>

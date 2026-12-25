@@ -648,6 +648,25 @@ where
                 ));
                 continue;
             }
+            // Questions to an endpoint of the person's own (own_endpoints.rs):
+            // off the reader loop, since a slow server takes up to a minute.
+            #[cfg(feature = "full")]
+            "find_endpoint_models" | "test_endpoint" => {
+                command_tasks.retain(|task| !task.is_finished());
+                let (out, request, kind) = (stdout.clone(), msg.clone(), kind.clone());
+                command_tasks.push(RetainedRpcTask::new(
+                    tokio::spawn(async move {
+                        let result = rpc_ask_endpoint(&kind, &request).await;
+                        write_line(
+                            &out,
+                            &rpc_protocol::response(Some(id), &kind, result.map(Some)),
+                        )
+                        .await;
+                    }),
+                    writer_failed.clone(),
+                ));
+                continue;
+            }
             // A commit message drafted on the chat's model (commit_message.rs):
             // off the reader loop, since the model takes seconds.
             #[cfg(feature = "full")]

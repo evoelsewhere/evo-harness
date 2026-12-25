@@ -183,6 +183,7 @@ pub struct AnthropicProvider {
     /// Anthropic environment variable. Custom provider identities must disable
     /// this or an official Anthropic key could be sent to their endpoint.
     allow_env_api_key: bool,
+    require_auth: bool,
     http: reqwest::Client,
     models: Vec<Model>,
 }
@@ -195,6 +196,7 @@ impl AnthropicProvider {
         Self {
             api_key,
             allow_env_api_key: true,
+            require_auth: true,
             http,
             models: Vec::new(),
         }
@@ -205,6 +207,7 @@ impl AnthropicProvider {
         Self {
             api_key,
             allow_env_api_key: true,
+            require_auth: true,
             http,
             models,
         }
@@ -224,9 +227,17 @@ impl AnthropicProvider {
         Self {
             api_key,
             allow_env_api_key: false,
+            require_auth: true,
             http,
             models,
         }
+    }
+
+    /// Explicit opt-in for endpoints that accept requests without a
+    /// credential (a model server of the person's own).
+    pub fn without_auth(mut self) -> Self {
+        self.require_auth = false;
+        self
     }
 
     /// Convenience: build with a default `reqwest::Client`, deferring API-key
@@ -270,7 +281,14 @@ impl Provider for AnthropicProvider {
 
         let http = self.http.clone();
         let params_started = provider_diagnostics_enabled().then(Instant::now);
-        let params = prepare_params(model, ctx, opts, &self.api_key, self.allow_env_api_key);
+        let params = prepare_params(
+            model,
+            ctx,
+            opts,
+            &self.api_key,
+            self.allow_env_api_key,
+            self.require_auth,
+        );
         let params_build_ns = params_started
             .map(|started| started.elapsed().as_nanos().min(u64::MAX as u128) as u64)
             .unwrap_or_default();
@@ -315,6 +333,7 @@ fn prepare_params(
     opts: &SimpleStreamOptions,
     provider_key: &Option<String>,
     allow_env_api_key: bool,
+    require_auth: bool,
 ) -> Result<PreparedParams, String> {
     // ---- resolve auth (assertRequestAuth) ----
     let resolved_key = resolve_api_key(provider_key, opts, allow_env_api_key);
@@ -331,6 +350,7 @@ fn prepare_params(
     let api_key_for_header = match (resolved_key, header_owned_auth) {
         (Some(k), _) => Some(k),
         (None, true) => None, // headers carry auth; do not send x-api-key.
+        (None, false) if !require_auth => None,
         (None, false) => {
             // Mirrors `assertRequestAuth`'s `throw new Error("No API key for…")`.
             return Err(format!("No API key for provider: {}", model.provider));

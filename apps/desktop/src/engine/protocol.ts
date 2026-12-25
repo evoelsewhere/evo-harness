@@ -133,7 +133,7 @@ export interface ApprovalPrompt {
   origin?: "code";
 }
 
-// ── Providers (`get_providers`, `set_provider`, `remove_provider`, `refresh_provider_models`) ──
+// ── Providers (`get_providers`, `set_provider`, `remove_provider`, `refresh_provider_models`, `save_endpoint`) ──
 
 export type ProviderKind = "api_key" | "oauth" | "local" | "cloud";
 
@@ -161,8 +161,12 @@ export interface ProviderRow {
   description: string;
   kind: ProviderKind;
   api: string;
-  /** `curated` (hand-maintained) or `catalog` (models.dev long tail). */
-  source: "curated" | "catalog" | string;
+  /**
+   * `curated` (hand-maintained), `catalog` (models.dev long tail), `own` (an
+   * endpoint the person added here) or `models.json` (one written by hand in
+   * that file, shown and never changed).
+   */
+  source: "curated" | "catalog" | "own" | "models.json" | string;
   supported: boolean;
   unsupportedReason?: string | null;
   recommended: boolean;
@@ -190,7 +194,41 @@ export interface ProviderRow {
   /** The provider reports plan usage (`get_provider_usage`). */
   usage?: boolean;
   fields: ProviderField[];
+  /** Set for `own` and `models.json` rows. Header names only: values never come back. */
+  endpoint?: { hasKey?: boolean; headers?: string[]; models: EndpointModel[] };
 }
+
+export type EndpointApi = "openai-completions" | "openai-responses" | "anthropic-messages";
+
+/** One model of an endpoint, with what is known about it. */
+export interface EndpointModel {
+  id: string;
+  name?: string | null;
+  contextWindow?: number | null;
+  maxTokens?: number | null;
+  /** Takes pictures. */
+  vision?: boolean | null;
+  reasoning?: boolean | null;
+  efforts?: string[] | null;
+}
+
+/**
+ * What `save_endpoint`, `find_endpoint_models` and `test_endpoint` take
+ * (docs/features/own-endpoints/plan.md, 3.3). An absent `apiKey` keeps the
+ * saved key and an empty one removes it; a header without a `value` keeps its
+ * saved value and one that is not listed is removed.
+ */
+export interface EndpointDraft {
+  id?: string;
+  name: string;
+  baseUrl: string;
+  api: EndpointApi;
+  apiKey?: string;
+  headers: { name: string; value?: string }[];
+  models: EndpointModel[];
+}
+
+export type EndpointTest = { ok: true; model: string; ms: number } | { ok: false; model: string; error: string };
 
 /** One limit of a subscription plan. */
 export interface UsageLimit {

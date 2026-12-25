@@ -7,7 +7,7 @@
 // so the chat keeps its session and the model list refreshes.
 
 import { create } from "zustand";
-import type { LoginState, ModelsDevStatus, ProviderMutation, ProviderRow, ProvidersList, ProviderUsage } from "@/engine/protocol";
+import type { EndpointDraft, EndpointModel, EndpointTest, LoginState, ModelsDevStatus, ProviderMutation, ProviderRow, ProvidersList, ProviderUsage } from "@/engine/protocol";
 import { notify } from "@/features/notifications/notify";
 import { useEngineStore } from "@/stores/engine-store";
 
@@ -28,6 +28,12 @@ interface ProviderStore {
   save(id: string, values: ProviderValues): Promise<ProviderMutation>;
   refreshModels(id: string): Promise<ProviderMutation>;
   remove(id: string): Promise<ProviderMutation>;
+  /** Add or change an endpoint of the person's own. */
+  saveEndpoint(draft: EndpointDraft): Promise<ProviderMutation>;
+  /** The models an endpoint says it has; nothing is saved. */
+  findEndpointModels(draft: EndpointDraft): Promise<EndpointModel[]>;
+  /** One short message to `model`, or to the first of the draft; nothing is saved. */
+  testEndpoint(draft: EndpointDraft, model?: string): Promise<EndpointTest>;
   /** Start a sign-in; the engine reports the outcome with `providers_changed`. */
   login(id: string): Promise<LoginState>;
   /** Plan usage and quota of a subscription provider. */
@@ -43,6 +49,9 @@ interface ProviderStore {
 
 const engine = () => useEngineStore.getState();
 
+/** Stands for the endpoint being added where a provider id is needed. */
+export const NEW_ENDPOINT = "new endpoint";
+
 /** Plan usage the model picker shows, per provider, for a minute. */
 const USAGE_TTL_MS = 60_000;
 const usageCache = new Map<string, { at: number; usage: ProviderUsage | undefined }>();
@@ -51,7 +60,8 @@ export const useProviderStore = create<ProviderStore>((set, get) => {
   const replaceRow = (row: ProviderRow | null | undefined) => {
     if (!row) return;
     set((store) => {
-      const providers = store.providers.map((p) => (p.id === row.id ? row : p));
+      const known = store.providers.some((p) => p.id === row.id);
+      const providers = known ? store.providers.map((p) => (p.id === row.id ? row : p)) : [...store.providers, row];
       return { providers, connected: providers.filter((p) => p.connected).length };
     });
   };
@@ -129,8 +139,27 @@ export const useProviderStore = create<ProviderStore>((set, get) => {
       return run(id, "refreshing", () => engine().request<ProviderMutation>("refresh_provider_models", { provider: id }));
     },
 
-    remove(id) {
-      return run(id, "removing", () => engine().request<ProviderMutation>("remove_provider", { provider: id }));
+    async remove(id) {
+      const result = await run(id, "removing", () => engine().request<ProviderMutation>("remove_provider", { provider: id }));
+      // An endpoint of the person's own has no row left to show.
+      if (!result.provider)
+        set((store) => {
+          const providers = store.providers.filter((p) => p.id !== id);
+          return { providers, connected: providers.filter((p) => p.connected).length };
+        });
+      return result;
+    },
+
+    saveEndpoint(draft) {
+      return run(draft.id ?? NEW_ENDPOINT, "saving", () => engine().request<ProviderMutation>("save_endpoint", { endpoint: draft }));
+    },
+
+    async findEndpointModels(draft) {
+      return (await engine().request<{ models: EndpointModel[] }>("find_endpoint_models", { endpoint: draft })).models;
+    },
+
+    testEndpoint(draft, model) {
+      return engine().request<EndpointTest>("test_endpoint", { endpoint: draft, ...(model ? { model } : {}) });
     },
 
     async login(id) {
@@ -184,5 +213,5 @@ export function byRank(a: ProviderRow, b: ProviderRow): number {
 export function matchesProvider(row: ProviderRow, query: string): boolean {
   const q = query.trim().toLowerCase();
   if (!q) return true;
-  return [row.label, row.id, row.description, row.api].some((text) => text.toLowerCase().includes(q));
+  return [row.label, row.id, row.description, row.api, row.source === "own" || row.source === "models.json" ? "custom own endpoint" : ""].some((text) => text.toLowerCase().includes(q));
 }

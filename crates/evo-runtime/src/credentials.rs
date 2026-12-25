@@ -175,6 +175,7 @@ pub(crate) fn resolve_refreshable(
         Some(Credential::ApiKey {
             key: Some(key),
             env,
+            ..
         }) => {
             if let Some(key) = nonempty(crate::values::resolve_config_value(
                 key,

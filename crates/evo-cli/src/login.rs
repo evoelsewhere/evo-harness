@@ -472,11 +472,16 @@ pub async fn logout(options: &Options, name: &str) -> Result<u8, Failure> {
     let result = async {
         let answer = engine.request(json!({ "type": "get_providers" })).await?;
         let rows = answer["providers"].as_array().cloned().unwrap_or_default();
-        let id = string(find(&rows, name)?, "id").to_string();
+        let row = find(&rows, name)?;
         let answer = engine
-            .request(json!({ "type": "remove_provider", "provider": id }))
+            .request(json!({ "type": "remove_provider", "provider": row["id"] }))
             .await?;
-        Ok::<Value, Failure>(answer["provider"].clone())
+        // An endpoint of the person's own is gone, so it has no row any more.
+        let mut left = answer["provider"].clone();
+        if left.is_null() {
+            left = json!({ "id": row["id"], "label": row["label"] });
+        }
+        Ok::<Value, Failure>(left)
     }
     .await;
     engine.stop().await;

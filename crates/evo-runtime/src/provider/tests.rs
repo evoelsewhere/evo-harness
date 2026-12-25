@@ -566,6 +566,7 @@ fn stored_credential_satisfies_auth() {
         Credential::ApiKey {
             key: Some("stored-key".into()),
             env: None,
+            headers: None,
         },
     )
     .unwrap();
@@ -592,6 +593,7 @@ fn gateway_models_key_wins_over_unrelated_anthropic_auth() {
         Credential::ApiKey {
             key: Some("official-key".into()),
             env: None,
+            headers: None,
         },
     )
     .unwrap();
@@ -640,6 +642,7 @@ fn gateway_auth_json_credential_is_usable() {
         Credential::ApiKey {
             key: Some("stored-gateway-key".into()),
             env: None,
+            headers: None,
         },
     )
     .unwrap();
@@ -671,6 +674,7 @@ fn anthropic_auth_does_not_authenticate_an_unkeyed_gateway() {
         Credential::ApiKey {
             key: Some("official-key".into()),
             env: None,
+            headers: None,
         },
     )
     .unwrap();
@@ -777,6 +781,7 @@ fn case_distinct_provider_ids_keep_endpoints_and_credentials_isolated() {
         Credential::ApiKey {
             key: Some("lower-key".into()),
             env: None,
+            headers: None,
         },
     )
     .unwrap();
@@ -785,6 +790,7 @@ fn case_distinct_provider_ids_keep_endpoints_and_credentials_isolated() {
         Credential::ApiKey {
             key: Some("upper-key".into()),
             env: None,
+            headers: None,
         },
     )
     .unwrap();
@@ -992,6 +998,7 @@ fn api_key_flag_beats_env_and_stored() {
         Credential::ApiKey {
             key: Some("stored-key".into()),
             env: None,
+            headers: None,
         },
     )
     .unwrap();
@@ -1416,6 +1423,7 @@ fn openai_auth_json_overrides_config_for_both_protocols() {
         Credential::ApiKey {
             key: Some("stored-chat-key".into()),
             env: None,
+            headers: None,
         },
     )
     .unwrap();
@@ -1424,6 +1432,7 @@ fn openai_auth_json_overrides_config_for_both_protocols() {
         Credential::ApiKey {
             key: Some("stored-responses-key".into()),
             env: None,
+            headers: None,
         },
     )
     .unwrap();
