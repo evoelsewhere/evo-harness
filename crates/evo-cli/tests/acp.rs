@@ -765,3 +765,466 @@ fn a_prompt_right_after_a_turn_is_never_refused() {
         assert_eq!(client.result(prompt)["stopReason"], "end_turn");
     }
 }
+
+// ── what an app that runs Evo in a sandbox needs (FR-13 to FR-18) ────────────
+
+fn reopen(client: &mut Client, method: &str, world: &World, session: &str, servers: Value) -> u64 {
+    client.request(
+        method,
+        json!({"sessionId": session, "cwd": world.work(), "mcpServers": servers}),
+    )
+}
+
+fn echo() -> Value {
+    json!([{"name": "echo", "command": support::echo_server(), "args": [], "env": []}])
+}
+
+/// How often `text` is a message of the person in the last request.
+fn told(world: &World, text: &str) -> usize {
+    let requests = world.requests();
+    let messages = requests.last().unwrap()["messages"].as_array().unwrap();
+    messages
+        .iter()
+        .filter(|message| message["role"] == "user")
+        .map(|message| message["content"].to_string().matches(text).count())
+        .sum()
+}
+
+fn steer(client: &mut Client, session: &str, text: &str) -> u64 {
+    client.request(
+        "_session/steering",
+        json!({"sessionId": session, "prompt": [{"type": "text", "text": text}],
+            "_meta": {"steering": {"idleBehavior": "promptRequired"}}}),
+    )
+}
+
+/// The last update of each tool call, and the first.
+fn calls(client: &Client, id: &str) -> Vec<Value> {
+    client
+        .seen
+        .iter()
+        .map(|value| &value["params"]["update"])
+        .filter(|update| update["toolCallId"] == id && update["sessionUpdate"].is_string())
+        .cloned()
+        .collect()
+}
+
+#[test]
+fn a_session_goes_on_after_its_process_was_killed() {
+    let world = World::new();
+    let mut client = Client::start(&world, &["--approval", "auto"]);
+    let hello = initialize(&mut client, 1);
+    let able = &hello["agentCapabilities"];
+    assert!(able["sessionCapabilities"]["resume"].is_object(), "{able}");
+    assert!(able["sessionCapabilities"]["close"].is_object(), "{able}");
+    let created = client.request(
+        "session/new",
+        json!({"cwd": world.work(), "mcpServers": echo()}),
+    );
+    let session = client.result(created)["sessionId"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let first = say(&mut client, &session, "remember tea");
+    client.result(first);
+    // Killed in the middle of a turn, and opened again at once.
+    let requests = world.requests().len();
+    say(&mut client, &session, "wait for it");
+    support::until(
+        "the model request",
+        || world.requests().len() > requests,
+        String::new,
+    );
+    client.child.kill().unwrap();
+    client.child.wait().unwrap();
+
+    let mut client = Client::start(&world, &["--approval", "auto"]);
+    initialize(&mut client, 1);
+    let opened = reopen(&mut client, "session/resume", &world, &session, echo());
+    let opened = client.result(opened);
+    assert!(opened["configOptions"].is_array(), "{opened}");
+    assert!(
+        !client.seen.iter().any(|v| v["method"] == "session/update"),
+        "a resume replays nothing"
+    );
+    let next = say(
+        &mut client,
+        &session,
+        r#"call mcp__echo__add_note {"text": "milk"}"#,
+    );
+    assert_eq!(client.result(next)["stopReason"], "end_turn");
+    assert!(texts(&client.seen, &session).contains("1 notes stored"));
+    let asked = world.requests().last().unwrap().to_string();
+    assert!(asked.contains("remember tea"), "{asked}");
+    assert!(asked.contains("you said: remember tea"), "{asked}");
+}
+
+#[test]
+fn only_a_session_that_is_there_is_opened_again() {
+    let world = World::new();
+    let (mut client, session) = ready(&world);
+    let first = say(&mut client, &session, "hello");
+    client.result(first);
+    let twice = reopen(&mut client, "session/resume", &world, &session, json!([]));
+    assert_eq!(client.error(twice)["code"], -32602);
+    let close = client.request("session/close", json!({"sessionId": session}));
+    client.result(close);
+
+    let files = || {
+        let output = world
+            .command(Path::new("find"))
+            .arg(world.agent().join("sessions"))
+            .output()
+            .unwrap();
+        String::from_utf8(output.stdout).unwrap()
+    };
+    let before = files();
+    for id in ["0199aaaa-0000-7000-8000-000000000000", &session[..13], ""] {
+        let unknown = reopen(&mut client, "session/resume", &world, id, json!([]));
+        assert_eq!(client.error(unknown)["code"], -32602, "{id:?}");
+    }
+    let elsewhere = client.request(
+        "session/resume",
+        json!({"sessionId": session, "cwd": world.agent(), "mcpServers": []}),
+    );
+    assert_eq!(client.error(elsewhere)["code"], -32602);
+    assert_eq!(files(), before);
+
+    let again = reopen(&mut client, "session/resume", &world, &session, json!([]));
+    client.result(again);
+    let next = say(&mut client, &session, "and now");
+    assert_eq!(client.result(next)["stopReason"], "end_turn");
+    assert_eq!(told(&world, "hello"), 1);
+}
+
+#[test]
+fn loading_a_session_shows_its_messages_first() {
+    let world = World::new();
+    let (mut client, session) = ready_with_args(&world, &["--approval", "auto"]);
+    let first = say(&mut client, &session, "run: echo tea; exit 3");
+    client.result(first);
+    drop(client);
+
+    let mut client = Client::start(&world, &["--approval", "auto"]);
+    assert_eq!(
+        initialize(&mut client, 1)["agentCapabilities"]["loadSession"],
+        true
+    );
+    let opened = reopen(&mut client, "session/load", &world, &session, json!([]));
+    client.result(opened);
+    let kinds: Vec<&str> = client
+        .seen
+        .iter()
+        .filter_map(|v| v["params"]["update"]["sessionUpdate"].as_str())
+        .collect();
+    assert_eq!(
+        kinds,
+        [
+            "user_message_chunk",
+            "tool_call",
+            "tool_call_update",
+            "agent_message_chunk"
+        ]
+    );
+    let call = client
+        .seen
+        .iter()
+        .find(|v| v["params"]["update"]["sessionUpdate"] == "tool_call_update")
+        .unwrap();
+    let call = &call["params"]["update"];
+    assert_eq!(call["status"], "failed");
+    assert_eq!(call["_meta"]["evo"]["exitCode"], 3);
+    let next = say(&mut client, &session, "hello");
+    assert_eq!(client.result(next)["stopReason"], "end_turn");
+}
+
+#[test]
+fn a_message_during_a_turn_reaches_the_agent_in_that_turn() {
+    let world = World::new();
+    let mut client = Client::start(&world, &["--approval", "auto"]);
+    let hello = initialize(&mut client, 1);
+    assert_eq!(hello["_meta"]["steering"]["supported"], true);
+    let session = new_session(&mut client, &world)["sessionId"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+
+    let idle = steer(&mut client, &session, "nobody works");
+    assert_eq!(client.result(idle), json!({"outcome": "promptRequired"}));
+    let unknown = steer(&mut client, "not-a-session", "hello");
+    assert_eq!(client.error(unknown)["code"], -32602);
+    assert!(world.requests().is_empty());
+
+    let prompt = say(&mut client, &session, "run: sleep 2");
+    support::until(
+        "the model request",
+        || !world.requests().is_empty(),
+        String::new,
+    );
+    let more = steer(&mut client, &session, "also bring tea");
+    assert_eq!(client.result(more), json!({"outcome": "injected"}));
+    assert_eq!(client.result(prompt)["stopReason"], "end_turn");
+    assert_eq!(told(&world, "also bring tea"), 1);
+    assert!(texts(&client.seen, &session).contains("also bring tea"));
+    assert_eq!(world.requests().len(), 2);
+}
+
+/// The message comes at every moment around the end of the turn: it is read
+/// once, or the client is told to send it as a prompt.
+#[test]
+fn a_message_at_the_end_of_a_turn_is_never_lost_or_read_twice() {
+    let world = World::new();
+    let (mut client, session) = ready(&world);
+    let (mut read, mut refused) = (0, 0);
+    for round in 0..60 {
+        let text = format!("late-{round}-end");
+        let prompt = say(&mut client, &session, "hello");
+        std::thread::sleep(Duration::from_millis(round * 2));
+        let late = steer(&mut client, &session, &text);
+        let outcome = client.result(late);
+        assert_eq!(client.result(prompt)["stopReason"], "end_turn");
+        let there = world.requests().iter().any(|r| r.to_string().contains(&text));
+        match outcome["outcome"].as_str().unwrap() {
+            // Read before the prompt's answer, not at some later one.
+            "injected" => {
+                read += 1;
+                assert!(there, "lost: {text}");
+            }
+            "promptRequired" => {
+                refused += 1;
+                assert!(!there, "read and refused: {text}");
+            }
+            other => panic!("{other}"),
+        }
+    }
+    let last = say(&mut client, &session, "the last one");
+    client.result(last);
+    for round in 0..60 {
+        assert!(told(&world, &format!("late-{round}-end")) <= 1, "{round}");
+    }
+    eprintln!("read {read}, refused {refused}");
+}
+
+#[test]
+fn a_message_while_only_background_agents_work_is_read_in_that_turn() {
+    let world = World::new();
+    let (mut client, session) = ready(&world);
+    let prompt = say(&mut client, &session, "delegate later");
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while !texts(&client.seen, &session).contains("tool said") {
+        client.receive(deadline);
+    }
+    let more = steer(&mut client, &session, "also bring tea");
+    assert_eq!(client.result(more)["outcome"], "injected");
+    assert_eq!(client.result(prompt)["stopReason"], "end_turn");
+    let said = texts(&client.seen, &session);
+    assert!(said.contains("you said: also bring tea"), "{said}");
+    assert!(said.contains("I read the report"), "{said}");
+}
+
+#[test]
+fn a_message_that_a_stop_overtook_is_read_with_the_next_one() {
+    let world = World::new();
+    let (mut client, session) = ready(&world);
+    let prompt = say(&mut client, &session, "wait");
+    support::until(
+        "the model request",
+        || !world.requests().is_empty(),
+        String::new,
+    );
+    let more = steer(&mut client, &session, "also bring tea");
+    assert_eq!(client.result(more)["outcome"], "injected");
+    cancel(&mut client, &session);
+    assert_eq!(client.result(prompt)["stopReason"], "cancelled");
+    let next = say(&mut client, &session, "hello");
+    assert_eq!(client.result(next)["stopReason"], "end_turn");
+    assert_eq!(told(&world, "also bring tea"), 1);
+}
+
+#[cfg(unix)]
+#[test]
+fn every_command_runs_in_the_shell_that_is_set() {
+    use std::os::unix::fs::PermissionsExt;
+    let world = World::new();
+    let shell = world.dir.path().join("shell");
+    let log = world.dir.path().join("shell.log");
+    let script = format!(
+        "#!/bin/sh\necho \"$1 $2\" >> '{}'\nexec /bin/sh \"$@\"\n",
+        log.display()
+    );
+    std::fs::write(&shell, script).unwrap();
+    std::fs::set_permissions(&shell, PermissionsExt::from_mode(0o755)).unwrap();
+    let skill = world.agent().join("skills/brew");
+    std::fs::create_dir_all(&skill).unwrap();
+    let text = "---\nname: brew\ndescription: Make tea\n---\nNow: !`echo from-the-skill`\n";
+    std::fs::write(skill.join("SKILL.md"), text).unwrap();
+
+    let start = |path: &Path| {
+        let mut command = world.evo(&["acp", "--approval", "auto"]);
+        command.env("EVO_SHELL_PATH", path).stderr(Stdio::inherit());
+        let mut client = Client::spawn(command);
+        initialize(&mut client, 1);
+        let session = new_session(&mut client, &world)["sessionId"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        (client, session)
+    };
+    let (mut client, session) = start(&shell);
+    for text in [
+        "run: echo from-the-agent",
+        "child runs: echo from-the-child",
+        r#"call skill {"name": "brew"}"#,
+    ] {
+        let prompt = say(&mut client, &session, text);
+        assert_eq!(client.result(prompt)["stopReason"], "end_turn");
+    }
+    let ran = std::fs::read_to_string(&log).unwrap();
+    assert_eq!(
+        ran,
+        "-c echo from-the-agent\n-c echo from-the-child\n-c echo from-the-skill\n"
+    );
+    drop(client);
+
+    // Nothing takes the place of a shell that is not there.
+    let (mut client, session) = start(&world.dir.path().join("none"));
+    for text in ["run: touch made", "child runs: touch made"] {
+        let prompt = say(&mut client, &session, text);
+        client.result(prompt);
+    }
+    assert!(!world.work().join("made").exists());
+    let failed = calls(&client, "c1");
+    assert!(failed.iter().any(|call| call["status"] == "failed"));
+}
+
+#[cfg(unix)]
+#[test]
+fn the_config_folder_can_be_read_only() {
+    use std::os::unix::fs::PermissionsExt;
+    let world = World::new();
+    let skill = world.agent().join("skills/brew");
+    std::fs::create_dir_all(&skill).unwrap();
+    let text = "---\nname: brew\ndescription: Make tea\n---\nBoil water.\n";
+    std::fs::write(skill.join("SKILL.md"), text).unwrap();
+    let mode = |mode: u32| {
+        for dir in [skill.clone(), world.agent().join("skills"), world.agent()] {
+            std::fs::set_permissions(dir, PermissionsExt::from_mode(mode)).unwrap();
+        }
+    };
+    mode(0o555);
+    let sessions = world.dir.path().join("sessions");
+    let start = || {
+        let mut command = world.evo(&["acp", "--approval", "auto"]);
+        command
+            .env("EVO_CODING_AGENT_SESSION_DIR", &sessions)
+            .stderr(Stdio::piped());
+        let mut client = Client::spawn(command);
+        let errors = client.child.stderr.take().unwrap();
+        let errors = std::thread::spawn(move || {
+            let lines = BufReader::new(errors).lines();
+            lines.map(Result::unwrap).collect::<Vec<_>>()
+        });
+        initialize(&mut client, 1);
+        (client, errors)
+    };
+    let (mut client, errors) = start();
+    let created = client.request(
+        "session/new",
+        json!({"cwd": world.work(), "mcpServers": echo()}),
+    );
+    let created = client.response(created);
+    let session = created["result"]["sessionId"]
+        .as_str()
+        .unwrap_or_else(|| {
+            mode(0o755);
+            panic!("{created}")
+        })
+        .to_owned();
+    for text in [
+        "run: echo tea",
+        r#"call skill {"name": "brew"}"#,
+        r#"call mcp__echo__add_note {"text": "milk"}"#,
+        "child runs: echo tea",
+    ] {
+        let prompt = say(&mut client, &session, text);
+        assert_eq!(client.result(prompt)["stopReason"], "end_turn", "{text}");
+    }
+    client.close_stdin();
+    client.wait_exit(Duration::from_secs(8));
+    let mut said = errors.join().unwrap();
+    let (mut client, errors) = start();
+    let again = reopen(&mut client, "session/resume", &world, &session, echo());
+    client.result(again);
+    client.close_stdin();
+    client.wait_exit(Duration::from_secs(8));
+    said.extend(errors.join().unwrap());
+    mode(0o755);
+    let mut there: Vec<_> = std::fs::read_dir(world.agent())
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+        .collect();
+    there.sort();
+    assert_eq!(there, ["models.json", "skills"]);
+    assert_eq!(said, Vec::<String>::new());
+}
+
+#[test]
+fn a_tool_call_carries_its_facts() {
+    let world = World::new();
+    let skill = world.agent().join("skills/brew");
+    std::fs::create_dir_all(&skill).unwrap();
+    let text = "---\nname: brew\ndescription: Make tea\n---\nBoil water.\n";
+    std::fs::write(skill.join("SKILL.md"), text).unwrap();
+    let mut client = Client::start(&world, &["--approval", "auto"]);
+    initialize(&mut client, 1);
+    let created = client.request(
+        "session/new",
+        json!({"cwd": world.work(), "mcpServers": echo()}),
+    );
+    let session = client.result(created)["sessionId"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let mut facts = |text: &str| {
+        client.seen.clear();
+        let prompt = say(&mut client, &session, text);
+        client.result(prompt);
+        let calls = calls(&client, "c1");
+        assert!(calls.len() >= 2, "{calls:?}");
+        let names: Vec<_> = calls
+            .iter()
+            .map(|call| call["_meta"]["evo"]["toolName"].clone())
+            .collect();
+        assert!(names.iter().all(|name| *name == names[0]), "{names:?}");
+        calls.last().unwrap()["_meta"]["evo"].clone()
+    };
+    assert_eq!(facts("run: echo tea"), json!({"toolName": "bash"}));
+    assert_eq!(
+        facts("run: echo 'Command exited with code 9'; exit 3"),
+        json!({"toolName": "bash", "exitCode": 3})
+    );
+    assert_eq!(
+        facts(r#"call mcp__echo__add_note {"text": "milk"}"#),
+        json!({"toolName": "mcp__echo__add_note"})
+    );
+    let loaded = facts(r#"call skill {"name": "brew"}"#);
+    assert_eq!(loaded["toolName"], "skill");
+    assert_eq!(loaded["skill"]["name"], "brew");
+    let path = loaded["skill"]["path"].as_str().unwrap();
+    assert_eq!(
+        std::fs::canonicalize(path).unwrap(),
+        std::fs::canonicalize(skill.join("SKILL.md")).unwrap()
+    );
+}
+
+#[test]
+fn a_providers_refusal_keeps_its_text_and_status() {
+    let world = World::with_limits();
+    let (mut client, session) = ready_with_args(&world, &["--model", "fake/denied"]);
+    let prompt = say(&mut client, &session, "hello");
+    let error = client.error(prompt);
+    assert_eq!(error["code"], -32603);
+    let message = error["message"].as_str().unwrap();
+    assert!(message.contains("budget exceeded: the run's limit is 2 USD"));
+    assert_eq!(error["data"], json!({"evo": {"httpStatus": 403}}));
+}

@@ -56,6 +56,11 @@ fn script(request: &Value) -> Value {
             json!({"description": "Look around", "prompt": "child: read the notes",
                 "agentType": "explore", "background": kind != "now"}),
         )
+    } else if let Some(command) = text.strip_prefix("child runs: ") {
+        tool(
+            "agent",
+            json!({"description": "Run it", "prompt": format!("run: {command}")}),
+        )
     } else if text.contains("child: read the notes") {
         std::thread::sleep(Duration::from_secs(2));
         tool("read", json!({"path": "notes.txt"}))
@@ -140,6 +145,17 @@ fn answer(mut stream: TcpStream, requests: &Mutex<Vec<Value>>) {
     // Models whose usage is used up: `spent` always, `tired` after its first
     // step, `busy` as one that only has too much to do.
     let model = request["model"].as_str().unwrap_or_default();
+    // A provider that refuses for good.
+    if model == "denied" {
+        let body = r#"{"error":{"message":"budget exceeded: the run's limit is 2 USD"}}"#;
+        let _ = write!(
+            stream,
+            "HTTP/1.1 403 Forbidden\r\ncontent-type: application/json\r\nconnection: close\r\ncontent-length: {}\r\n\r\n{body}",
+            body.len()
+        );
+        hang_up(stream);
+        return;
+    }
     let mid_task = request["messages"]
         .to_string()
         .contains("\"role\":\"tool\"");
@@ -210,7 +226,7 @@ impl World {
     /// Like [`World::new`], with models whose usage is used up as well.
     pub fn with_limits() -> Self {
         let world = Self::new();
-        let models: Vec<Value> = ["m1", "m2", "spent", "tired", "busy"]
+        let models: Vec<Value> = ["m1", "m2", "spent", "tired", "busy", "denied"]
             .iter()
             .map(|id| json!({"id": id, "name": id, "contextWindow": 100000, "maxTokens": 1000}))
             .collect();
