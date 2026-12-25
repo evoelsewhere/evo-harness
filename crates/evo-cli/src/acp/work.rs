@@ -36,8 +36,8 @@ pub struct Work {
     cwd: PathBuf,
     read: fn(&Path) -> Option<String>,
     agents: Vec<Agent>,
-    /// The events whose hooks the engine waits for, such as `Stop`.
-    hooks: Vec<String>,
+    /// The hooks that the engine waits for, as tasks of the report.
+    hooks: Vec<Value>,
     /// When any of them last did something.
     active: Instant,
     reported: Instant,
@@ -109,10 +109,7 @@ impl Work {
                 })
             })
             .collect();
-        tasks.extend(self.hooks.iter().map(|event| {
-            json!({ "id": format!("hook:{event}"), "type": "hook", "title": event,
-                "background": false })
-        }));
+        tasks.extend(self.hooks.iter().cloned());
         let idle = u64::try_from(self.active.elapsed().as_millis()).unwrap_or(u64::MAX);
         fact(
             "work",
@@ -120,12 +117,21 @@ impl Work {
         )
     }
 
+    /// `hook_progress`: `id` tells hooks apart that run at the same time, and
+    /// `agentId` whose they are when it is not the session's agent.
     fn hook(&mut self, message: &Value) -> Vec<SessionUpdate> {
         let event = message["event"].as_str().unwrap_or_default();
+        let id = message["id"].as_str().unwrap_or(event);
+        let id = json!(format!("hook:{id}"));
         let before = self.hooks.len();
-        self.hooks.retain(|running| running != event);
+        self.hooks.retain(|hook| hook["id"] != id);
         if message["active"] == true {
-            self.hooks.push(event.to_string());
+            let mut hook = json!({ "id": id, "type": "hook", "title": event, "background": false });
+            let of = message["agentId"].as_str();
+            if let Some(agent) = self.agents.iter().find(|agent| Some(agent.id()) == of) {
+                hook["parentToolCallId"] = json!(agent.call);
+            }
+            self.hooks.push(hook);
         }
         match self.hooks.len() == before {
             true => Vec::new(),
@@ -281,6 +287,24 @@ mod tests {
         assert!(work(&all.report())["idleMs"].as_u64().unwrap() < 1_000);
         assert_eq!(work(&all.updates(&hook(false))[0])["inFlight"], 0);
         assert!(all.due().is_none());
+    }
+
+    #[test]
+    fn hooks_of_several_subagents_are_told_apart() {
+        let mut all = Work::new("/work".into(), |_| None);
+        all.updates(&state("s_1/a_1", "running", false));
+        let hook = |id: &str, active: bool| {
+            json!({ "type": "hook_progress", "event": "SubagentStop", "id": id,
+                "agentId": "a_1", "active": active })
+        };
+        all.updates(&hook("h1", true));
+        let two = work(&all.updates(&hook("h2", true))[0]);
+        assert_eq!(two["inFlight"], 3);
+        assert_eq!(two["tasks"][1]["id"], "hook:h1");
+        assert_eq!(two["tasks"][1]["title"], "SubagentStop");
+        assert_eq!(two["tasks"][1]["parentToolCallId"], "c1");
+        let one = work(&all.updates(&hook("h1", false))[0]);
+        assert_eq!(one["tasks"][1]["id"], "hook:h2");
     }
 
     #[test]
