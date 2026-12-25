@@ -312,7 +312,7 @@ editors use it over ACP
 | `evo-office` | Office documents: the native preview renderer (DOCX/PPTX/XLSX → script-free HTML, package preflight, cache, inspection; [ADR 0009](decisions/0009-native-office-preview-renderer.md)), document versions, and the optional pinned LibreOffice runtime (verified install, headless Office to PDF conversion) |
 | `evo-worktrees` | Managed Git worktrees for subagents and nested sessions |
 | `evo-engine` | Composes everything into the headless application and its RPC server; embeds QuickJS (`rquickjs`, no standard modules) for the code tool `run_code` ([ADR 0025](decisions/0025-model-written-code-runs-in-an-embedded-interpreter.md)) |
-| `evo-cli` | `evo`, the command line client: starts itself again as the engine and talks to it over the protocol; no tools, prompts or permission rules of its own ([ADR 0031](decisions/0031-a-thin-command-line-client-of-the-engine.md)) |
+| `evo-cli` | `evo`, the command line client: starts itself again as the engine and talks to it over the protocol; no tools, prompts or permission rules of its own ([ADR 0031](decisions/0031-a-thin-command-line-client-of-the-engine.md)). Without the feature `full` it is `evo-keelgate`, ACP over a small engine with a fixed set of tools ([ADR 0033](decisions/0033-the-keelgate-build-is-the-engine-without-its-full-feature.md)) |
 | `evo-bridge-host` | Native messaging host for Evo Webbridge: frames between the browser's stdio and the shell's pipe; depends on no other Evo crate |
 
 **Dependency rules**

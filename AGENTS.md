@@ -146,6 +146,9 @@ with `bun run test:shell` (on Windows a bare `cargo test` there ends with
   boundaries.
 - A schema change in `evo-store` adds a migration and keeps old databases
   upgradable.
+- `evo-engine` and `evo-cli` also build without their feature `full`, as
+  `evo-keelgate` (ADR 0033). Code that this build keeps must not call a part
+  that only `full` has; `keelgate-build.yml` compiles and tests it.
 - A new agent tool needs: its schema and permission behaviour, sandbox
   handling, rendering in the desktop transcript, and tests.
 - A user-visible change updates the desktop UI map in
