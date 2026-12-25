@@ -451,7 +451,12 @@ fn build_request(model: &Model, ctx: &Context, opts: &SimpleStreamOptions) -> Va
                 last_was_tool_result = false;
             }
             Message::ToolResult(message) => {
-                let text = Content::text_only(&message.content, "\n");
+                let sees = model.input.contains(&InputModality::Image);
+                let text = if sees {
+                    Content::text_only(&message.content, "\n")
+                } else {
+                    Content::text_only(&without_images(&message.content), "\n")
+                };
                 let has_images = message
                     .content
                     .iter()
@@ -474,7 +479,7 @@ fn build_request(model: &Model, ctx: &Context, opts: &SimpleStreamOptions) -> Va
                     value["name"] = Value::String(message.tool_name.clone());
                 }
                 messages.push(value);
-                if model.input.contains(&InputModality::Image) {
+                if sees {
                     pending_tool_images.extend(message.content.iter().filter_map(|content| {
                         match content {
                             Content::Image(image) => Some(json!({
@@ -644,6 +649,25 @@ fn answer_unanswered(
         messages.push(value);
         *last_was_tool_result = true;
     }
+}
+
+/// `content` for a model that sees no pictures: a note in place of each run of
+/// them, as with the other APIs. Leaving one out in silence would make the
+/// rest look complete.
+fn without_images(content: &[Content]) -> Vec<Content> {
+    const PLACEHOLDER: &str = "(tool image omitted: model does not support images)";
+    let mut kept: Vec<Content> = Vec::new();
+    let mut after_image = false;
+    for block in content {
+        let image = matches!(block, Content::Image(_));
+        match (image, after_image) {
+            (true, true) => {}
+            (true, false) => kept.push(Content::text(PLACEHOLDER)),
+            (false, _) => kept.push(block.clone()),
+        }
+        after_image = image;
+    }
+    kept
 }
 
 fn flush_tool_result_images(
@@ -2300,6 +2324,15 @@ mod tests {
             "data:image/png;base64,aW1hZ2U="
         );
         assert_eq!(body["store"], false);
+
+        // A model that sees nothing is not told of an attached image.
+        model.input = vec![InputModality::Text];
+        let body = build_request(&model, &context, &SimpleStreamOptions::default());
+        assert_eq!(
+            body["messages"][2]["content"],
+            "(tool image omitted: model does not support images)"
+        );
+        assert!(!body.to_string().contains("aW1hZ2U="));
     }
 
     #[tokio::test]

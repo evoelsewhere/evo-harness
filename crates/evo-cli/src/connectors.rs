@@ -439,7 +439,21 @@ fn shape(result: &Value) -> Value {
             Some("image") => {
                 return json!({ "type": "image", "data": part["data"], "mimeType": part["mimeType"] })
             }
-            Some("resource") => or_all(&part["resource"]["text"]),
+            Some("resource") => {
+                let resource = &part["resource"];
+                let kind = resource["mimeType"].as_str().unwrap_or("binary");
+                match resource["blob"].as_str() {
+                    Some(blob) if kind.starts_with("image/") => {
+                        return json!({ "type": "image", "data": blob, "mimeType": kind })
+                    }
+                    // Not its bytes: they say nothing to a model.
+                    Some(_) => {
+                        let uri = resource["uri"].as_str().unwrap_or_default();
+                        format!("[{kind} file, not shown: {uri}]")
+                    }
+                    None => or_all(&resource["text"]),
+                }
+            }
             Some("resource_link") => or_all(&part["uri"]),
             _ => part.to_string(),
         };
@@ -668,6 +682,8 @@ mod tests {
             {"type": "resource_link", "uri": "x:/c"},
             {"type": "image", "data": "AA==", "mimeType": "image/png"},
             {"type": "audio", "data": "AA=="},
+            {"type": "resource", "resource": {"uri": "x:/d", "blob": "BB==", "mimeType": "image/png"}},
+            {"type": "resource", "resource": {"uri": "x:/e", "blob": "CC==", "mimeType": "application/pdf"}},
         ], "structuredContent": {"n": 1}}));
         let kinds: Vec<&str> = shaped["content"]
             .as_array()
@@ -675,7 +691,11 @@ mod tests {
             .iter()
             .map(|p| p["type"].as_str().unwrap())
             .collect();
-        assert_eq!(kinds, ["text", "text", "text", "image", "text"]);
+        let expected = ["text", "text", "text", "image", "text", "image", "text"];
+        assert_eq!(kinds, expected);
+        assert_eq!(shaped["content"][5]["data"], "BB==");
+        let file = &shaped["content"][6]["text"];
+        assert_eq!(file, "[application/pdf file, not shown: x:/e]");
         assert_eq!(shaped["content"][2]["text"], "x:/c");
         assert_eq!(shaped["structuredContent"]["n"], 1);
         assert_eq!(shaped["isError"], false);

@@ -106,6 +106,103 @@ fn script(request: &Value) -> Value {
     }
 }
 
+/// A request of any of the three APIs with its messages as Chat Completions
+/// has them, and the `path` it came to.
+fn as_chat(mut request: Value, path: &str) -> Value {
+    let list = match path.ends_with("/responses") {
+        true => request["input"].take(),
+        false => request["messages"].take(),
+    };
+    let mut messages = Vec::new();
+    for item in list.as_array().into_iter().flatten() {
+        if item["type"] == "function_call_output" {
+            messages.push(json!({"role": "tool", "content": item["output"]}));
+            continue;
+        }
+        // Messages has the results of tools inside a message of the person.
+        let blocks = item["content"].as_array();
+        let results = blocks.into_iter().flatten();
+        let results: Vec<_> = results.filter(|b| b["type"] == "tool_result").collect();
+        match results.is_empty() {
+            true => messages.push(item.clone()),
+            false => messages.extend(
+                results
+                    .iter()
+                    .map(|result| json!({"role": "tool", "content": result["content"]})),
+            ),
+        }
+    }
+    request["messages"] = json!(messages);
+    request["path"] = json!(path);
+    request
+}
+
+/// The call in a `delta` of [`script`]: its name and its arguments as text.
+fn call_of(delta: &Value) -> Option<(&str, &str)> {
+    let function = &delta["tool_calls"][0]["function"];
+    Some((function["name"].as_str()?, function["arguments"].as_str()?))
+}
+
+/// `delta` in the events of Anthropic's Messages API.
+fn messages_events(delta: &Value) -> Vec<Value> {
+    let (block, piece, stop) = match call_of(delta) {
+        Some((name, arguments)) => (
+            json!({"type": "tool_use", "id": "c1", "name": name, "input": {}}),
+            json!({"type": "input_json_delta", "partial_json": arguments}),
+            "tool_use",
+        ),
+        None => (
+            json!({"type": "text", "text": ""}),
+            json!({"type": "text_delta", "text": delta["content"]}),
+            "end_turn",
+        ),
+    };
+    vec![
+        json!({"type": "message_start", "message": {"id": "x", "type": "message",
+            "role": "assistant", "content": [], "model": "m",
+            "usage": {"input_tokens": 10, "output_tokens": 0}}}),
+        json!({"type": "content_block_start", "index": 0, "content_block": block}),
+        json!({"type": "content_block_delta", "index": 0, "delta": piece}),
+        json!({"type": "content_block_stop", "index": 0}),
+        json!({"type": "message_delta", "delta": {"stop_reason": stop},
+            "usage": {"output_tokens": 2}}),
+        json!({"type": "message_stop"}),
+    ]
+}
+
+/// `delta` in the events of OpenAI's Responses API.
+fn responses_events(delta: &Value, id: &str) -> Vec<Value> {
+    let item = match call_of(delta) {
+        Some((name, arguments)) => json!({"type": "function_call", "id": format!("fc_{id}"),
+            "call_id": id, "name": name, "arguments": arguments, "status": "completed"}),
+        None => json!({"type": "message", "id": format!("msg_{id}"), "role": "assistant",
+            "status": "completed", "content": [
+                {"type": "output_text", "text": delta["content"], "annotations": []}]}),
+    };
+    let mut started = item.clone();
+    let piece = match call_of(delta) {
+        Some((_, arguments)) => {
+            started["arguments"] = json!("");
+            json!({"type": "response.function_call_arguments.delta", "output_index": 0,
+                "item_id": item["id"], "delta": arguments})
+        }
+        None => {
+            started["content"] = json!([]);
+            json!({"type": "response.output_text.delta", "output_index": 0,
+                "content_index": 0, "item_id": item["id"], "delta": delta["content"]})
+        }
+    };
+    vec![
+        json!({"type": "response.created", "response": {"id": "x", "status": "in_progress"}}),
+        json!({"type": "response.output_item.added", "output_index": 0, "item": started}),
+        piece,
+        json!({"type": "response.output_item.done", "output_index": 0, "item": item}),
+        json!({"type": "response.completed", "response": {"id": "x", "status": "completed",
+            "output": [item],
+            "usage": {"input_tokens": 10, "output_tokens": 2, "total_tokens": 12}}}),
+    ]
+}
+
 /// End a reply. Closing at once can reset the connection on Windows, and the
 /// client then loses a reply it has not read yet: wait until it hangs up.
 pub fn hang_up(mut stream: TcpStream) {
@@ -156,12 +253,15 @@ fn answer(mut stream: TcpStream, requests: &Mutex<Vec<Value>>) {
     let Ok(request) = serde_json::from_slice::<Value>(&body) else {
         return;
     };
+    let path = head.split(' ').nth(1).unwrap_or_default().to_string();
+    let request = as_chat(request, &path);
     requests.lock().unwrap().push(request.clone());
     // Models whose usage is used up: `spent` always, `tired` after its first
     // step, `busy` as one that only has too much to do.
     let model = request["model"].as_str().unwrap_or_default();
     // A provider that refuses for good.
-    if model == "denied" {
+    let last = request["messages"].as_array().and_then(|all| all.last());
+    if model == "denied" || last.is_some_and(|last| last.to_string().contains("deny this")) {
         let body = r#"{"error":{"message":"budget exceeded: the run's limit is 2 USD"}}"#;
         let _ = write!(
             stream,
@@ -199,6 +299,29 @@ fn answer(mut stream: TcpStream, requests: &Mutex<Vec<Value>>) {
     } else {
         "stop"
     };
+    if path.ends_with("/messages") || path.ends_with("/responses") {
+        let events = match path.ends_with("/messages") {
+            true => messages_events(&delta),
+            false => {
+                // Ids of this API are matched over the whole conversation.
+                let length = request["messages"].as_array().map_or(0, Vec::len);
+                responses_events(&delta, &format!("call_{length}"))
+            }
+        };
+        let events: String = events
+            .iter()
+            .map(|event| {
+                let kind = event["type"].as_str().unwrap();
+                format!("event: {kind}\ndata: {event}\n\n")
+            })
+            .collect();
+        let _ = write!(
+            stream,
+            "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\nconnection: close\r\n\r\n{events}"
+        );
+        hang_up(stream);
+        return;
+    }
     let first = json!({"id": "x", "choices": [{"index": 0, "delta": delta}]});
     let last = json!({"id": "x", "choices": [{"index": 0, "delta": {}, "finish_reason": finish}],
         "usage": {"prompt_tokens": 10, "completion_tokens": 2, "total_tokens": 12}});

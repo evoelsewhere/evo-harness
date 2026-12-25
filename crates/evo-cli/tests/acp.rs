@@ -1413,6 +1413,94 @@ fn with_very_many_tools_those_the_client_names_stay_direct() {
     assert_eq!(shown[0]["rawInput"], json!({"a": 1}));
 }
 
+/// One `models.json`, and the API each model is best at (FR-24).
+#[test]
+fn each_provider_speaks_its_own_api() {
+    let world = World::new();
+    let server = world.url.trim_end_matches("/v1");
+    let provider = |api: &str, url: &str| {
+        json!({"baseUrl": url, "api": api, "apiKey": "k",
+            "models": [{"id": "m", "contextWindow": 100000, "maxTokens": 1000}]})
+    };
+    let models = json!({"providers": {
+        "claude": provider("anthropic-messages", server),
+        "gpt": provider("openai-responses", &world.url),
+        "other": provider("openai-completions", &world.url)}});
+    std::fs::write(world.agent().join("models.json"), models.to_string()).unwrap();
+    std::fs::write(world.work().join("notes.txt"), "some tea").unwrap();
+    for (model, path) in [
+        ("claude/m", "/v1/messages"),
+        ("gpt/m", "/v1/responses"),
+        ("other/m", "/v1/chat/completions"),
+    ] {
+        let (mut client, session) = ready_with_args(&world, &["--model", model]);
+        let prompt = say(&mut client, &session, r#"call read {"path": "notes.txt"}"#);
+        assert_eq!(client.result(prompt)["stopReason"], "end_turn", "{model}");
+        let said = texts(&client.seen, &session);
+        assert!(said.contains("some tea"), "{model}: {said}");
+        assert_eq!(world.requests().last().unwrap()["path"], path, "{model}");
+        // And the refusal of a provider, whatever its API.
+        let denied = say(&mut client, &session, "deny this");
+        let error = client.error(denied);
+        assert!(error["message"]
+            .as_str()
+            .unwrap()
+            .contains("budget exceeded"));
+        assert_eq!(error["data"]["evo"]["httpStatus"], 403, "{model}: {error}");
+    }
+}
+
+/// A picture of a tool is for a model that sees; another is told (FR-25).
+#[cfg(unix)]
+#[test]
+fn pictures_of_tools_reach_the_models_that_see() {
+    use base64::Engine as _;
+    let world = World::new();
+    let bytes = base64::engine::general_purpose::STANDARD.decode(PICTURE);
+    std::fs::write(world.work().join("a.png"), bytes.unwrap()).unwrap();
+    let provider = |api: &str, url: &str| {
+        json!({"baseUrl": url, "api": api, "apiKey": "k", "models": [
+            {"id": "sees", "input": ["text", "image"], "contextWindow": 100000, "maxTokens": 1000},
+            {"id": "blind", "contextWindow": 100000, "maxTokens": 1000}]})
+    };
+    let models = json!({"providers": {
+        "claude": provider("anthropic-messages", world.url.trim_end_matches("/v1")),
+        "gpt": provider("openai-responses", &world.url),
+        "other": provider("openai-completions", &world.url)}});
+    std::fs::write(world.agent().join("models.json"), models.to_string()).unwrap();
+    for model in ["claude", "gpt", "other"] {
+        for sees in [true, false] {
+            let name = format!("{model}/{}", if sees { "sees" } else { "blind" });
+            let mut client = Client::start(&world, &["--approval", "auto", "--model", &name]);
+            initialize(&mut client, 1);
+            let server = python_server(&world, "shows", 1, 0);
+            let created = client.request(
+                "session/new",
+                json!({"cwd": world.work(), "mcpServers": [server]}),
+            );
+            let session = client.result(created)["sessionId"].clone();
+            let session = session.as_str().unwrap();
+            for call in [
+                r#"call read {"path": "a.png"}"#,
+                r#"call mcp__shows__do_0 {"as": "image"}"#,
+                r#"call mcp__shows__do_0 {"as": "resource"}"#,
+            ] {
+                let before = world.requests().len();
+                let prompt = say(&mut client, session, call);
+                client.result(prompt);
+                // Only what this call added: the first request is without it.
+                let requests = world.requests();
+                let (asked, told) = (&requests[before], requests.last().unwrap());
+                let count = |request: &Value, text: &str| request.to_string().matches(text).count();
+                let new = |text: &str| count(told, text) - count(asked, text);
+                assert_eq!(new("iVBOR"), usize::from(sees), "{name}: {call}");
+                assert_eq!(new("image omitted"), usize::from(!sees), "{name}: {call}");
+                assert!(sees || new("see attached") == 0, "{name}: {call}");
+            }
+        }
+    }
+}
+
 /// A connector that starts a machine first (FR-19).
 #[cfg(unix)]
 #[test]
