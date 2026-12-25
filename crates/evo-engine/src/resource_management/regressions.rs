@@ -127,3 +127,36 @@ mod linked_scope_roots {
         assert!(!d.path().join("absent").exists());
     }
 }
+
+/// docs/features/acp/spec.md, FR-16.
+#[cfg(unix)]
+#[test]
+fn a_folder_that_cannot_be_written_needs_no_lease_of_its_own() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    // The path without links, as the scopes give it.
+    let root = fs::canonicalize(dir.path()).unwrap().join("agent");
+    fs::create_dir(&root).unwrap();
+    let mode = |path: &Path, mode| {
+        fs::set_permissions(path, fs::Permissions::from_mode(mode)).unwrap();
+    };
+    mode(&root, 0o555);
+    let none = Lease::acquire(&root, false, true);
+    let changed = Lease::acquire(&root, true, true);
+    let made = root.join(LEASE).exists();
+    mode(&root, 0o755);
+    if made {
+        return; // This user writes everywhere (root): nothing to see.
+    }
+    assert!(matches!(none, Ok(None)), "{none:?}");
+    assert!(matches!(changed, Err(LeaseError::Other(_))), "{changed:?}");
+
+    // One that is there is still respected.
+    let owner = Lease::acquire(&root, true, true).unwrap().unwrap();
+    mode(&root.join(LEASE), 0o444);
+    let busy = Lease::acquire(&root, false, true);
+    assert!(matches!(busy, Err(LeaseError::Contended)), "{busy:?}");
+    drop(owner);
+    let joined = Lease::acquire(&root, false, true);
+    assert!(matches!(joined, Ok(Some(_))), "{joined:?}");
+}

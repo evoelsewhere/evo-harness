@@ -223,6 +223,10 @@ impl From<LeaseError> for String {
         }
     }
 }
+fn cannot_write(error: &std::io::Error) -> bool {
+    use std::io::ErrorKind::{PermissionDenied, ReadOnlyFilesystem};
+    matches!(error.kind(), PermissionDenied | ReadOnlyFilesystem)
+}
 fn lock_error(error: std::io::Error) -> LeaseError {
     let busy = fs2::lock_contended_error();
     if error.raw_os_error().is_some() && error.raw_os_error() == busy.raw_os_error() {
@@ -251,6 +255,16 @@ impl Lease {
         {
             Ok(f) => f,
             Err(e) if !create && e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(e) if create && !exclusive && cannot_write(&e) => {
+                // The person's folder, but read-only here (docs/features/acp/spec.md,
+                // FR-16). A lease that is there is still joined; without one
+                // there is nothing to join and nothing to create.
+                match File::open(root.join(LEASE)) {
+                    Ok(f) => f,
+                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+                    Err(e) => return Err(LeaseError::Other(err(e))),
+                }
+            }
             Err(e) => return Err(LeaseError::Other(err(e))),
         };
         let result = if exclusive {
@@ -281,7 +295,8 @@ fn ensure_complete(root: &Path) -> Result<()> {
 /// (a project resource was installed there): starting an engine must not
 /// leave `.evo/.resource-lease` in every folder a chat works in. A first
 /// project install creates its lease under an exclusive lock, which a host
-/// that started earlier simply does not hold.
+/// that started earlier simply does not hold. A global folder that cannot be
+/// written has no lease to create either.
 pub(crate) fn host_leases(cwd: &Path) -> Result<Arc<Vec<Lease>>> {
     let project = Scope::Project.root(cwd)?;
     let global = Scope::Global.root(cwd)?;
@@ -292,7 +307,7 @@ pub(crate) fn host_leases(cwd: &Path) -> Result<Arc<Vec<Lease>>> {
         }
         ensure_complete(&project)?;
     }
-    leases.push(Lease::acquire(&global, false, true)?.ok_or("missing resource lease")?);
+    leases.extend(Lease::acquire(&global, false, true)?);
     ensure_complete(&global)?;
     Ok(Arc::new(leases))
 }
