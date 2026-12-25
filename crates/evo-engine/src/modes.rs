@@ -148,6 +148,8 @@ where
     // so pipe backpressure never blocks a Tokio worker on IO or a std mutex.
     let (stdout, writer_task, writer_failed) = start_rpc_writer(output, message_updates);
     let writer_task = RetainedRpcTask::new(writer_task, writer_failed.clone());
+    #[cfg(not(feature = "full"))]
+    crate::hooks::waited::tell(Some(stdout.clone()));
     let pump_stop = tokio_util::sync::CancellationToken::new();
     let external_tools =
         crate::rpc::external_tools::ExternalTools::new(stdout.clone(), Arc::downgrade(&lane));
@@ -826,6 +828,8 @@ where
         let _ = task.await;
     }
     // All producers have joined; close the queue and flush every queued line.
+    #[cfg(not(feature = "full"))]
+    crate::hooks::waited::tell(None);
     drop(stdout);
     match writer_task.await {
         Ok(Ok(())) => {}

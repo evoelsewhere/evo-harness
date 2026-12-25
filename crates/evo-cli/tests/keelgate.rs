@@ -133,9 +133,8 @@ impl Drop for Client {
 }
 
 fn offered(request: &Value) -> Vec<String> {
-    let tools = request["tools"]
-        .as_array()
-        .expect("no tools in the request");
+    // Without any tool the request has no such field.
+    let tools = request["tools"].as_array().map_or(&[][..], Vec::as_slice);
     let name = |tool: &Value| tool["function"]["name"].as_str().unwrap().to_string();
     tools.iter().map(name).collect()
 }
@@ -937,6 +936,7 @@ fn the_limits_of_an_agent_file_hold() {
         ("reader", "tools: [Read, Skill]"),
         ("quiet", "disallowedTools: Bash, Write, Grep, mcp__echo"),
         ("careful", "access: read-only"),
+        ("mute", "tools: []"),
     ] {
         let text = format!("---\nname: {name}\ndescription: x\n{limits}\n---\nYou are {name}.\n");
         std::fs::write(agents.join(format!("{name}.md")), text).unwrap();
@@ -956,6 +956,7 @@ fn the_limits_of_an_agent_file_hold() {
         sorted(&offered(requests.iter().find(its_own).unwrap()))
     };
     assert_eq!(tools_of("reader", "look"), ["read", "skill"]);
+    assert!(tools_of("mute", "look").is_empty());
     assert_eq!(
         tools_of("quiet", "look"),
         ["edit", "read", "skill", "update_todos"]

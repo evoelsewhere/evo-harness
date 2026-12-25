@@ -219,7 +219,10 @@ pub async fn run(event: &str, target: Option<&str>, input: Value) -> Outcome {
     let Some(rt) = RUNTIME.get().cloned() else {
         return Outcome::default();
     };
-    run_in(&rt, event, target, input).await
+    let hooks = run_in(&rt, event, target, input);
+    #[cfg(not(feature = "full"))]
+    let hooks = waited::told(event, hooks);
+    hooks.await
 }
 
 async fn run_in(rt: &Runtime, event: &str, target: Option<&str>, mut input: Value) -> Outcome {

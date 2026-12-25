@@ -98,7 +98,9 @@ As [acp plan 3.5](../acp/plan.md#35-behaviour), with no questions, and:
 
 - After a run that completed, the engine runs the `Stop` hooks and only then sends
   `agent_settled`. A block starts another run in the same `prompt`. So a client
-  sees one long turn, and nothing from the engine while a hook runs.
+  sees one long turn. A hook that runs for more than 5 seconds is told of with
+  `{"type":"hook_progress","event":"Stop","active":true}`, and with `false` when it
+  ended: nothing else comes from the engine meanwhile.
 - `SubagentStop` works the same inside the subagent's run. While a hook runs the
   subagent does not count as quiet.
 - The normal engine runs both in the background, where they cannot block. That is
