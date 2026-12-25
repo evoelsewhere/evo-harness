@@ -154,9 +154,11 @@ where
     external_tools.set_role_source(role_source(harness, rpc_cwd(&rpc_providers)));
     // A channel's role: this engine coordinates the channel instead of
     // running a model (docs/features/evo-mates/spec.md, FR-14).
+    #[cfg(feature = "full")]
     crate::channel::coordinator::install(external_tools.clone(), stdout.clone());
     // Its model only routes `auto` messages: the person's choice, else the
     // cheapest connected fit model (FR-28).
+    #[cfg(feature = "full")]
     if let Some(channel) = crate::channel::coordinator::active() {
         let models: Vec<evo_ai::Model> = {
             let catalog = rpc_providers
@@ -351,6 +353,7 @@ where
     // Background provider changes (a finished sign-in, a models.dev update)
     // hot-swap provider runtimes here and tell the client, without touching
     // the command loop. Only a live engine (with a reload context) does this.
+    #[cfg(feature = "full")]
     let provider_task = rpc_providers.reload.map(|ctx| {
         let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
         crate::provider_login::set_event_sink(tx);
@@ -389,15 +392,19 @@ where
             }
         })
     });
+    #[cfg(feature = "full")]
     let _provider_task = provider_task.map(|task| RetainedRpcTask::new(task, pump_stop.clone()));
     // Office documents (`office.rs`): previews and versions answer during a
     // run; a live engine also reports changed Office files in its folder.
+    #[cfg(feature = "full")]
     let office_chat = crate::office::OfficeChat {
         cwd: rpc_cwd(&rpc_providers),
         session_id: harness.session().storage().metadata().id.clone(),
         run_active: Arc::clone(&run_active),
     };
+    #[cfg(feature = "full")]
     crate::office::set_chat_id(&office_chat.session_id);
+    #[cfg(feature = "full")]
     let _office_watch = rpc_providers
         .reload
         .and_then(|_| crate::office::watch_office_files(office_chat.clone(), stdout.clone()));
@@ -617,6 +624,7 @@ where
             }
             // Office preview and versions (`office.rs`): off the reader loop,
             // since an exact conversion can take seconds.
+            #[cfg(feature = "full")]
             "office_preview" | "document_versions_get" | "document_versions_act" => {
                 command_tasks.retain(|task| !task.is_finished());
                 let (out, chat, request, kind) = (
@@ -640,6 +648,7 @@ where
             }
             // A commit message drafted on the chat's model (commit_message.rs):
             // off the reader loop, since the model takes seconds.
+            #[cfg(feature = "full")]
             "draft_commit_message" => {
                 command_tasks.retain(|task| !task.is_finished());
                 let (out, harness, request) = (stdout.clone(), harness.clone(), msg.clone());

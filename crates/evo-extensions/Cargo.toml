@@ -17,7 +17,7 @@ categories = ["api-bindings", "development-tools::ffi"]
 evo-plugin-sdk = { workspace = true }
 evo-ai = { workspace = true }
 evo-agent = { workspace = true }
-libloading = "0.8"
+libloading = { version = "0.8", optional = true }
 tokio = { workspace = true }
 tokio-util = { workspace = true }
 futures = { workspace = true }
@@ -38,5 +38,8 @@ all-features = true
 rustdoc-args = ["--cfg", "docsrs"]
 
 [features]
-default = []
+default = ["native"]
+# Load cdylib plugins. Without it nothing can be loaded: the session is always
+# empty, and only the types are left (ADR 0033).
+native = ["dep:libloading"]
 provider-performance = ["evo-plugin-sdk/provider"]

@@ -445,6 +445,10 @@ fn command_cache() -> &'static std::sync::Mutex<std::collections::HashMap<String
 /// process (mirrors evo `executeCommand`). 10s timeout; non-zero exit / missing
 /// shell ⇒ `None`.
 pub(crate) fn resolve_command(cmd: &str) -> Option<String> {
+    // It would run here, not in the shell of `EVO_SHELL_PATH`.
+    if cfg!(not(feature = "full")) {
+        return None;
+    }
     let key = format!("!{cmd}");
     if let Some(v) = command_cache().lock().ok()?.get(&key) {
         return v.clone();

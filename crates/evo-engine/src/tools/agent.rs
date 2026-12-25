@@ -1606,6 +1606,11 @@ async fn wait_for_slot(
 /// A model by id (`id` or `provider/id`, any case) among the harness's models.
 use crate::session_roles::find_model;
 
+/// The keelgate build has no worktrees: they run `git` in the workspace from
+/// this process, past the shell of `EVO_SHELL_PATH`, and are kept in the
+/// config folder, which is read-only there.
+const HAS_WORKTREES: bool = cfg!(feature = "full");
+
 // ── The `agent` tool ────────────────────────────────────────────────────────
 
 #[derive(Deserialize)]
@@ -1648,6 +1653,26 @@ fn schema(types: &[AgentType]) -> Tool {
         .map(|t| format!("\n- {}: {}", t.name, t.description))
         .collect();
     let names: Vec<&str> = types.iter().map(|t| t.name.as_str()).collect();
+    const WORKTREES: &str = if HAS_WORKTREES {
+        "Set isolation to \"worktree\" to have it work in its own Git \
+         worktree: it starts from the last commit and does not contain the workspace's uncommitted \
+         changes; a worktree it changed is kept and its path and branch are reported. "
+    } else {
+        ""
+    };
+    let mut properties = json!({
+        "description": { "type": "string", "description": "A short (3-5 words) description of the task, shown to the user." },
+        "prompt": { "type": "string", "description": "The complete brief for the subagent." },
+        // No enum: agent files added later must work without a reload.
+        "agentType": { "type": "string", "description": format!("Which kind of agent: {}. Default: general.", names.join(", ")) },
+        "model": { "type": "string", "description": "Optional model id for the subagent; default: its type's model, else yours." },
+        "isolation": { "type": "string", "enum": ["worktree"], "description": "Run in a separate Git worktree of this repository." },
+        "branch": { "type": "string", "description": "With isolation worktree: name the worktree's branch (evo/<branch>), so the user recognises it in Git." },
+        "background": { "type": "boolean", "description": "Run in the background and get its report later as a message." }
+    });
+    if let (false, Some(properties)) = (HAS_WORKTREES, properties.as_object_mut()) {
+        properties.retain(|name, _| name != "isolation" && name != "branch");
+    }
     Tool {
         name: "agent".into(),
         description: format!(
@@ -1660,25 +1685,14 @@ fn schema(types: &[AgentType]) -> Tool {
              number run at once, {MAX_RUNNING} unless the user changed it: further calls wait for a free \
              slot, background ones are refused). \
              Do not delegate a quick lookup you can do with one or two tool calls. \
-             Subagents cannot start subagents. Set isolation to \"worktree\" to have it work in its own Git \
-             worktree: it starts from the last commit and does not contain the workspace's uncommitted \
-             changes; a worktree it changed is kept and its path and branch are reported. Set background \
+             Subagents cannot start subagents. {WORKTREES}Set background \
              to true to let it run while you continue: the call returns its id at once and its report \
              arrives as a message when it finishes (do not wait for it or poll it). A finished agent keeps \
              its context: continue it with message_agent and the id its result ends with.\n\nAgent types:{listing}"
         ),
         parameters: Schema::new(json!({
             "type": "object",
-            "properties": {
-                "description": { "type": "string", "description": "A short (3-5 words) description of the task, shown to the user." },
-                "prompt": { "type": "string", "description": "The complete brief for the subagent." },
-                // No enum: agent files added later must work without a reload.
-                "agentType": { "type": "string", "description": format!("Which kind of agent: {}. Default: general.", names.join(", ")) },
-                "model": { "type": "string", "description": "Optional model id for the subagent; default: its type's model, else yours." },
-                "isolation": { "type": "string", "enum": ["worktree"], "description": "Run in a separate Git worktree of this repository." },
-                "branch": { "type": "string", "description": "With isolation worktree: name the worktree's branch (evo/<branch>), so the user recognises it in Git." },
-                "background": { "type": "boolean", "description": "Run in the background and get its report later as a message." }
-            },
+            "properties": properties,
             "required": ["description", "prompt"],
             "additionalProperties": false
         })),
@@ -1748,6 +1762,11 @@ impl AgentTool for SubagentTool {
                 )))
             }
         };
+        if !HAS_WORKTREES && (isolated || input.branch.is_some()) {
+            return Err(AgentError::Validation(
+                "there are no worktrees here: leave out isolation and branch".into(),
+            ));
+        }
         let parent = parent_of(&self.harness)?;
         let session_id = parent.session().storage().metadata().id.clone();
         // Before anything is created; the job holds it until its run is settled.
@@ -2004,7 +2023,7 @@ pub fn create_message_agent_tool(harness: HarnessCell) -> Arc<dyn AgentTool> {
             parameters: Schema::new(json!({
                 "type": "object",
                 "properties": {
-                    "agentId": { "type": "string", "description": "The subagent's id. Its node address (from list_nodes) or its description also work." },
+                    "agentId": { "type": "string", "description": AGENT_ID },
                     "message": { "type": "string", "description": "What to tell or ask it." },
                     "background": { "type": "boolean", "description": "Run in the background." }
                 },
@@ -2015,6 +2034,13 @@ pub fn create_message_agent_tool(harness: HarnessCell) -> Arc<dyn AgentTool> {
         },
     })
 }
+
+/// `list_nodes` is not in the keelgate build.
+const AGENT_ID: &str = if cfg!(feature = "full") {
+    "The subagent's id. Its node address (from list_nodes) or its description also work."
+} else {
+    "The subagent's id. Its description also works."
+};
 
 /// `message_agent` to an agent that is running: the message goes into its
 /// current run (it reads it at its next step) instead of being refused.

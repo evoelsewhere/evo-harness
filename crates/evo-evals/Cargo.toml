@@ -15,7 +15,7 @@ name = "evo-evals"
 path = "src/main.rs"
 
 [dependencies]
-evo-engine = { workspace = true }
+evo-engine = { workspace = true, features = ["full"] }
 evo-ai = { workspace = true }
 evo-store = { workspace = true }
 evo-mesh = { workspace = true }

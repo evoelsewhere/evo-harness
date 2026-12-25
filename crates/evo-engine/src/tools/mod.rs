@@ -5,33 +5,52 @@
 //! ADR 0014.
 
 pub mod agent;
+#[cfg(feature = "full")]
 pub mod code;
+#[cfg(feature = "full")]
 pub mod docs;
+#[cfg(feature = "full")]
 pub mod document_preview;
 pub mod info;
 pub mod interaction;
+#[cfg(feature = "full")]
 pub mod lsp;
+#[cfg(feature = "full")]
 pub mod memory;
 pub mod mesh;
+#[cfg(feature = "full")]
 pub mod models;
 pub mod skill;
+#[cfg(feature = "full")]
 pub mod tool_search;
+#[cfg(feature = "full")]
 pub mod ui_guide;
+#[cfg(feature = "full")]
 pub mod visualize;
+#[cfg(feature = "full")]
 pub mod web;
 
+#[cfg(feature = "full")]
 use std::path::Path;
+#[cfg(feature = "full")]
 use std::sync::Arc;
 
+#[cfg(feature = "full")]
 use evo_harness::types::{HarnessTool, ToolReplay};
-#[cfg(windows)]
+#[cfg(all(windows, feature = "full"))]
 use evo_tools::create_powershell_tool;
+#[cfg(feature = "full")]
 use evo_tools::{
     create_bash_tool, create_edit_tool, create_read_tool, create_write_tool, ExecutionToolContext,
     OsExecutionEnv,
 };
 
+#[cfg(feature = "full")]
 use docs::create_docs_tool;
+
+/// The keelgate build has a tool set of its own.
+#[cfg(not(feature = "full"))]
+pub use crate::keelgate::{builtin_tools_in, register_all};
 
 /// Default bash timeout: 120s when the model doesn't pass one (prevents a
 /// forgotten `timeout` from hanging the run forever — the "it is stuck" report).
@@ -57,6 +76,7 @@ pub fn bash_options() -> evo_tools::tools::bash::BashToolOptions {
 /// The built-in file and shell tools working in `cwd` instead of the
 /// session's folder, for a delegated child in its own worktree. Same options
 /// as the parent's (`build_tools`); the harness swaps them in by name.
+#[cfg(feature = "full")]
 pub fn builtin_tools_in(cwd: &Path) -> Vec<HarnessTool> {
     let env = Arc::new(
         OsExecutionEnv::with_cwd(cwd.to_path_buf())
@@ -96,6 +116,7 @@ pub fn builtin_tools_in(cwd: &Path) -> Vec<HarnessTool> {
 /// `web_*` unless switched off in settings, `powershell` on Windows). The
 /// caller applies the person's selection (`--tools`, `defaultTools`, ...) to
 /// the result.
+#[cfg(feature = "full")]
 pub fn register_all(
     ctx: &ExecutionToolContext,
     harness: &agent::HarnessCell,

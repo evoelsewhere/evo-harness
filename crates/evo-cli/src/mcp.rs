@@ -96,67 +96,14 @@ fn shown(server: &Value) -> Value {
         "name": server["name"],
         "from": if server["project"].is_null() { "you" } else { "project" },
         "kind": server["kind"],
-        "summary": without_keys(string(server, "summary")),
+        "summary": text::without_keys(string(server, "summary")),
         "status": server["status"],
-        "error": server["error"].as_str().map(without_keys),
+        "error": server["error"].as_str().map(text::without_keys),
         "signedIn": server["signedIn"],
         "env": names("env"),
         "headers": names("headers"),
         "tools": tools,
     })
-}
-
-/// A command line or an address without the values that may be secret.
-pub fn without_keys(summary: &str) -> String {
-    let secret = |name: &str| {
-        let name = name.to_lowercase();
-        [
-            "key",
-            "token",
-            "secret",
-            "password",
-            "auth",
-            "bearer",
-            "credential",
-        ]
-        .iter()
-        .any(|word| name.contains(word))
-    };
-    // A long run of letters and digits is a key wherever it stands.
-    let random = |word: &str| {
-        word.len() >= 20
-            && word
-                .chars()
-                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '=' | '+' | '~'))
-            && word.chars().any(|c| c.is_ascii_digit())
-            && word.chars().any(|c| c.is_ascii_alphabetic())
-    };
-    let mut hide_next = false;
-    let mut shown = Vec::new();
-    for word in summary.split_whitespace() {
-        let hide = std::mem::take(&mut hide_next);
-        shown.push(if let Some((scheme, rest)) = word.split_once("://") {
-            let (address, query) = rest
-                .split_once(['?', '#'])
-                .map_or((rest, ""), |(a, _)| (a, "?…"));
-            let (host, path) = address.split_at(address.find('/').unwrap_or(address.len()));
-            let host = host.rsplit('@').next().unwrap_or(host);
-            let path: Vec<&str> = path
-                .split('/')
-                .map(|part| if random(part) { "…" } else { part })
-                .collect();
-            format!("{scheme}://{host}{}{query}", path.join("/"))
-        } else if let Some((name, _)) = word.split_once('=').filter(|(name, _)| secret(name)) {
-            format!("{name}=…")
-        } else if (hide && !word.starts_with('-')) || random(word) {
-            "…".to_string()
-        } else {
-            let header = word.eq_ignore_ascii_case("bearer");
-            hide_next = header || word.starts_with('-') && secret(word);
-            word.to_string()
-        });
-    }
-    shown.join(" ")
 }
 
 fn string<'a>(value: &'a Value, key: &str) -> &'a str {
@@ -625,7 +572,7 @@ mod tests {
                 "https://a.test/s/…/mcp",
             ),
         ] {
-            assert_eq!(without_keys(summary), shown);
+            assert_eq!(text::without_keys(summary), shown);
         }
     }
 }

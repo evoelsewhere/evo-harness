@@ -12,7 +12,11 @@ use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+#[cfg(feature = "native")]
 use libloading::Library;
+/// Built without `native`: there is no library, and none can be opened.
+#[cfg(not(feature = "native"))]
+pub enum Library {}
 use thiserror::Error;
 
 use evo_plugin_sdk::{EvoPluginRegisterUnified, EVO_PLUGIN_ABI_VERSION_UNIFIED};
@@ -28,12 +32,16 @@ use crate::{enter_current_api, ActionBridge, HostApi, NullDiagnostics, PluginDia
 /// (logged via diagnostics); `Fatal` means the load itself failed.
 #[derive(Debug, Error)]
 pub enum PluginLoadError {
+    #[cfg(feature = "native")]
     #[error("could not open library {path}: {source}")]
     Open {
         path: PathBuf,
         #[source]
         source: libloading::Error,
     },
+    #[cfg(not(feature = "native"))]
+    #[error("this build loads no extensions: {path}")]
+    NotBuilt { path: PathBuf },
     #[error("`evo_plugin_register` was not found in {path}: {error}")]
     Symbol { path: PathBuf, error: String },
     #[error("register returned nonzero code {code} for {path}")]
@@ -135,6 +143,7 @@ impl Drop for LoadedPlugin {
     }
 }
 
+#[cfg(feature = "native")]
 fn call_register(register: EvoPluginRegisterUnified, host_api: &Arc<HostApi>) -> i32 {
     // Leak the API struct. The SDK asks plugins to *copy* the function pointers
     // they need during `register`, but real-world plugins retain the `api`
@@ -188,6 +197,19 @@ pub fn load_one(
     load_one_guarded(path.as_ref(), diagnostics, action_bridge, None)
 }
 
+#[cfg(not(feature = "native"))]
+fn load_one_guarded(
+    path: &Path,
+    _diagnostics: Arc<dyn PluginDiagnostics>,
+    _action_bridge: Option<Arc<ActionBridge>>,
+    _host_guard: Option<Arc<dyn Send + Sync>>,
+) -> Result<LoadedPlugin, PluginLoadError> {
+    Err(PluginLoadError::NotBuilt {
+        path: path.to_path_buf(),
+    })
+}
+
+#[cfg(feature = "native")]
 fn load_one_guarded(
     path: &Path,
     diagnostics: Arc<dyn PluginDiagnostics>,
@@ -593,6 +615,10 @@ pub fn load_session_mixed_guarded(
     action_bridge: Option<Arc<ActionBridge>>,
     host_guard: Option<Arc<dyn Send + Sync>>,
 ) -> ExtensionSession {
+    // Not even the folders are looked at.
+    if cfg!(not(feature = "native")) {
+        return ExtensionSession::none();
+    }
     let mut loaded: Vec<LoadedPlugin> = Vec::new();
     let mut seen = std::collections::HashSet::new();
     let paths = dirs

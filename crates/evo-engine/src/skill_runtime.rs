@@ -61,6 +61,9 @@ fn now_ms() -> u64 {
 
 /// Count one run of `name`. Best effort: a failed write loses one count.
 pub fn record(name: &str) {
+    if cfg!(not(feature = "full")) {
+        return;
+    }
     let Some(path) = usage_path() else { return };
     static WRITING: Mutex<()> = Mutex::new(());
     let _guard = WRITING.lock().unwrap_or_else(|e| e.into_inner());
@@ -155,12 +158,22 @@ pub fn has_shell(source: &str) -> bool {
 }
 
 fn shell_disabled() -> bool {
+    // They would run here, not in the shell of `EVO_SHELL_PATH`.
+    if cfg!(not(feature = "full")) {
+        return true;
+    }
     crate::settings::load_settings()
         .ok()
         .and_then(|s| s.disable_skill_shell_execution)
         .unwrap_or(false)
 }
 
+#[cfg(not(feature = "full"))]
+async fn run(_command: &str, _cwd: &Path, _skill_dir: &Path) -> String {
+    "[shell lines in skills are off]".into()
+}
+
+#[cfg(feature = "full")]
 async fn run(command: &str, cwd: &Path, skill_dir: &Path) -> String {
     let command = command.replace("${SKILL_DIR}", &skill_dir.to_string_lossy());
     let mut cmd = match evo_tools::chosen_shell() {

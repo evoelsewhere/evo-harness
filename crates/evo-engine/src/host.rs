@@ -43,40 +43,10 @@ async fn run_inner() -> i32 {
     // already sliced by the Node CLI entry).
     let argv: Vec<String> = std::env::args().skip(1).collect();
 
-    // Safe old-host negotiation: callers discover this flag through --help
-    // first. Never fall through to prompts, remote clients, resource commands,
-    // trust, migration, leases, credentials, providers or DLL startup.
-    if argv
-        .iter()
-        .any(|a| a == "--resource-capabilities" || a.starts_with("--resource-capabilities="))
-    {
-        if argv.len() != 1 || argv[0] != "--resource-capabilities" {
-            println!(
-                "{}",
-                serde_json::json!({"version":1,"success":false,"error":"--resource-capabilities must be used alone"})
-            );
-            return EXIT_USAGE;
-        }
-        match serde_json::to_string(&crate::resource_selection::capabilities()) {
-            Ok(profile) if profile.len() < crate::resource_selection::MAX_CAPABILITIES_BYTES => {
-                println!("{profile}");
-                return 0;
-            }
-            _ => {
-                println!(
-                    "{}",
-                    serde_json::json!({"version":1,"success":false,"error":"capability profile exceeds bound"})
-                );
-                return EXIT_RUNTIME;
-            }
-        }
-    }
-
-    if argv
-        .iter()
-        .any(|arg| arg == "--resource-session-read" || arg.starts_with("--resource-session-read="))
-    {
-        return crate::saved_session_read::run(&argv).await;
+    // The keelgate build has neither of the two.
+    #[cfg(feature = "full")]
+    if let Some(code) = special_run(&argv).await {
+        return code;
     }
 
     // Normalize the CLI flag into EVO_OFFLINE so early-dispatch subcommands and
@@ -89,6 +59,11 @@ async fn run_inner() -> i32 {
     // ---- Parsed startup stages ----
     if let Some(code) = handle_parse_short_circuits(&parsed) {
         return code;
+    }
+    #[cfg(not(feature = "full"))]
+    if let Err(error) = crate::keelgate::fix(&mut parsed) {
+        eprintln!("error: {error}");
+        return EXIT_USAGE;
     }
     // The engine runs inside the Evo app, which starts it in one of these
     // modes; it has no command-line chat of its own.
@@ -104,16 +79,19 @@ async fn run_inner() -> i32 {
     }
     // A memory index run is not a chat: no session, no tools but its two
     // (memory_index.rs).
+    #[cfg(feature = "full")]
     if parsed.mode == crate::args::Mode::Index {
         return crate::memory_index::main(&parsed).await;
     }
     // A learning step is not a chat either: one tool-free model call
     // (learning/run.rs).
+    #[cfg(feature = "full")]
     if parsed.mode == crate::args::Mode::Learn {
         return crate::learning::run::main(&parsed).await;
     }
     // The plugin-AI engine is not a chat either: plugins' model calls only
     // (plugin_ai/, ADR 0023).
+    #[cfg(feature = "full")]
     if parsed.mode == crate::args::Mode::PluginAi {
         return crate::plugin_ai::main().await;
     }
@@ -156,7 +134,9 @@ async fn run_inner() -> i32 {
 
     // Code mode, before the session builds its tools
     // (docs/features/code-mode/spec.md, FR-1).
+    #[cfg(feature = "full")]
     crate::code_mode::set(parsed.code_mode);
+    #[cfg(feature = "full")]
     if let Some(style) = parsed
         .code_mode_style
         .as_deref()
@@ -164,6 +144,7 @@ async fn run_inner() -> i32 {
     {
         crate::code_mode::set_style(style);
     }
+    #[cfg(feature = "full")]
     if let Some(tokens) = parsed
         .code_inline_budget
         .as_deref()
@@ -189,6 +170,7 @@ async fn run_inner() -> i32 {
     // ---- Legacy-layout migration (flat ~/.evo → ~/.evo/agent/) ----
     // Best-effort; never blocks startup. Skipped when EVO_CODING_AGENT_DIR is
     // set (an explicit override is its own layout).
+    #[cfg(feature = "full")]
     let _ = crate::config::migrate_legacy_layout();
     crate::timings::time("config migrated", crate::timings::TimingNamespace::Main);
 
@@ -345,6 +327,7 @@ async fn run_inner() -> i32 {
         // chat's usage and cost history in evo.db.
         // An incognito chat's usage is counted without its id
         // (docs/features/memory-topics-and-chat-recall/spec.md, FR-23).
+        #[cfg(feature = "full")]
         if let Some(chat_id) = parsed.session_id.clone() {
             crate::usage_log::start((!parsed.incognito).then_some(chat_id));
         }
@@ -411,6 +394,9 @@ async fn run_inner() -> i32 {
                     crate::modes::RpcProviders {
                         catalog: reload_context.catalog.clone(),
                         reload: Some(&reload_context),
+                        #[cfg(not(feature = "full"))]
+                        checkpoints: None,
+                        #[cfg(feature = "full")]
                         checkpoints: Some(crate::checkpoints::Checkpoints::new(
                             crate::checkpoints::global().clone(),
                             reload_context.cwd.clone(),
@@ -441,6 +427,48 @@ async fn run_inner() -> i32 {
     drop(reload_context);
     drop(harness);
     exit_code
+}
+
+/// `--resource-capabilities` and `--resource-session-read`: runs that are no
+/// session.
+#[cfg(feature = "full")]
+async fn special_run(argv: &[String]) -> Option<i32> {
+    // Safe old-host negotiation: callers discover this flag through --help
+    // first. Never fall through to prompts, remote clients, resource commands,
+    // trust, migration, leases, credentials, providers or DLL startup.
+    if argv
+        .iter()
+        .any(|a| a == "--resource-capabilities" || a.starts_with("--resource-capabilities="))
+    {
+        if argv.len() != 1 || argv[0] != "--resource-capabilities" {
+            println!(
+                "{}",
+                serde_json::json!({"version":1,"success":false,"error":"--resource-capabilities must be used alone"})
+            );
+            return Some(EXIT_USAGE);
+        }
+        match serde_json::to_string(&crate::resource_selection::capabilities()) {
+            Ok(profile) if profile.len() < crate::resource_selection::MAX_CAPABILITIES_BYTES => {
+                println!("{profile}");
+                return Some(0);
+            }
+            _ => {
+                println!(
+                    "{}",
+                    serde_json::json!({"version":1,"success":false,"error":"capability profile exceeds bound"})
+                );
+                return Some(EXIT_RUNTIME);
+            }
+        }
+    }
+
+    if argv
+        .iter()
+        .any(|arg| arg == "--resource-session-read" || arg.starts_with("--resource-session-read="))
+    {
+        return Some(crate::saved_session_read::run(argv).await);
+    }
+    None
 }
 
 fn handle_parse_short_circuits(parsed: &Args) -> Option<i32> {

@@ -68,6 +68,10 @@ pub fn project_skill_dirs(cwd: &Path) -> Vec<PathBuf> {
 
 /// User Agent Skills folder (`~/.agents/skills`).
 pub fn global_skill_dirs() -> Vec<PathBuf> {
+    // The home folder can be the agent's own: only the config folder counts.
+    if cfg!(not(feature = "full")) {
+        return Vec::new();
+    }
     home()
         .map(|home| vec![home.join(".agents").join("skills")])
         .unwrap_or_default()

@@ -84,7 +84,14 @@ impl ServerHandler for Echo {
         };
         eprintln!("call {}", request.name);
         let text = match request.name.as_ref() {
-            "echo" => format!("echo: {}", arg("message")),
+            "echo" => {
+                // A slow tool, for tests of time limits.
+                let delay = std::env::var("ECHO_DELAY_SECS").ok();
+                if let Some(seconds) = delay.and_then(|delay| delay.parse().ok()) {
+                    tokio::time::sleep(std::time::Duration::from_secs(seconds)).await;
+                }
+                format!("echo: {}", arg("message"))
+            }
             "add_note" => {
                 let mut notes = self.notes.lock().unwrap();
                 notes.push(arg("text"));

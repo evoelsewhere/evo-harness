@@ -59,6 +59,9 @@ fn now() -> i64 {
 }
 
 fn db() -> Result<rusqlite::Connection, String> {
+    if cfg!(not(feature = "full")) {
+        return Err("this build has no application database".into());
+    }
     crate::app_db::open().map_err(|error| error.to_string())
 }
 
@@ -126,6 +129,9 @@ fn read_store(db: &rusqlite::Connection) -> rusqlite::Result<ProviderStore> {
 /// (logged) so the engine still starts and providers still resolve from
 /// keys and the environment.
 pub fn load_store() -> ProviderStore {
+    if cfg!(not(feature = "full")) {
+        return ProviderStore::default();
+    }
     match db().and_then(|db| read_store(&db).map_err(|error| error.to_string())) {
         Ok(store) => store,
         Err(error) => {
@@ -235,6 +241,11 @@ fn participates(provider: &CatalogProvider, saved: Option<&SavedProvider>) -> bo
 /// these before package manifests, so an installed package replaces a
 /// catalog entry with the same id.
 pub fn manifests() -> Vec<evo_extensions::ProviderManifest> {
+    // Only the providers of `models.json`: a key in the environment must not
+    // bring one in that goes around the gateway.
+    if cfg!(not(feature = "full")) {
+        return Vec::new();
+    }
     let store = load_store();
     let db = crate::models_dev::current();
     let values = crate::provider::CliValues;

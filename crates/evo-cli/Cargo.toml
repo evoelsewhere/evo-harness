@@ -10,9 +10,35 @@ homepage.workspace = true
 description = "`evo`: the command line client of the Evo engine"
 publish = false
 
+[features]
+default = ["full"]
+# `evo`, with the whole engine.
+full = [
+    "evo-engine/full",
+    "dep:crossterm",
+    "dep:evo-plugins",
+    "dep:evo-worktrees",
+    "dep:terminal_size",
+    "dep:unicode-width",
+]
+# `evo-keelgate`, the program keelgate runs, with the small engine. Only
+# without `full` (ADR 0033, docs/features/keelgate-build):
+# cargo build -p evo-cli --no-default-features --features keelgate --bin evo-keelgate
+keelgate = []
+
 [[bin]]
 name = "evo"
 path = "src/main.rs"
+required-features = ["full"]
+
+[[bin]]
+name = "evo-keelgate"
+path = "src/keelgate.rs"
+required-features = ["keelgate"]
+
+[[test]]
+name = "keelgate"
+required-features = ["keelgate"]
 
 [dependencies]
 agent-client-protocol = { version = "~5.10", features = ["stdio"] }
@@ -20,18 +46,18 @@ base64 = { workspace = true }
 evo-engine = { workspace = true }
 evo-harness = { workspace = true }
 evo-mcp = { path = "../evo-mcp" }
-evo-plugins = { workspace = true }
+evo-plugins = { workspace = true, optional = true }
 evo-store = { workspace = true }
 evo-tools = { workspace = true }
-evo-worktrees = { workspace = true }
+evo-worktrees = { workspace = true, optional = true }
 clap = { version = "4", features = ["derive"] }
-crossterm = "0.28"
+crossterm = { version = "0.28", optional = true }
 serde_json = { workspace = true }
-terminal_size = "0.4"
+terminal_size = { version = "0.4", optional = true }
 tempfile = { workspace = true }
 tokio = { workspace = true }
 tokio-util = { workspace = true }
-unicode-width = "0.2"
+unicode-width = { version = "0.2", optional = true }
 url = "2"
 
 [target.'cfg(windows)'.dependencies]

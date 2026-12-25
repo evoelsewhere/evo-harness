@@ -11,6 +11,26 @@ description = "Headless evo application engine: sessions, configuration, credent
 readme = "README.md"
 publish = false
 
+[features]
+default = ["full"]
+# Everything the desktop app and `evo` use. Without it the engine is the one
+# keelgate runs: a fixed set of tools and nothing else
+# (ADR 0033, docs/features/keelgate-build).
+full = [
+    "dep:chrono",
+    "dep:evo-hooks",
+    "dep:evo-lsp",
+    "dep:evo-office",
+    "dep:evo-plugins",
+    "dep:evo-web",
+    "dep:include_dir",
+    "dep:notify",
+    "dep:ring",
+    "dep:rquickjs",
+    "dep:zip",
+    "evo-extensions/native",
+]
+
 [dependencies]
 evo-protocol = { workspace = true }
 evo-ai = { workspace = true, features = ["providers"] }
@@ -18,12 +38,12 @@ evo-runtime = { workspace = true }
 evo-agent = { workspace = true }
 evo-tools = { workspace = true }
 evo-worktrees = { workspace = true }
-evo-hooks = { workspace = true }
-evo-web = { workspace = true }
-evo-lsp = { workspace = true }
-evo-office = { workspace = true }
-include_dir = "0.7"
-evo-plugins = { workspace = true }
+evo-hooks = { workspace = true, optional = true }
+evo-web = { workspace = true, optional = true }
+evo-lsp = { workspace = true, optional = true }
+evo-office = { workspace = true, optional = true }
+include_dir = { version = "0.7", optional = true }
+evo-plugins = { workspace = true, optional = true }
 evo-harness = { workspace = true }
 evo-plugin-sdk = { workspace = true, features = ["binary"] }
 evo-extensions = { workspace = true }
@@ -43,11 +63,11 @@ reqwest = { workspace = true }
 sha2 = "0.10"
 regex = { workspace = true }
 # Local dates for memory entries and the nightly tidy-up (learning-layers FR-4, FR-6).
-chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"], optional = true }
 percent-encoding = "2"
 # X25519 + AES-256-GCM for the Xiaomi MiMo sign-in (already in the tree via rustls).
-ring = "0.17"
-zip = { version = "9", default-features = false, features = ["deflate"] }
+ring = { version = "0.17", optional = true }
+zip = { version = "9", default-features = false, features = ["deflate"], optional = true }
 dirs = { workspace = true }
 rpassword = { workspace = true }
 tempfile = { workspace = true }
@@ -57,9 +77,9 @@ rusqlite = { workspace = true }
 evo-store = { workspace = true }
 # The code tool's interpreter: QuickJS with no std modules (ADR 0025,
 # docs/features/code-mode/plan.md).
-rquickjs = { version = "0.14", default-features = false, features = ["std"] }
+rquickjs = { version = "0.14", default-features = false, features = ["std"], optional = true }
 # The system's folder change reports for the Office watcher (fs_watch.rs):
 # ReadDirectoryChangesW, FSEvents, inotify. No polling.
-notify = "8.2.2"
+notify = { version = "8.2.2", optional = true }
 
 

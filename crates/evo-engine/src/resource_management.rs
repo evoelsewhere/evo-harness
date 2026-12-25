@@ -298,6 +298,11 @@ fn ensure_complete(root: &Path) -> Result<()> {
 /// that started earlier simply does not hold. A global folder that cannot be
 /// written has no lease to create either.
 pub(crate) fn host_leases(cwd: &Path) -> Result<Arc<Vec<Lease>>> {
+    // Nothing installs resources beside the keelgate build, its config folder
+    // is read-only, and a workspace must not be able to stop the start.
+    if cfg!(not(feature = "full")) {
+        return Ok(Arc::default());
+    }
     let project = Scope::Project.root(cwd)?;
     let global = Scope::Global.root(cwd)?;
     let mut leases = Vec::new();

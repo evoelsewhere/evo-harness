@@ -379,7 +379,7 @@ pub fn problem(server: &Value) -> Option<String> {
             let error = server["error"].as_str().or(status).unwrap_or("failed");
             Some(format!(
                 "connector {name} is not connected: {}",
-                text::short(&crate::mcp::without_keys(error), 300)
+                text::short(&text::without_keys(error), 300)
             ))
         }
     }

@@ -122,6 +122,12 @@ Report:
 
 /// The types every session has.
 pub fn builtin() -> Vec<AgentType> {
+    // Worktrees are not in the keelgate build.
+    const GENERAL: &str = if cfg!(feature = "full") {
+        "General-purpose agent for multi-step work that may change files: implementing a self-contained piece of a change, investigating and fixing, running commands. Use when the steps would clutter this conversation. When several run at once and write files, give each isolation \"worktree\"."
+    } else {
+        "General-purpose agent for multi-step work that may change files: implementing a self-contained piece of a change, investigating and fixing, running commands. Use when the steps would clutter this conversation. When several run at once, let each write files of its own."
+    };
     let read_only_tools = || {
         Some(vec![
             "read".to_string(),
@@ -147,7 +153,7 @@ pub fn builtin() -> Vec<AgentType> {
             max_turns: Some(80),
             ..builtin(
                 "general",
-                "General-purpose agent for multi-step work that may change files: implementing a self-contained piece of a change, investigating and fixing, running commands. Use when the steps would clutter this conversation. When several run at once and write files, give each isolation \"worktree\".",
+                GENERAL,
                 GENERAL_PROMPT,
             )
         },
@@ -180,10 +186,11 @@ pub fn builtin() -> Vec<AgentType> {
 
 /// The agent folders for `cwd` with where each comes from, in load order.
 pub fn sourced_dirs(cwd: &Path) -> Vec<(PathBuf, &'static str)> {
-    let trusted = crate::config::project_trust_decision(cwd)
-        .ok()
-        .flatten()
-        .unwrap_or(true);
+    let trusted = cfg!(feature = "full")
+        && crate::config::project_trust_decision(cwd)
+            .ok()
+            .flatten()
+            .unwrap_or(true);
     let project: Vec<_> = crate::settings::load_project_settings_with_paths(cwd)
         .into_iter()
         .map(|(_, settings)| settings)
@@ -210,7 +217,11 @@ fn folders(
             .map(|paths| crate::settings::resolve_configured_paths(base, paths))
             .unwrap_or_default()
     };
-    let mut dirs = vec![(cwd.join(".evo").join("agents"), "project")];
+    let mut dirs = Vec::new();
+    // The keelgate build takes nothing from the workspace.
+    if cfg!(feature = "full") {
+        dirs.push((cwd.join(".evo").join("agents"), "project"));
+    }
     if trusted {
         for settings in project {
             dirs.extend(

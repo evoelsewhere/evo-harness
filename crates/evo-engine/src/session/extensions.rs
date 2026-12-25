@@ -28,6 +28,9 @@ pub(super) fn build_models_with_extensions(
 /// Resolve project resource loading without prompting. Explicit CLI overrides
 /// win, then a stored decision; projects with no decision load by default.
 pub(crate) fn resolve_project_trust(args: &Args, cwd: &Path) -> bool {
+    if cfg!(not(feature = "full")) {
+        return false;
+    }
     if let Some(override_value) = args.trust_override {
         return override_value;
     }
@@ -177,7 +180,7 @@ pub(crate) fn build_tools(
             if let Some(default_tools) = &settings.default_tools {
                 // Code mode is its own switch (docs/features/code-mode/spec.md, FR-1).
                 all.retain(|(name, _)| {
-                    *name == crate::tools::code::NAME || default_tools.iter().any(|t| t == name)
+                    *name == "run_code" || default_tools.iter().any(|t| t == name)
                 });
             }
         }

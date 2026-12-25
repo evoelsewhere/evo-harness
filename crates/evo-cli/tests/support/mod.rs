@@ -11,6 +11,12 @@ use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
 
+/// The program under test: `evo`, or `evo-keelgate` in the build that has it.
+#[cfg(feature = "full")]
+pub const PROGRAM: &str = env!("CARGO_BIN_EXE_evo");
+#[cfg(not(feature = "full"))]
+pub const PROGRAM: &str = env!("CARGO_BIN_EXE_evo-keelgate");
+
 pub struct World {
     pub dir: tempfile::TempDir,
     requests: Arc<Mutex<Vec<Value>>>,
@@ -202,9 +208,7 @@ fn answer(mut stream: TcpStream, requests: &Mutex<Vec<Value>>) {
 /// The example server of `evo-mcp`.
 pub fn echo_server() -> String {
     let name = format!("echo_server{}", std::env::consts::EXE_SUFFIX);
-    let path = PathBuf::from(env!("CARGO_BIN_EXE_evo"))
-        .with_file_name("examples")
-        .join(name);
+    let path = PathBuf::from(PROGRAM).with_file_name("examples").join(name);
     let build = "run `cargo build -p evo-mcp --example echo_server` first";
     assert!(path.exists(), "{build}");
     path.to_str().unwrap().to_string()
@@ -293,7 +297,7 @@ impl World {
     }
 
     pub fn evo(&self, args: &[&str]) -> Command {
-        let mut command = self.command(Path::new(env!("CARGO_BIN_EXE_evo")));
+        let mut command = self.command(Path::new(PROGRAM));
         command.args(args);
         command
     }

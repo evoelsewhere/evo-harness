@@ -339,7 +339,11 @@ fn hello() -> InitializeResponse {
                         .close(SessionCloseCapabilities::new()),
                 ),
         )
-        .auth_methods(vec![AuthMethod::Terminal(login)])
+        .auth_methods(match cfg!(feature = "full") {
+            true => vec![AuthMethod::Terminal(login)],
+            // The keelgate build has no sign-ins.
+            false => Vec::new(),
+        })
         .agent_info(Implementation::new("evo", VERSION).title("Evo".to_string()))
         .meta(Meta::from_iter([(
             "steering".to_string(),

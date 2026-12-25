@@ -61,6 +61,12 @@
 //! 10 already-emitted `AgentEvent` variants fold into the matching tags now,
 //! and the remaining tags light up as B3/B4/B5 add the emission points.
 
+// Without `native` nothing calls what a loaded plugin needs.
+#![cfg_attr(
+    not(feature = "native"),
+    allow(dead_code, unreachable_code, unused_imports, unused_variables)
+)]
+
 use std::ffi::c_void;
 use std::sync::{Arc, Mutex};
 

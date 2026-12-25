@@ -759,10 +759,16 @@ const MODES: [(Approval, &str, &str); 3] = [
     (Approval::Auto, "Auto", "Asks nothing"),
 ];
 
+/// The modes to choose from. The keelgate build asks nothing, so it has one.
+fn offered() -> impl Iterator<Item = &'static (Approval, &'static str, &'static str)> {
+    MODES
+        .iter()
+        .filter(|(mode, ..)| cfg!(feature = "full") || *mode == Approval::Auto)
+}
+
 /// The modes, for clients that do not know the options yet.
 pub fn modes(current: Approval) -> SessionModeState {
-    let modes = MODES
-        .iter()
+    let modes = offered()
         .map(|(mode, name, about)| {
             SessionMode::new(mode.as_str(), *name).description(about.to_string())
         })
@@ -780,8 +786,7 @@ pub async fn options(engine: &mut Engine) -> Result<Vec<SessionConfigOption>, St
         .request(json!({ "type": "get_available_thinking_levels" }))
         .await?;
     let word = |value: &Value| text::clean(value.as_str().unwrap_or_default());
-    let modes = MODES
-        .iter()
+    let modes = offered()
         .map(|(mode, name, about)| {
             SessionConfigSelectOption::new(mode.as_str(), *name).description(about.to_string())
         })
