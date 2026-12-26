@@ -334,7 +334,7 @@ verbatim.
 | --- | --- |
 | Syntax error | Compiled before anything runs. The error and its line come back, with `toolsUsed: []`. |
 | Throw halfway | The error and its line, with the list of finished calls. Their effects stay. |
-| Time, memory or call limit | The interrupt or memory limit stops the program. The error names the limit (FR-13). |
+| Time, memory or call limit | The interrupt or memory limit stops the program, or the end of its process does. The error names the limit (FR-13). |
 | Stop turn | The cancellation token interrupts QuickJS and cancels children (FR-14). |
 | Excluded tool | The bridge refuses it before `start`: "<name> cannot be called from code" (FR-12). |
 | Engine exit mid-run | The tool result is lost like any in-flight call. The UI shows the row as interrupted from the journal. |
@@ -345,7 +345,12 @@ verbatim.
 - The program's input is model output, which can be shaped by untrusted
   tool output. It is never trusted.
 - The interpreter has no std, no modules, no `eval` of host strings, and no
-  host functions except the bridge (ADR 0025).
+  host functions except the bridge (ADR 0025). It runs in a process of its own,
+  which has no keys and which the engine can always end (ADR 0034).
+- A program gets a file with a command's whole output only when the engine made that
+  file (`evo_tools::full_output`).
+- What a hook hid is nowhere in what a program gets. What a hook says goes to the
+  agent with the program's result, not into the program's data.
 - Every effect is a tool call through the whole chain: guards, hooks,
   plugin handlers, the approval gate (with real arguments), checkpoints,
   the sandbox for shell commands, and connector permissions in the shell.
@@ -408,7 +413,7 @@ UI: **Settings → Experimental → Code mode**.
     - The exit status comes from the status line `bash` / `powershell`
       write (`Command exited with code N`, `PowerShell exited with code N`).
     - The whole output comes from `full_output_path`, or from the path in
-      the tool's `Full output:` notice.
+      the tool's `Full output:` notice when the engine made that file.
     - Connector values come from `details.externalToolResult`, which the
       engine already kept for every app tool.
     - A non-zero exit and a connector `isError` resolve (`reply.resolves`);

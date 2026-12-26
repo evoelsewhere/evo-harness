@@ -7,8 +7,16 @@
 
 use std::process::ExitCode;
 
+fn main() -> ExitCode {
+    // The interpreter of a program that the agent wrote is this program too, and
+    // has none of the rest.
+    if let Some(code) = evo_engine::run_as_interpreter() {
+        return ExitCode::from(code as u8);
+    }
+    ExitCode::from(run() as u8)
+}
+
 #[tokio::main(flavor = "multi_thread")]
-async fn main() -> ExitCode {
-    let code = evo_engine::host::run().await;
-    ExitCode::from(code as u8)
+async fn run() -> i32 {
+    evo_engine::host::run().await
 }

@@ -495,5 +495,7 @@ n/a — none open. The classifier question was answered on 2026-12-01
   SC-1 is to be measured again with sets B and C (tasks.md T69).
 - 2026-12-26 — The [keelgate build](../keelgate-build/spec.md) (FR-15 to FR-18
   there) has code mode too: always on, in the style `on`, with limits of its own,
-  without FR-31 to FR-33, and with the interpreter in a process of its own. The app
-  and `evo` are as before.
+  and without FR-31 to FR-33.
+- 2026-12-26 — FR-10, FR-13, FR-27: the interpreter runs in a process of its own, so a
+  stop or the time limit ends every program. A program gets the whole output of its own
+  commands only, nothing of what a hook hid, and no words of a hook in its data.

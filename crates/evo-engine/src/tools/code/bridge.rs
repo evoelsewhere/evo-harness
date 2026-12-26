@@ -263,9 +263,7 @@ async fn dispatch(
     match done {
         Ok(done) => {
             let (mut reply, mut images) = shape(&done);
-            if cfg!(not(feature = "full")) {
-                own_text(name, &mut reply, &done["result"]);
-            }
+            own_text(name, &mut reply, &done["result"]);
             structure(
                 name,
                 &mut reply,
@@ -278,27 +276,36 @@ async fn dispatch(
     }
 }
 
-/// In the keelgate build a call's text is what the tool itself answered, its
-/// first block: `write(path, await read(path))` must not save what a hook or the
-/// repository's instructions add behind it. That goes to `notes`. And when a hook
-/// replaced the answer, the first one is nowhere in what the program gets.
+/// A call's text is what the tool answered: `write(path, await read(path))` must
+/// not save what a hook says about the call. That goes to `notes`. And when a
+/// hook replaced the answer, the first one is nowhere in what the program gets.
+///
+/// In the keelgate build the repository's instructions come behind a tool's first
+/// block, and go to `notes` too. In the app a plugin's tool may answer with many.
 fn own_text(name: &str, reply: &mut Value, result: &Value) {
     let hooks = &result["details"]["hooks"];
     if hooks["replacedOutput"] == true {
         reply["details"] = Value::Null;
     }
-    // A tool of the client's answers with as many blocks as it likes.
-    if name.starts_with("mcp") {
-        reply["notes"] = hooks["notes"].clone();
-        return;
-    }
     let blocks = result["content"].as_array().into_iter().flatten();
-    let mut texts = blocks.filter_map(|block| block["text"].as_str());
-    let own = texts.next().unwrap_or_default().to_owned();
-    let notes: Vec<&str> = texts.collect();
+    let mut texts: Vec<&str> = blocks.filter_map(|block| block["text"].as_str()).collect();
+    let said = hooks["notes"].as_array().into_iter().flatten();
+    let said = said
+        .filter_map(Value::as_str)
+        .collect::<Vec<_>>()
+        .join("\n");
+    let mut notes = Vec::new();
+    // `hooks.rs` adds them as the last block.
+    if !said.is_empty() && texts.last() == Some(&said.as_str()) {
+        notes.extend(texts.pop());
+    }
+    // A tool of the client's answers with as many blocks as it likes.
+    if cfg!(not(feature = "full")) && !name.starts_with("mcp") && texts.len() > 1 {
+        notes.splice(0..0, texts.drain(1..));
+    }
     if !notes.is_empty() {
         reply["notes"] = json!(notes);
-        reply["text"] = json!(own);
+        reply["text"] = json!(texts.join("\n"));
     }
 }
 
@@ -336,7 +343,9 @@ pub(crate) fn structure(
                 images.clear();
             }
         }
-        crate::tools::models::LIST | crate::tools::models::GENERATE if ok => {
+        crate::tools::models::LIST | crate::tools::models::GENERATE
+            if ok && !reply["details"].is_null() =>
+        {
             reply["value"] = reply["details"].clone();
             reply["resolves"] = json!(true);
         }
@@ -352,7 +361,7 @@ pub(crate) fn structure(
                 }
                 reply["value"] = value;
                 reply["resolves"] = json!(true);
-            } else if cfg!(not(feature = "full")) && ok {
+            } else if ok && (cfg!(not(feature = "full")) || reply["details"].is_null()) {
                 reply["value"] = json!({
                     "content": [{ "type": "text", "text": text }], "isError": false,
                 });
@@ -388,14 +397,17 @@ fn shell_value(text: &str, ok: bool, details: &Value, wall: f64) -> Option<Value
     };
     let mut path = details["full_output_path"].as_str().map(str::to_owned);
     if let Some(found) = notice.captures(&output) {
-        if path.is_none() {
-            path = found
-                .get(1)
-                .map(|m| m.as_str().trim().to_owned())
-                .filter(|p| !p.is_empty() && p != "?");
+        let named = found.get(1).map(|m| m.as_str().trim());
+        let named = named.filter(|p| !p.is_empty() && *p != "?");
+        // A command can print such a line too. Then it is its output.
+        let own = named.is_none_or(|p| {
+            path.as_deref() == Some(p) || evo_tools::full_output::is_one(p.as_ref())
+        });
+        if own {
+            path = path.or(named.map(str::to_owned));
+            let at = found.get(0).map_or(output.len(), |m| m.start());
+            output.truncate(at);
         }
-        let at = found.get(0).map_or(output.len(), |m| m.start());
-        output.truncate(at);
     }
     if output == "(no output)" {
         output.clear();
@@ -414,19 +426,10 @@ fn shell_value(text: &str, ok: bool, details: &Value, wall: f64) -> Option<Value
             value["truncated"] = json!(true);
             return Some(value);
         }
-        match std::fs::read(&path) {
-            Ok(bytes) if bytes.len() <= SHELL_OUTPUT_BYTES => {
-                value["output"] = json!(String::from_utf8_lossy(&bytes));
-            }
-            Ok(bytes) => {
-                let half = SHELL_OUTPUT_BYTES / 2;
-                value["output"] = json!(format!(
-                    "{}\n\n…{} bytes omitted…\n\n{}",
-                    String::from_utf8_lossy(&bytes[..half]),
-                    bytes.len() - SHELL_OUTPUT_BYTES,
-                    String::from_utf8_lossy(&bytes[bytes.len() - half..])
-                ));
-                value["truncated"] = json!(true);
+        match evo_tools::full_output::read(path.as_ref(), SHELL_OUTPUT_BYTES) {
+            Ok((whole, cut)) => {
+                value["output"] = json!(whole);
+                value["truncated"] = json!(cut);
             }
             Err(error) => {
                 // What the tool showed is the tail; say why the rest is missing.

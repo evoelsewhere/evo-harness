@@ -7,14 +7,13 @@
 //! so it is checked like a direct call (FR-10). The API it sees is
 //! `prelude.js` (FR-5, FR-6).
 //!
-//! In the keelgate build the interpreter is in a process of its own
-//! ([`process`]), the limits are tighter, and a program has neither `models`
+//! The interpreter is in a process of its own ([`process`]). In the keelgate
+//! build the limits are tighter, and a program has neither `models`
 //! nor `store` (docs/features/keelgate-build/spec.md, FR-15 – FR-18).
 
 pub mod bridge;
 pub mod declarations;
 pub mod output;
-#[cfg(not(feature = "full"))]
 pub mod process;
 pub mod runtime;
 pub mod source;
@@ -264,12 +263,8 @@ async fn run_program(program: &Arc<ToolProgram>, code: String, limits: runtime::
     let paused: Arc<dyn Fn() -> Duration + Send + Sync> =
         Arc::new(move || weak.upgrade().map(|p| p.paused()).unwrap_or_default());
     let worker_limits = limits.clone();
-    #[cfg(not(feature = "full"))]
-    use process::run as interpret;
-    #[cfg(feature = "full")]
-    use runtime::run as interpret;
     let outcome = tokio::task::spawn_blocking(move || {
-        interpret(runtime::Program {
+        process::run(runtime::Program {
             code: &code,
             prelude: &prelude,
             limits: worker_limits,

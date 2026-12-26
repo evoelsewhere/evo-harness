@@ -420,6 +420,7 @@ async fn init_full_output_file(
         .create_temp_file("bash-", ".log", cancel)
         .await
         .map_err(|e| ExecutionError::new(ExecutionErrorCode::Unknown, e.to_string()))?;
+    crate::full_output::remember(&path);
     env.append_file(
         &path.to_string_lossy(),
         FileContent::Text(initial.to_string()),
