@@ -544,9 +544,9 @@ Details: [app database spec](../features/app-database/spec.md).
   app tool may be exposed to code only: it is then not declared to the
   model, and a direct call to it is refused
   ([ADR 0025](decisions/0025-model-written-code-runs-in-an-embedded-interpreter.md),
-  [code mode](../features/code-mode/spec.md)). In the keelgate build the
-  interpreter is a process of its own, without environment, files, sockets or
-  processes, which the engine can end
+  [code mode](../features/code-mode/spec.md)). The interpreter is a process
+  of its own, without environment, files, sockets or processes, which the engine can
+  end
   ([ADR 0034](decisions/0034-the-keelgate-build-runs-programs-in-a-process-of-their-own.md)).
 - **The person's own browser.** Evo Webbridge acts only in tabs of a chat's
   tab group; per-site permissions (Ask, Allow, Block) sit inside the approval

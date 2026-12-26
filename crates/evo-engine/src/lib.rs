@@ -124,3 +124,10 @@ pub const VERSION: &str = evo_plugin_sdk::HOST_VERSION;
 /// contract owns the identity, so extensions can label their output without
 /// hardcoding a brand.
 pub const APP_NAME: &str = evo_plugin_sdk::HOST_NAME;
+
+/// For the `main` of a program that starts the engine, before it does anything
+/// else: the exit code when this process is the interpreter of a `run_code`
+/// program (`tools/code/process.rs`).
+pub fn run_as_interpreter() -> Option<i32> {
+    tools::code::process::offer()
+}

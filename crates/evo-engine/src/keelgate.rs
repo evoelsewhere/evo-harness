@@ -17,13 +17,6 @@ use evo_tools::{
 use crate::args::{Args, Mode};
 use crate::tools::{agent, bash_options, interaction, skill};
 
-/// Whether this process is the interpreter of a `run_code` program: then its
-/// exit code, after that program. `main` asks before it does anything else.
-pub fn run_as_interpreter() -> Option<i32> {
-    use crate::tools::code::process;
-    process::is_half().then(process::serve)
-}
-
 /// The start options with what is fixed; an error when they ask for a mode
 /// this build does not have.
 pub fn fix(args: &mut Args) -> Result<(), String> {

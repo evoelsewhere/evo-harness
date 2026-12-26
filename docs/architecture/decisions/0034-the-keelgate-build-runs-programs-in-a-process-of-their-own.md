@@ -1,4 +1,4 @@
-# 0034. The keelgate build runs `run_code` programs in a process of their own
+# 0034. `run_code` programs run in a process of their own
 
 | | |
 | --- | --- |
@@ -25,20 +25,26 @@ interrupt handler to end a program. The product owner of keelgate wants code mod
 
 ## Decision
 
-In the keelgate build each program runs in **a process of its own**: `evo-keelgate`
-started again with an empty environment. `tools/code/process.rs` has both ends.
+Each program runs in **a process of its own**: the program that has the engine
+(`evo-keelgate`, `evo` or `evo-engine`) started again with an empty environment.
+`tools/code/process.rs` has both ends. Its `main` offers that before all else.
 
 - It speaks JSON lines with the engine over its standard input and output. It has no
   other way to the engine, and the engine takes nothing it says for true: each call
   goes through the tool program capability as in 0025, and sizes are limited on the
   engine's side too.
 - Before it runs the program it lowers its own limits for good: no new file
-  descriptor, no new process, no file, 35 seconds of processor time, 512 MiB. On Linux
+  descriptor, no new process, no file, 512 MiB (1 GiB in the app), and in the
+  keelgate build 35 seconds of processor time. On Linux
   a seccomp filter then allows memory, time and the pipes, and no other system call.
   If any of this fails, the program does not run.
-- The engine kills it when the turn is stopped or its time is up.
-- The app and `evo` stay with 0025. The interpreter is the same code, and so are the
-  prelude and the bridge.
+- The engine kills it when the turn is stopped or its time is up. It has a moment to
+  say what the program printed until then.
+- The engine tells it how long the program's clock stood still, because a person was
+  asked.
+- On Windows the process has none of these limits, only its end.
+- In `evo` and the app the interpreter runs on a thread, as in 0025, when the process
+  does not start. In the keelgate build the program does not run then.
 
 ## Consequences
 
@@ -49,14 +55,14 @@ started again with an empty environment. `tools/code/process.rs` has both ends.
   a decision, not a fix.
 - keelgate lets a run execute only a few programs. `evo-keelgate` is one of them
   already, because it starts itself as its engine.
-- Two ways to run the same interpreter have to work. The tests of this build cover the
-  process, those of the engine the thread.
+- Two ways to run the same interpreter have to work. The tests of `evo` and
+  `evo-keelgate` cover the process, those of the engine the thread.
 
 ## Alternatives considered
 
 | Option | Why not |
 | --- | --- |
-| As in the app, on a thread | a program can hold a processor for ever and block the stop of a turn |
+| On a thread of the engine | a program can hold a processor for ever and block the stop of a turn |
 | Give up on a thread that does not end | it goes on computing beside other people's runs |
 | Change the loops in QuickJS | a fork to maintain, and the next such loop is found by an attacker |
 | Run the program in the agent's sandbox | the sandbox may not be there yet, needs the interpreter in every image, and its calls would need a way back that the sandbox's other programs could use |

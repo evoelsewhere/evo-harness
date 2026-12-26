@@ -1107,6 +1107,7 @@ async fn shell_calls_resolve_to_an_object() {
         format!("{}{}", "A".repeat(1_500_000), "B".repeat(1_500_000)),
     )
     .unwrap();
+    evo_tools::full_output::remember(&full);
     for shell in ["bash", "powershell"] {
         let result = run_with(
             &format!(

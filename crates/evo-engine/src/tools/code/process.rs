@@ -1,17 +1,19 @@
-//! The interpreter in a process of its own, for the keelgate build
-//! (docs/features/keelgate-build/spec.md, FR-16, FR-17; ADR 0034).
+//! The interpreter in a process of its own (docs/features/code-mode/spec.md,
+//! docs/features/keelgate-build/spec.md, FR-16, FR-17; ADR 0034).
 //!
-//! There the engine runs next to the agents of other people and outside the
-//! agent's sandbox. So the C code that runs what a model wrote is not in the
-//! process that has the keys, and a program can always be ended: some loops
-//! inside QuickJS never ask its interrupt handler, and only the end of the
-//! process stops them.
+//! The C code that runs what a model wrote is not in the process that has the
+//! keys, and a program can always be ended: some loops inside QuickJS never ask
+//! its interrupt handler, and only the end of the process stops them.
+//!
+//! The programs that start the engine offer this with [`offer`]. Without that,
+//! as in this crate's tests, `evo` has the interpreter on a thread.
 //!
 //! [`run`] is [`runtime::run`] with the same arguments. It starts this program
 //! again with an empty environment, which goes straight to [`serve`]: no engine,
 //! no async runtime. The two speak JSON lines over the process's own pipes:
 //!
-//! - to it: a [`Start`], then a [`Reply`] for each call;
+//! - to it: a [`Start`], then a [`Said::Reply`] for each call, how long the
+//!   program's clock stood still, and that it is to stop;
 //! - from it: a [`Told::Call`] for each tool call, then [`Told::Done`].
 //!
 //! The process gives up what it does not need before it runs the program
@@ -22,6 +24,7 @@
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::process::{Child, Command, Stdio};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{mpsc, Arc, Barrier, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -33,15 +36,23 @@ use super::runtime::{self, Call, Limit, Limits, Outcome, Program, ProgramError, 
 /// Set in the environment of the interpreter's process, and nothing else is.
 const HALF_ENV: &str = "EVO_CODE_HALF";
 /// The longest line taken from the process: a program's whole output.
-const MAX_LINE: u64 = 64 * 1024 * 1024;
+const MAX_LINE: u64 = if cfg!(feature = "full") { 192 } else { 64 } * 1024 * 1024;
 /// What the process may use in all: the interpreter's memory is limited apart.
-const MAX_MEMORY: u64 = 512 * 1024 * 1024;
+#[cfg(target_os = "linux")]
+const MAX_MEMORY: u64 = if cfg!(feature = "full") { 1024 } else { 512 } * 1024 * 1024;
 /// How much longer a call is as JSON than its arguments, at the worst.
 const JSON_GROWTH: usize = 8;
 /// How often a wait looks for a stop.
 const TICK: Duration = Duration::from_millis(20);
 /// How much later than the interpreter this side ends a program.
 const GRACE: Duration = Duration::from_secs(2);
+/// How long it may take to say what the program did until a stop.
+const LAST_WORDS: Duration = Duration::from_millis(300);
+/// How often it is told that its clock stands still.
+const PAUSE_NEWS: Duration = Duration::from_millis(200);
+
+/// Whether this program becomes the interpreter when it is started again.
+static OFFERED: AtomicBool = AtomicBool::new(false);
 
 #[derive(Serialize, Deserialize)]
 struct Start {
@@ -51,9 +62,15 @@ struct Start {
 }
 
 #[derive(Serialize, Deserialize)]
-struct Reply {
-    id: u64,
-    reply: runtime::Reply,
+#[serde(rename_all = "camelCase")]
+enum Said {
+    Reply {
+        id: u64,
+        reply: runtime::Reply,
+    },
+    /// Milliseconds that do not count, in all: a person was asked meanwhile.
+    Paused(u64),
+    Stop,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -90,8 +107,19 @@ fn stopped_by(limit: Limit, limits: &Limits) -> Outcome {
 
 /// Run `program` to completion in a new process. Blocking.
 pub fn run(program: Program<'_>) -> Outcome {
+    #[cfg(feature = "full")]
+    if !OFFERED.load(Ordering::Relaxed) {
+        return runtime::run(program);
+    }
     let mut half = match start() {
         Ok(child) => Half(child),
+        // Better here than not at all. In the keelgate build it is the other way.
+        #[cfg(feature = "full")]
+        Err(error) => {
+            tracing::warn!("the interpreter's process did not start: {error}");
+            return runtime::run(program);
+        }
+        #[cfg(not(feature = "full"))]
         Err(error) => return failed(format!("Could not start the interpreter: {error}"), None),
     };
     let (Some(mut input), Some(output)) = (half.0.stdin.take(), half.0.stdout.take()) else {
@@ -103,21 +131,29 @@ pub fn run(program: Program<'_>) -> Outcome {
         prelude: program.prelude.to_owned(),
         limits: program.limits.clone(),
     };
-    // The replies go to the process from a thread of their own: a write waits
+    // What goes to the process is written by a thread of its own: a write waits
     // for as long as the process does not read.
-    let (reply_tx, reply_rx) = mpsc::channel::<(u64, runtime::Reply)>();
-    let waiting = Waiting::default();
-    let answered = waiting.clone();
+    let (said_tx, said_rx) = mpsc::channel::<Said>();
     std::thread::spawn(move || {
         if write_line(&mut input, &start).is_err() {
             return;
         }
+        for said in said_rx {
+            if write_line(&mut input, &said).is_err() {
+                return;
+            }
+        }
+    });
+    let (reply_tx, reply_rx) = mpsc::channel::<(u64, runtime::Reply)>();
+    let waiting = Waiting::default();
+    let (answered, answers) = (waiting.clone(), said_tx.clone());
+    std::thread::spawn(move || {
         for (id, reply) in reply_rx {
             answered
                 .lock()
                 .unwrap_or_else(|e| e.into_inner())
                 .remove(&id);
-            if write_line(&mut input, &Reply { id, reply }).is_err() {
+            if answers.send(Said::Reply { id, reply }).is_err() {
                 return;
             }
         }
@@ -130,6 +166,8 @@ pub fn run(program: Program<'_>) -> Outcome {
             let _ = done_tx.send(listen(output, &calls, &reply_tx, &waiting, &limits));
         });
     }
+    let mut told = (Duration::ZERO, Instant::now());
+    let mut stopping: Option<Instant> = None;
     loop {
         match done_rx.recv_timeout(TICK) {
             Ok(Some(outcome)) => return outcome,
@@ -140,9 +178,21 @@ pub fn run(program: Program<'_>) -> Outcome {
             Err(mpsc::RecvTimeoutError::Timeout) => {}
         }
         if program.cancel.is_cancelled() {
-            return stopped_by(Limit::Cancelled, &program.limits);
+            // What it printed until now is worth a moment, not a wait.
+            let since = *stopping.get_or_insert_with(|| {
+                let _ = said_tx.send(Said::Stop);
+                Instant::now()
+            });
+            if since.elapsed() > LAST_WORDS {
+                return stopped_by(Limit::Cancelled, &program.limits);
+            }
         }
-        let ran = started.elapsed().saturating_sub((program.paused)());
+        let paused = (program.paused)();
+        if paused != told.0 && told.1.elapsed() >= PAUSE_NEWS {
+            let _ = said_tx.send(Said::Paused(paused.as_millis() as u64));
+            told = (paused, Instant::now());
+        }
+        let ran = started.elapsed().saturating_sub(paused);
         if ran > program.limits.time + GRACE {
             return stopped_by(Limit::Time, &program.limits);
         }
@@ -159,14 +209,27 @@ fn start() -> std::io::Result<Child> {
             EXE.get_or_init(|| exe)
         }
     };
-    Command::new(exe)
+    let mut command = Command::new(exe);
+    command
         .env_clear()
         .env(HALF_ENV, "1")
-        .current_dir("/")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()
+        .stderr(Stdio::null());
+    #[cfg(unix)]
+    command.current_dir("/");
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        // No window, and what Windows itself needs to start a program.
+        command.creation_flags(0x0800_0000);
+        for name in ["SystemRoot", "windir"] {
+            if let Some(value) = std::env::var_os(name) {
+                command.env(name, value);
+            }
+        }
+    }
+    command.spawn()
 }
 
 /// The sizes of the calls without a reply, by their ids.
@@ -251,13 +314,19 @@ fn read_line<T: serde::de::DeserializeOwned>(from: &mut impl BufRead) -> Option<
 
 // ── the process ──────────────────────────────────────────────────────────────
 
-/// Whether this process is to be the interpreter; `main` asks before all else.
-pub fn is_half() -> bool {
-    std::env::var_os(HALF_ENV).is_some()
+/// For `main`, before all else: the exit code when this process was started to
+/// be the interpreter, after its program. Otherwise it will be started again
+/// for each program.
+pub fn offer() -> Option<i32> {
+    if std::env::var_os(HALF_ENV).is_some() {
+        return Some(serve());
+    }
+    OFFERED.store(true, Ordering::Relaxed);
+    None
 }
 
 /// Be the interpreter for one program; its exit code.
-pub fn serve() -> i32 {
+fn serve() -> i32 {
     let mut input = BufReader::new(std::io::stdin());
     let Some((start, _)) = read_line::<Start>(&mut input) else {
         return 1;
@@ -285,12 +354,20 @@ pub fn serve() -> i32 {
             }
         })
     };
-    let reader = started.clone();
+    let cancel = tokio_util::sync::CancellationToken::new();
+    let paused = Arc::new(AtomicU64::new(0));
+    let (reader, stop, pause) = (started.clone(), cancel.clone(), paused.clone());
     std::thread::spawn(move || {
         reader.wait();
-        while let Some((Reply { id, reply }, _)) = read_line::<Reply>(&mut input) {
-            if let Some(replies) = replies.get() {
-                let _ = replies.send((id, reply));
+        while let Some((said, _)) = read_line::<Said>(&mut input) {
+            match said {
+                Said::Reply { id, reply } => {
+                    if let Some(replies) = replies.get() {
+                        let _ = replies.send((id, reply));
+                    }
+                }
+                Said::Paused(millis) => pause.store(millis, Ordering::Relaxed),
+                Said::Stop => stop.cancel(),
             }
         }
         // The engine is gone, or it is done with this program.
@@ -311,8 +388,8 @@ pub fn serve() -> i32 {
         code: &start.code,
         prelude: &start.prelude,
         limits: start.limits,
-        cancel: Default::default(),
-        paused: Arc::new(|| Duration::ZERO),
+        cancel,
+        paused: Arc::new(move || Duration::from_millis(paused.load(Ordering::Relaxed))),
         calls: calls_tx,
     });
     // All calls are out before the end is told.
@@ -447,7 +524,11 @@ fn allow_only_what_it_needs() -> std::io::Result<()> {
     }
 }
 
+/// Windows has none of these limits for a process that runs already.
 #[cfg(not(unix))]
 fn give_up(_: &Limits) -> Result<(), String> {
-    Err("this build runs programs only on Unix".into())
+    match cfg!(feature = "full") {
+        true => Ok(()),
+        false => Err("this build runs programs only on Unix".into()),
+    }
 }
