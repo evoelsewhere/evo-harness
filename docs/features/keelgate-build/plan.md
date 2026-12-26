@@ -204,6 +204,11 @@ See [ADR 0033](../../architecture/decisions/0033-the-keelgate-build-is-the-engin
   hook notes inside the text that `read` gives a program are there too. They are
   weaker there, since the person's commands can do as much, but they should be looked
   at for the app.
-- Each call of a program is written to the session with its input and its result, and
-  checking the place of an entry takes longer the longer the session is.
+- Each call of a program is written to the session with its input and its result. The
+  check of where such an entry belongs went back to the start of the session, so
+  calls took longer and longer (45 ms each after 500). It stops at the last entry of
+  the program's calls now (`evo-harness`, `tool_program_journal.rs`), for `evo` too.
+- The interpreter's process waits until its threads run before the system call filter
+  comes: a thread needs more of the kernel to start than it may have later, and glibc
+  ends the process when it does not get that.
 - Measurements: [tasks.md](tasks.md#3-measurements).

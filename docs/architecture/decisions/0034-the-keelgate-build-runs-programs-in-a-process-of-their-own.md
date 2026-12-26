@@ -15,8 +15,7 @@ interrupt handler to end a program. The product owner of keelgate wants code mod
 `evo-keelgate`.
 
 - There the engine runs in a container that it shares with the runs of other people,
-  outside the agent's sandbox. Its environment and its config folder have the keys of
-  the run.
+  outside the agent's sandbox. Its environment has the token that speaks for the run.
 - Some loops inside QuickJS 0.14 never ask the interrupt handler:
   `Array.prototype.reverse.call({ length: 2 ** 53 - 1 })`, or `join` on such an
   object. The thread then uses a processor until the engine ends, and a stop of the
