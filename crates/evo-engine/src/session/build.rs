@@ -551,7 +551,8 @@ pub async fn build_prepared(
     // Install a BroadcastEmitter so the caller (the interactive TUI) can drain
     // AgentEvents live as a run unfolds. The corresponding broadcast::Receiver
     // is returned alongside the harness; non-interactive modes simply drop it.
-    let (broadcast, event_rx) = evo_agent::events::BroadcastEmitter::new(256);
+    let (events, event_rx) = tokio::sync::broadcast::channel(256);
+    let broadcast = evo_agent::events::BroadcastEmitter::from_sender(events.clone());
     // Every finished response of the chat's own agent goes to the usage
     // history on its way out (a no-op unless the host started recording).
     // Files the chat's own `edit` / `write` changed owe no prompt update note
@@ -560,6 +561,13 @@ pub async fn build_prepared(
         Arc::new(crate::prompt_cache::OwnChanges::new(
             Arc::new(crate::usage_log::UsageTap::new(Arc::new(broadcast))),
             cwd.to_path_buf(),
+        ));
+    // The calls a program makes, for the client (keelgate build, FR-18).
+    #[cfg(not(feature = "full"))]
+    let broadcast_emitter: Arc<dyn evo_agent::AgentEmitter> =
+        Arc::new(crate::nested_calls::WithNestedCalls::new(
+            broadcast_emitter,
+            Arc::new(move || events.len()),
         ));
     // The broadcast half stays live for the whole session (the TUI's drain task
     // holds the receiver); reload re-wraps it in a fresh `TeeEmitter`, so keep

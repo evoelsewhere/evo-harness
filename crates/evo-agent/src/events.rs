@@ -105,6 +105,13 @@ pub enum AgentEvent {
         result: AgentToolResult,
         is_error: bool,
     },
+    /// One of the three above, of a call that the running tool `parent_id` made
+    /// itself ([`crate::tool_program`]). Only hosts that install an observer for
+    /// it emit this ([`AgentEmitter::tool_program_observer`]); the loop does not.
+    ToolProgramCall {
+        parent_id: String,
+        event: Box<AgentEvent>,
+    },
 }
 
 impl AgentEvent {
@@ -121,6 +128,7 @@ impl AgentEvent {
             AgentEvent::ToolExecutionStart { .. } => "tool_execution_start",
             AgentEvent::ToolExecutionUpdate { .. } => "tool_execution_update",
             AgentEvent::ToolExecutionEnd { .. } => "tool_execution_end",
+            AgentEvent::ToolProgramCall { event, .. } => event.type_tag(),
         }
     }
 

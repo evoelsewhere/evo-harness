@@ -14,6 +14,10 @@
 //!   hidden from the model and listed in `run_code`'s description instead;
 //! - `run_code` is rebuilt with the tools it lists.
 //!
+//! In the keelgate build it is always on, in the `on` style, and nothing changes
+//! it (`keelgate::fix`; docs/features/keelgate-build/spec.md, FR-15). There
+//! `tool_search` and `models` are not added.
+//!
 //! Undeclared tools stay in the session (and so in a program's reach) behind
 //! a [`View`], which also refuses a direct call from the model. Subagents
 //! take the parent's active tools, so they follow it.
@@ -314,7 +318,10 @@ impl AgentTool for View {
 /// The global lines the description gives for the parts of the API this
 /// engine has (FR-31, FR-32).
 fn extra_lines() -> Vec<&'static str> {
-    vec![declarations::STORE_LINE, declarations::MODELS_LINE]
+    match cfg!(feature = "full") {
+        true => vec![declarations::STORE_LINE, declarations::MODELS_LINE],
+        false => Vec::new(),
+    }
 }
 
 /// The code tool for a session whose listed tools are `listed`.
@@ -409,6 +416,9 @@ pub fn shape(tools: Vec<HarnessTool>, mut active: Vec<String>) -> (Vec<HarnessTo
     if !active.iter().any(|name| name == NAME) {
         active.push(NAME.to_owned());
     }
+    #[cfg(not(feature = "full"))]
+    let _ = on_search;
+    #[cfg(feature = "full")]
     if !on_search.is_empty() {
         shaped.push(HarnessTool::new(
             crate::tools::tool_search::create_tool_search(on_search),
@@ -416,12 +426,15 @@ pub fn shape(tools: Vec<HarnessTool>, mut active: Vec<String>) -> (Vec<HarnessTo
         active.push(TOOL_SEARCH.to_owned());
     }
     // `models` for programs (FR-32): code-only tools.
-    shaped.push(HarnessTool::new(crate::tools::models::create_model_list()));
-    shaped.push(HarnessTool::new(
-        crate::tools::models::create_generate_images(),
-    ));
-    active.push(crate::tools::models::LIST.to_owned());
-    active.push(crate::tools::models::GENERATE.to_owned());
+    #[cfg(feature = "full")]
+    {
+        shaped.push(HarnessTool::new(crate::tools::models::create_model_list()));
+        shaped.push(HarnessTool::new(
+            crate::tools::models::create_generate_images(),
+        ));
+        active.push(crate::tools::models::LIST.to_owned());
+        active.push(crate::tools::models::GENERATE.to_owned());
+    }
     (shaped, active)
 }
 

@@ -3,8 +3,8 @@
     python3 keelgate_smoke.py <package.tar.gz> <version>
 
 Checks the package's files, `--version` and `tools --json`, then runs one ACP
-turn against a scripted model: the agent calls `bash`, and the model gets the
-command's output back. The config folder is read-only and the container has no
+turn against a scripted model: the agent runs a program that calls `bash`, and
+the model gets the command's output back. The config folder is read-only and the container has no
 packages added (docs/features/keelgate-build/spec.md, FR-8).
 """
 
@@ -18,14 +18,16 @@ import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 IMAGE = "alpine:3.22"
-TOOLS = ["agent", "bash", "edit", "message_agent", "read", "skill", "update_todos", "write"]
+TOOLS = [
+    "agent", "bash", "edit", "message_agent", "read", "run_code", "skill", "update_todos", "write",
+]  # fmt: skip
 TURN_WITHIN = 90
 
 requests = []
 
 
 class Model(BaseHTTPRequestHandler):
-    """Asks for one command, then says what it printed."""
+    """Asks for one command, from a program, then says what it printed."""
 
     def do_POST(self):
         request = json.loads(self.rfile.read(int(self.headers["content-length"])))
@@ -34,9 +36,9 @@ class Model(BaseHTTPRequestHandler):
         if last["role"] == "tool":
             delta, finish = {"content": f"tool said: {last['content']}"}, "stop"
         else:
-            command = json.dumps({"command": "cat /etc/alpine-release && echo from-the-shell"})
+            code = "return (await $`cat /etc/alpine-release && echo from-the-shell`).trim();"
             call = {"index": 0, "id": "c1", "type": "function"}
-            call["function"] = {"name": "bash", "arguments": command}
+            call["function"] = {"name": "run_code", "arguments": json.dumps({"code": code})}
             delta, finish = {"tool_calls": [call]}, "tool_calls"
         self.send_response(200)
         self.send_header("content-type", "text/event-stream")
@@ -103,7 +105,12 @@ def turn(folder):
             agent.wait(20)
         except subprocess.TimeoutExpired:
             agent.kill()
-    assert "from-the-shell" in json.dumps(seen), seen
+    # The program's result, and its command as a call of its own.
+    assert "Script completed" in json.dumps(requests[-1]["messages"][-1]), requests[-1]
+    ended = [m["params"]["update"] for m in seen if m.get("method") == "session/update"]
+    ended = [u for u in ended if u.get("toolCallId", "").startswith("c1/")]
+    assert ended and ended[-1]["status"] == "completed", seen
+    assert "from-the-shell" in json.dumps(ended[-1]), ended
     assert len(requests) == 2, requests
     offered = sorted(tool["function"]["name"] for tool in requests[0]["tools"])
     assert offered == TOOLS, offered

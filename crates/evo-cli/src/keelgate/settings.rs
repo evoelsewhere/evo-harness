@@ -18,7 +18,7 @@ pub fn engine_args(_agent_dir: &Path) -> Result<Vec<String>, String> {
     Ok(vec!["--sandbox-config".into(), sandbox.to_string()])
 }
 
-/// Code mode is not here, so every tool is offered as it is.
+/// Every tool is offered as it is; a program calls the same ones.
 pub fn connector_exposures(_agent_dir: &Path) -> Result<Option<Value>, String> {
     Ok(None)
 }

@@ -213,7 +213,6 @@ pub(super) fn builtin_tool_guidelines(name: &str) -> Vec<String> {
     match name {
         #[cfg(feature = "full")]
         crate::tools::ui_guide::TOOL => crate::tools::ui_guide::index_rules(),
-        #[cfg(feature = "full")]
         // docs/features/code-mode/spec.md (FR-18): when a program beats separate calls.
         crate::tools::code::NAME => vec![concat!(
             "run_code is your default for any task that needs more than one tool call: write one ",

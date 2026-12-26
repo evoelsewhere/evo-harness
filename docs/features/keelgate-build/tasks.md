@@ -38,6 +38,17 @@ Done when: its tests pass in CI.
 - [x] T9 [FR-13] The text of a repository — `crates/evo-engine/src/repository.rs`, `session/`
 - [x] T10 [FR-14] The limits of an agent file — `crates/evo-engine/src/agents.rs`, `tools/agent.rs`
 
+### Phase 5 — Code mode
+
+Done when: its tests pass in CI and a release has it.
+
+- [x] T11 [FR-15] Code mode in this build, always on — `crates/evo-engine/src/code_mode.rs`, `absent.rs`, `keelgate.rs`, `tools/code/`
+- [x] T12 [FR-16, FR-17] The interpreter in a process of its own — `crates/evo-engine/src/tools/code/process.rs`, `runtime.rs`
+- [x] T13 [FR-17] What a program gets of a result — `crates/evo-engine/src/tools/code/bridge.rs`
+- [x] T14 [FR-18] The calls of a program for the client — `crates/evo-engine/src/nested_calls.rs`, `crates/evo-cli/src/acp/translate.rs`
+- [x] T15 [FR-8, NFR-3] The workflow and its container check — `.github/`
+- [ ] T16 [FR-9] A release with it
+
 ## 2. Verification
 
 | Requirement | Test or check | Result |

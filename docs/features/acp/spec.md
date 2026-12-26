@@ -117,6 +117,7 @@ and has Evo as its agent, with the engine's own tools, prompt and rules.
 | FR-23 | A call through the search pair of very many connector tools is shown as the tool that was meant, with its arguments. The tools of the servers named in `_meta.evo.directMcpServers` of the request that opens the session are always offered themselves | US-6 |
 | FR-24 | One `models.json` can have providers with different APIs (`anthropic-messages`, `openai-responses`, `openai-completions`); a session works with each | US-6 |
 | FR-25 | A picture that `read` or a connector returns, also as an embedded resource, reaches a model whose `input` in `models.json` has `image`, with each API. Another model gets a short text in its place | US-6 |
+| FR-26 | A call that a program of `run_code` made has `_meta.evo.parentToolCallId`, the call of `run_code`, and `<that id>/…` as its own id; one of a subagent's program has both with the subagent's prefix (FR-20). The [keelgate build](../keelgate-build/spec.md) sends them; `evo` shows only `run_code` | US-6 |
 
 ### 4.2 Non-functional
 
@@ -163,3 +164,4 @@ None.
 
 - 2026-12-24 — Drafted.
 - 2026-12-25 — FR-13 to FR-25: what an app that runs Evo in a sandbox needs.
+- 2026-12-26 — FR-26: the calls of a program.

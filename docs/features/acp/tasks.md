@@ -64,6 +64,7 @@ Done when: the new tests of `tests/acp.rs` pass on Linux and macOS.
 - [x] T27 [FR-24] A test of three APIs in one configuration — `crates/evo-cli/tests/acp.rs`, `tests/support/mod.rs`
 - [x] T28 [FR-25] Pictures of tools — `crates/evo-ai/src/providers/openai_completions.rs`, `crates/evo-cli/src/connectors.rs`
 - [x] T29 [FR-20] Hooks that the turn waits for, from the engine's `hook_progress` — `crates/evo-cli/src/acp/work.rs`
+- [x] T30 [FR-26] The calls of a program — `crates/evo-cli/src/acp/translate.rs`
 
 ## 2. Verification
 
@@ -74,6 +75,7 @@ Done when: the new tests of `tests/acp.rs` pass on Linux and macOS.
 | FR-13 to FR-18 | `cargo test -p evo-cli --test acp` | 30 passed, Linux, 2026-12-25; macOS not run yet |
 | FR-20 to FR-25 | `cargo test -p evo-cli --test acp` and `acp::work` | 36 passed, Linux, 2026-12-26; FR-24 also passed before the change |
 | FR-19 | `cargo test -p evo-cli --test acp slow -- --ignored` | passed, Linux, 2026-12-26; without the change it fails after 60 s |
+| FR-26 | `cargo test … --test keelgate program` ([keelgate build](../keelgate-build/tasks.md#2-verification)) | see there |
 | FR-15 | `cargo test -p evo-tools --test shell_path` | passed, Linux and macOS, 2026-12-25 |
 | FR-16 | `cargo test -p evo-engine --lib resource_management` | passed, Linux, 2026-12-25 |
 | FR-4, FR-6, FR-3 | `cargo test -p evo-cli acp::` | 68 passed, Windows, 2026-12-24 |

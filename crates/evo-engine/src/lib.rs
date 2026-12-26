@@ -30,8 +30,8 @@ pub use evo_store as app_db;
 mod absent;
 #[cfg(not(feature = "full"))]
 pub(crate) use absent::{
-    channel, checkpoints, code_mode, learning, mates, memory, models_dev, office, plugins,
-    provider_login, provider_usage,
+    channel, checkpoints, learning, mates, memory, models_dev, office, plugins, provider_login,
+    provider_usage,
 };
 pub(crate) mod agents;
 pub(crate) mod approval;
@@ -43,7 +43,6 @@ pub mod channel;
 #[cfg(feature = "full")]
 pub(crate) mod checkpoints;
 pub(crate) mod child_agents;
-#[cfg(feature = "full")]
 pub(crate) mod code_mode;
 #[cfg(feature = "full")]
 pub(crate) mod commit_message;
@@ -71,6 +70,8 @@ pub(crate) mod mesh;
 #[cfg(feature = "full")]
 pub(crate) mod models_dev;
 pub(crate) mod modes;
+#[cfg(not(feature = "full"))]
+pub(crate) mod nested_calls;
 #[cfg(feature = "full")]
 pub(crate) mod office;
 pub(crate) mod own_endpoints;

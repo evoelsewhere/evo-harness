@@ -17,6 +17,13 @@ use evo_tools::{
 use crate::args::{Args, Mode};
 use crate::tools::{agent, bash_options, interaction, skill};
 
+/// Whether this process is the interpreter of a `run_code` program: then its
+/// exit code, after that program. `main` asks before it does anything else.
+pub fn run_as_interpreter() -> Option<i32> {
+    use crate::tools::code::process;
+    process::is_half().then(process::serve)
+}
+
 /// The start options with what is fixed; an error when they ask for a mode
 /// this build does not have.
 pub fn fix(args: &mut Args) -> Result<(), String> {
@@ -31,7 +38,10 @@ pub fn fix(args: &mut Args) -> Result<(), String> {
     args.extension.clear();
     args.extensions_dir.clear();
     args.no_memory = true;
-    args.code_mode = false;
+    // Always there, next to the other tools (FR-15). No setting has a word on it.
+    args.code_mode = true;
+    args.code_mode_style = None;
+    args.code_inline_budget = None;
     // Nobody answers: policy is enforced around the harness.
     args.approval_mode = Some("auto".into());
     Ok(())
@@ -56,8 +66,8 @@ fn files_and_shell(ctx: &ExecutionToolContext) -> Vec<(&'static str, HarnessTool
     ]
 }
 
-/// Every tool of this build; only the tools of the client's MCP servers come
-/// on top. `crates/evo-cli/tests/keelgate.rs` compares the exact list.
+/// Every tool of this build but `run_code`, which `code_mode::shape` makes of
+/// them; only the tools of the client's MCP servers come on top. `crates/evo-cli/tests/keelgate.rs` compares the exact list.
 pub fn register_all(
     ctx: &ExecutionToolContext,
     harness: &agent::HarnessCell,

@@ -41,6 +41,19 @@ scripts/check.sh`.nothrow() };
 Calls are checked like direct calls (approvals, hooks, sandbox). Time limit: 10 min unless \
 `timeout_ms` sets another.";
 
+/// The same, with what holds in this build.
+fn intro() -> String {
+    if cfg!(feature = "full") {
+        return DESCRIPTION.to_owned();
+    }
+    DESCRIPTION.replace(
+        "(approvals, hooks, sandbox). Time limit: 10 min unless `timeout_ms` sets another.",
+        "(hooks, limits, sandbox). A command's long output is cut: read its `full_output_path` \
+         for all of it. Limits: 10 min, or up to 30 with `timeout_ms`; 30 s of computing; 500 \
+         calls; 25000 output tokens.",
+    )
+}
+
 /// The globals line for `store` / `load` (FR-31).
 pub const STORE_LINE: &str =
     "- `store(key, value)` and `load(key)` keep JSON values across run_code calls.";
@@ -197,7 +210,7 @@ pub fn description(
     budget: Option<usize>,
     extra: &[&str],
 ) -> String {
-    let mut intro = DESCRIPTION.to_owned();
+    let mut intro = intro();
     for line in extra {
         let at = intro.find("\n- Shortcuts:").unwrap_or(intro.len());
         intro.insert_str(at, &format!("\n{line}"));

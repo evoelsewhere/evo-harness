@@ -15,6 +15,8 @@ struct OpenCall {
     id: String,
     tool: String,
     args: Value,
+    /// The call of `run_code` whose program made this one.
+    parent: Option<String>,
     in_progress: bool,
     todos: bool,
 }
@@ -68,7 +70,7 @@ impl Translator {
             }
         }?;
         let fields = self.fields(&open.tool, &open.args, ToolCallStatus::Pending);
-        let meta = meta(facts(&open.tool, &open.args));
+        let meta = open.meta();
         Some(ToolCallUpdate::new(open.id.clone(), fields).meta(meta))
     }
 
@@ -100,17 +102,19 @@ impl Translator {
             return Vec::new();
         }
         let todos = tool == "update_todos";
-        self.calls.push(OpenCall {
+        let open = OpenCall {
             id: id.to_string(),
             tool: tool.to_string(),
             args: args.clone(),
+            parent: parent_of(message),
             in_progress: false,
             todos,
-        });
+        };
+        let meta = open.meta();
+        self.calls.push(open);
         if todos {
             return vec![SessionUpdate::Plan(plan(args))];
         }
-        let meta = meta(facts(tool, args));
         let (tool, args) = connectors::called(tool, args);
         let call = ToolCall::new(id.to_string(), title(tool, args))
             .kind(kind(tool))
@@ -136,7 +140,7 @@ impl Translator {
         call.in_progress = true;
         let fields = ToolCallUpdateFields::new().status(ToolCallStatus::InProgress);
         vec![SessionUpdate::ToolCallUpdate(
-            ToolCallUpdate::new(call.id.clone(), fields).meta(meta(facts(&call.tool, &call.args))),
+            ToolCallUpdate::new(call.id.clone(), fields).meta(call.meta()),
         )]
     }
 
@@ -170,7 +174,8 @@ impl Translator {
             fields = fields.content(result_content(message));
         }
         let args = open.as_ref().map_or(&Value::Null, |call| &call.args);
-        let mut facts = facts(tool.unwrap_or_default(), args);
+        let parent = open.as_ref().and_then(|call| call.parent.clone());
+        let mut facts = facts(tool.unwrap_or_default(), args, parent.as_deref());
         if let Some(code) = failed.then(|| exit_code(tool, message)).flatten() {
             facts["exitCode"] = json!(code);
         }
@@ -247,19 +252,39 @@ impl Translator {
     }
 }
 
-/// What a client reads of a call instead of its title (spec FR-17).
-fn facts(tool: &str, args: &Value) -> Value {
-    json!({ "toolName": connectors::called(tool, args).0 })
+impl OpenCall {
+    fn meta(&self) -> Meta {
+        meta(facts(&self.tool, &self.args, self.parent.as_deref()))
+    }
 }
 
-/// A tool call of the subagent `id`, which works for the call `parent`; other
-/// updates are not for the client.
+/// What a client reads of a call instead of its title (spec FR-17), and for a
+/// call of a program the call of `run_code` it is of (FR-26).
+fn facts(tool: &str, args: &Value, parent: Option<&str>) -> Value {
+    let mut facts = json!({ "toolName": connectors::called(tool, args).0 });
+    if let Some(parent) = parent {
+        facts["parentToolCallId"] = json!(parent);
+    }
+    facts
+}
+
+fn parent_of(message: &Value) -> Option<String> {
+    message["parentToolCallId"].as_str().map(str::to_string)
+}
+
+/// A tool call of the subagent `id`, which works for the call `parent`; one of a
+/// program of the subagent stays below its `run_code`. Other updates are not for
+/// the client.
 pub fn of_agent(update: SessionUpdate, id: &str, parent: &str) -> Option<SessionUpdate> {
     // Ids are unique only within one agent.
     let own = |call: &ToolCallId| ToolCallId::new(format!("{id}/{call}"));
     let with_parent = |meta: Option<Meta>| {
         let mut meta = meta.unwrap_or_default();
-        meta.entry("evo").or_insert_with(|| json!({}))["parentToolCallId"] = json!(parent);
+        let evo = meta.entry("evo").or_insert_with(|| json!({}));
+        evo["parentToolCallId"] = match evo["parentToolCallId"].as_str() {
+            Some(program) => json!(format!("{id}/{program}")),
+            None => json!(parent),
+        };
         meta
     };
     match update {
@@ -315,7 +340,7 @@ fn kind(tool: &str) -> ToolKind {
         "read" | "ls" => ToolKind::Read,
         "edit" | "write" => ToolKind::Edit,
         "grep" | "find" | "glob" => ToolKind::Search,
-        "bash" | "powershell" => ToolKind::Execute,
+        "bash" | "powershell" | "run_code" => ToolKind::Execute,
         "web_search" | "web_fetch" => ToolKind::Fetch,
         _ => ToolKind::Other,
     }
@@ -880,6 +905,35 @@ mod tests {
             "/work/b/new.txt"
         };
         assert_eq!(shown, expected);
+    }
+
+    #[test]
+    fn a_call_of_a_program_stays_below_it_also_in_a_subagent() {
+        let parent = |update: &SessionUpdate| {
+            let update = serde_json::to_value(update).unwrap();
+            let id = update["toolCallId"].as_str().unwrap().to_string();
+            (id, update["_meta"]["evo"]["parentToolCallId"].clone())
+        };
+        let mut translator = translator();
+        let mut messages = [
+            start("c1/tp-1", "bash", json!({"command":"ls"})),
+            json!({"type":"tool_execution_update", "toolCallId":"c1/tp-1"}),
+            end("c1/tp-1", "bash", false, json!([])),
+        ];
+        for message in &mut messages {
+            message["parentToolCallId"] = json!("c1");
+            let update = translator.updates(message).remove(0);
+            assert_eq!(parent(&update), ("c1/tp-1".into(), json!("c1")));
+            let of_child = of_agent(update, "a_1", "c0").unwrap();
+            assert_eq!(parent(&of_child), ("a_1/c1/tp-1".into(), json!("a_1/c1")));
+        }
+        // The agent's own calls have none, and a subagent's that of its agent.
+        let own = translator
+            .updates(&start("c2", "bash", json!({})))
+            .remove(0);
+        assert_eq!(parent(&own), ("c2".into(), Value::Null));
+        let of_child = of_agent(own, "a_1", "c0").unwrap();
+        assert_eq!(parent(&of_child), ("a_1/c2".into(), json!("c0")));
     }
 
     #[test]

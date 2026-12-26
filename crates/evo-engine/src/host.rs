@@ -134,9 +134,7 @@ async fn run_inner() -> i32 {
 
     // Code mode, before the session builds its tools
     // (docs/features/code-mode/spec.md, FR-1).
-    #[cfg(feature = "full")]
     crate::code_mode::set(parsed.code_mode);
-    #[cfg(feature = "full")]
     if let Some(style) = parsed
         .code_mode_style
         .as_deref()
@@ -144,7 +142,6 @@ async fn run_inner() -> i32 {
     {
         crate::code_mode::set_style(style);
     }
-    #[cfg(feature = "full")]
     if let Some(tokens) = parsed
         .code_inline_budget
         .as_deref()

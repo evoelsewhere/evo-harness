@@ -80,50 +80,10 @@ pub(crate) mod learning {
     }
 }
 
-/// Code mode: always off.
-pub(crate) mod code_mode {
-    use evo_harness::agent_harness::AgentHarness;
-    use evo_harness::types::HarnessTool;
-    use serde_json::Value;
-
-    #[derive(Clone, Copy)]
-    pub struct Style;
-
-    impl Style {
-        pub fn as_str(self) -> &'static str {
-            "on"
-        }
-    }
-
-    pub fn enabled() -> bool {
-        false
-    }
-
-    pub fn style() -> Style {
-        Style
-    }
-
-    pub fn inline_budget() -> usize {
-        0
-    }
-
-    pub fn declared(_name: &str) -> bool {
-        true
-    }
-
-    pub fn set_host(_cell: crate::tools::agent::HarnessCell) {}
-
-    pub fn shape(tools: Vec<HarnessTool>, active: Vec<String>) -> (Vec<HarnessTool>, Vec<String>) {
-        (tools, active)
-    }
-
-    pub fn split_external(tools: &Value) -> (Value, (), ()) {
-        (tools.clone(), (), ())
-    }
-
-    pub fn set_external(_exposure: (), _namespaces: ()) {}
-
-    pub async fn tell_connectors(_harness: &AgentHarness) {}
+/// Models for the programs of `run_code`: they reach none.
+pub(crate) mod models {
+    pub const LIST: &str = "model_list";
+    pub const GENERATE: &str = "model_generate_images";
 }
 
 /// Turn checkpoints. They run `git` in the workspace from this process, past
