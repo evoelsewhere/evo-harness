@@ -4,9 +4,9 @@
 | --- | --- |
 | Spec | [spec.md](spec.md) |
 | Tasks | [tasks.md](tasks.md) |
-| Updated | 2026-12-25 |
+| Updated | 2026-12-26 |
 | ADD sections | [5.1 Crate layers](../../architecture/README.md#51-crate-layers) |
-| ADRs | [0033 The keelgate build is the engine without its `full` feature](../../architecture/decisions/0033-the-keelgate-build-is-the-engine-without-its-full-feature.md) |
+| ADRs | [0033 The keelgate build is the engine without its `full` feature](../../architecture/decisions/0033-the-keelgate-build-is-the-engine-without-its-full-feature.md), [0034 The keelgate build runs programs in a process of their own](../../architecture/decisions/0034-the-keelgate-build-runs-programs-in-a-process-of-their-own.md) |
 
 ## 1. Context and constraints
 
@@ -14,6 +14,10 @@
   ([acp plan](../acp/plan.md)). `evo-keelgate` does the same.
 - A static musl program cannot open native libraries, so extensions could not work
   there in any case.
+- Code mode ([plan](../code-mode/plan.md)) runs its interpreter on a thread of the
+  engine. QuickJS asks an interrupt handler whether to stop, but some of its own
+  loops never do: `Array.prototype.reverse.call({ length: 2 ** 53 - 1 })` goes on
+  for ever, and a thread cannot be ended from outside.
 
 ## 2. Architecture check
 
@@ -36,6 +40,9 @@ evo-cli
   src/main.rs      evo            feature full ──► evo-engine, full
   src/keelgate.rs  evo-keelgate   without it  ──► evo-engine: keelgate.rs + absent.rs
         └─ shared: acp/, engine.rs, connectors.rs, agents.rs, fallback.rs, images.rs, text.rs
+
+evo-keelgate acp ──► evo-keelgate, as the engine ──► evo-keelgate, as the interpreter
+                     one per session                  one per program, empty environment
 ```
 
 ### 3.2 Components
@@ -48,6 +55,12 @@ evo-cli
 | engine | `crates/evo-engine/src/hooks.rs`, `hooks/waited.rs` | hooks as programs; those that are waited for | FR-11, FR-12 |
 | engine | `crates/evo-engine/src/repository.rs` | the text of a repository | FR-13 |
 | engine | `crates/evo-engine/src/agents.rs`, `tools/agent.rs` | the limits of an agent file | FR-14 |
+| engine | `crates/evo-engine/src/code_mode.rs`, `tools/code/` | code mode, as in `evo` but for what `cfg!(feature = "full")` leaves out; `tools/code/runtime.rs` has the limits of both builds | FR-15, FR-16 |
+| engine | `crates/evo-engine/src/tools/code/process.rs` | the interpreter's process, both ends | FR-16, FR-17 |
+| engine | `crates/evo-engine/src/tools/code/bridge.rs` | what a program gets of a call's result | FR-17 |
+| engine | `crates/evo-engine/src/nested_calls.rs` | the calls of a program as events | FR-18 |
+| crate | `crates/evo-agent/src/events.rs`, `crates/evo-protocol` | `AgentEvent::ToolProgramCall`; on the wire the three events of a tool call with `parentToolCallId`. Only this build sends them | FR-18 |
+| cli | `crates/evo-cli/src/acp/translate.rs` | `_meta.evo.parentToolCallId` ([acp FR-26](../acp/spec.md)) | FR-18 |
 | crate | `crates/evo-hooks` | features `shell` and `http`, both off here | FR-11 |
 | crate | `crates/evo-harness/src/agent_harness/` | a callback that is awaited before a compaction | FR-11 |
 | engine | `cfg!(feature = "full")` in `agents.rs`, `customize.rs`, `provider_settings.rs`, `resource_management.rs`, `skill_runtime.rs`, `session/` | no agent types or skills from the workspace or the home folder, no database, no lease file, no shell lines | FR-3, FR-6, NFR-1 |
@@ -75,7 +88,8 @@ A release has `evo-keelgate_<version>_linux-x64.tar.gz`, `…_linux-arm64.tar.gz
 ### 3.4 What is left in
 
 Out of the binary: Office and its skills, web search and fetch, `docs`, widgets,
-the UI guide, document preview, memory and learning, code mode, language servers,
+the UI guide, document preview, memory and learning, language servers, the `models`
+and `store` of code mode and its `tool_search`,
 the loading of native extensions, plugins and marketplaces, provider
 sign-ins and usage, the bundled models.dev copy and its updates, channels and
 mates, plugin AI, turn checkpoints, commit messages, the terminal chat and every
@@ -110,6 +124,28 @@ As [acp plan 3.5](../acp/plan.md#35-behaviour), with no questions, and:
   fetches it itself. What changed reaches the model as an update note
   ([prompt cache](../prompt-cache/spec.md)).
 
+**Programs** (FR-15 to FR-18).
+
+1. `run_code` starts this program again with nothing in the environment but
+   `EVO_CODE_HALF=1`. `main` looks for that first, so it is the interpreter and
+   nothing else. It reads the program and the limits as one JSON line, lowers its own
+   limits, and runs it.
+2. Each tool call goes to the engine as a line; the bridge starts it as any call of a
+   program ([code mode plan 3.5](../code-mode/plan.md)) and sends the reply back.
+3. The engine kills the process when the turn is stopped, 2 seconds after the time
+   limit if it did not end by itself, or when it says something it should not. The
+   kernel ends it after 35 seconds of processor time.
+4. The tool program tells `nested_calls.rs` of each call's start, its execution and
+   its end. These go the way of the agent's own events, so they stay in order: after
+   the start of `run_code`, before its end. That way is a queue of 256 (1024 for
+   subagents) that drops the oldest when the client is slow. So a call waits while
+   more than 64 are unread.
+5. The id of such a call is `<id of run_code>/<number>`. Numbers start again with each
+   engine process; ids of the model's calls do not.
+
+`session/load` replays the call of `run_code` with its code and its result, not the
+calls of the program.
+
 ### 3.6 Errors and edge cases
 
 - Built with `full`: a compile error.
@@ -130,6 +166,24 @@ The text of a repository can mislead the agent, as with every harness that reads
 it. `repositoryContent` is the switch for that; what the agent can do then is
 limited around this program, not in it.
 
+What a model writes is as hostile as the workspace. Checked for `run_code`, on
+2026-12-26:
+
+| Way out | Why it is closed |
+| --- | --- |
+| Something in the interpreter: files, modules, processes, timers | QuickJS is built without its `std` and `os`; `import()` of anything fails; `Atomics.wait` throws. The globals are looked at in a test |
+| A tool the agent does not have | the call goes to the tools that are active for this agent. `run_code`, `agent` and `message_agent` are refused on top |
+| A check that only direct calls pass | a nested call runs through the same function as a direct one: hooks before and after, the read-only guards, the limits for the tool meant by `mcp_call_tool`, the denied files, the session's record |
+| The bridge itself | it opens no file for a program. The program reads the file with a command's whole output with `read`, which is checked like every call |
+| What a hook hid | when a hook replaced an answer, a program gets nothing of the first one, the details of the result included |
+| Holding the engine | see 1 and 3.5: its own process, killed |
+| Using up the container | limits on memory, processor time, calls, data that waits and output, on both ends of the pipe; a line of the process is at most 64 MiB |
+| A hole in QuickJS | the process has no keys, and before it runs the program it can open no file or socket (`RLIMIT_NOFILE`), start no process and, on Linux, call nothing of the kernel but memory, time and its pipes (seccomp) |
+
+Left open: the process shares the user and the container with the engine, so the
+seccomp filter is what keeps the two apart if QuickJS is broken. It does not limit how
+much a program says through its pipes beyond the limits above.
+
 ### 3.8 Configuration
 
 `settings.json` of the config folder is read as by `evo`, except for what is fixed.
@@ -145,4 +199,16 @@ See [ADR 0033](../../architecture/decisions/0033-the-keelgate-build-is-the-engin
 - A model without `contextWindow` in `models.json` is never compacted: the engine
   does not know when a conversation is full. The bundled models.dev copy does not
   help there; it is only for the providers Evo knows by itself.
+- `evo` runs programs as before, on a thread of the engine. The endless loops of
+  QuickJS, the file that a command can name, the results that hooks replace, and
+  hook notes inside the text that `read` gives a program are there too. They are
+  weaker there, since the person's commands can do as much, but they should be looked
+  at for the app.
+- Each call of a program is written to the session with its input and its result. The
+  check of where such an entry belongs went back to the start of the session, so
+  calls took longer and longer (45 ms each after 500). It stops at the last entry of
+  the program's calls now (`evo-harness`, `tool_program_journal.rs`), for `evo` too.
+- The interpreter's process waits until its threads run before the system call filter
+  comes: a thread needs more of the kernel to start than it may have later, and glibc
+  ends the process when it does not get that.
 - Measurements: [tasks.md](tasks.md#3-measurements).

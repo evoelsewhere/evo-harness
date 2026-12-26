@@ -41,6 +41,7 @@ consequences and the alternatives rejected. The
 | [0031](0031-a-thin-command-line-client-of-the-engine.md) | The command line is a thin client of the engine's protocol | Proposed | 2026-12-23 |
 | [0032](0032-evo-is-an-acp-agent-in-the-command-line-client.md) | Other apps use Evo over the Agent Client Protocol, served by `evo` | Accepted | 2026-12-24 |
 | [0033](0033-the-keelgate-build-is-the-engine-without-its-full-feature.md) | The keelgate build is the engine without its `full` feature | Accepted | 2026-12-25 |
+| [0034](0034-the-keelgate-build-runs-programs-in-a-process-of-their-own.md) | The keelgate build runs `run_code` programs in a process of their own | Accepted | 2026-12-26 |
 
 ## Rules
 

@@ -28,6 +28,10 @@ const ARG_CHARS: usize = 1_000;
 const OUTPUT_CHARS: usize = 4_000;
 const DETAILS_BYTES: usize = 8 * 1024;
 const KEPT_BYTES: usize = 256 * 1024;
+/// The most the notes of one program's calls hold.
+const NOTE_BYTES: usize = 256 * 1024;
+/// The most image data one program's calls give the agent in the keelgate build.
+const IMAGE_BYTES: usize = 4 * 1024 * 1024;
 
 /// One call a program made, in start order, with a bounded copy of what it
 /// was given and returned for the transcript (FR-15).
@@ -64,8 +68,35 @@ pub struct Served {
     /// The data of each image `models.generateImages` returned (FR-32), to
     /// tell the agent about those the program did not show.
     pub generated: Vec<String>,
+    /// What hooks and the repository's instructions add to a call's result, for
+    /// the agent and not for the program ([`own_text`]).
+    pub notes: Vec<String>,
     /// Bytes of kept copies so far.
     pub(crate) kept: usize,
+}
+
+impl Served {
+    /// Keep a note once, while there is room.
+    fn note(&mut self, note: String) {
+        let size: usize = self.notes.iter().map(String::len).sum();
+        if size + note.len() <= NOTE_BYTES && !self.notes.contains(&note) {
+            self.notes.push(note);
+        }
+    }
+
+    /// Keep the images of a call, in the keelgate build while there is room: a
+    /// program can make hundreds of calls.
+    fn show(&mut self, images: Vec<TextContentOrImage>) {
+        let size = |image: &TextContentOrImage| match image {
+            TextContentOrImage::Image(image) => image.data.len(),
+            _ => 0,
+        };
+        let mut kept: usize = self.images.iter().map(size).sum();
+        self.images.extend(images.into_iter().filter(|image| {
+            kept += size(image);
+            cfg!(feature = "full") || kept <= IMAGE_BYTES
+        }));
+    }
 }
 
 fn cut(text: &str, chars: usize) -> String {
@@ -137,7 +168,7 @@ async fn one(
 ) {
     let started = Instant::now();
     let args = kept_args(&call.args);
-    let (reply, images) = if callable_from_code(&call.name) {
+    let (mut reply, images) = if callable_from_code(&call.name) {
         let _permit = gate.acquire_owned().await;
         dispatch(&program, &call.name, call.args, timeout_ms).await
     } else {
@@ -167,7 +198,10 @@ async fn one(
                 record.details = details;
             }
         }
-        served.images.extend(images);
+        served.show(images);
+        for note in reply["notes"].take().as_array().into_iter().flatten() {
+            served.note(note.as_str().unwrap_or_default().to_owned());
+        }
         if call.name == crate::tools::models::GENERATE {
             let output = reply["details"]["output"]
                 .as_array()
@@ -229,6 +263,9 @@ async fn dispatch(
     match done {
         Ok(done) => {
             let (mut reply, mut images) = shape(&done);
+            if cfg!(not(feature = "full")) {
+                own_text(name, &mut reply, &done["result"]);
+            }
             structure(
                 name,
                 &mut reply,
@@ -241,6 +278,30 @@ async fn dispatch(
     }
 }
 
+/// In the keelgate build a call's text is what the tool itself answered, its
+/// first block: `write(path, await read(path))` must not save what a hook or the
+/// repository's instructions add behind it. That goes to `notes`. And when a hook
+/// replaced the answer, the first one is nowhere in what the program gets.
+fn own_text(name: &str, reply: &mut Value, result: &Value) {
+    let hooks = &result["details"]["hooks"];
+    if hooks["replacedOutput"] == true {
+        reply["details"] = Value::Null;
+    }
+    // A tool of the client's answers with as many blocks as it likes.
+    if name.starts_with("mcp") {
+        reply["notes"] = hooks["notes"].clone();
+        return;
+    }
+    let blocks = result["content"].as_array().into_iter().flatten();
+    let mut texts = blocks.filter_map(|block| block["text"].as_str());
+    let own = texts.next().unwrap_or_default().to_owned();
+    let notes: Vec<&str> = texts.collect();
+    if !notes.is_empty() {
+        reply["notes"] = json!(notes);
+        reply["text"] = json!(own);
+    }
+}
+
 /// The most of a shell's whole output a program gets: its first and last
 /// halves (FR-27, pi's 1 MiB).
 const SHELL_OUTPUT_BYTES: usize = 1024 * 1024;
@@ -249,6 +310,9 @@ const SHELL_OUTPUT_BYTES: usize = 1024 * 1024;
 /// `reply.value`, and `reply.resolves` when it resolves even though the call
 /// failed (a non-zero exit, a connector's `isError`). A `read` image becomes
 /// a value instead of an attachment.
+///
+/// A connector's result without `externalToolResult` is one that a hook
+/// replaced ([`own_text`]): its text is the content then.
 pub(crate) fn structure(
     name: &str,
     reply: &mut Value,
@@ -288,6 +352,10 @@ pub(crate) fn structure(
                 }
                 reply["value"] = value;
                 reply["resolves"] = json!(true);
+            } else if cfg!(not(feature = "full")) && ok {
+                reply["value"] = json!({
+                    "content": [{ "type": "text", "text": text }], "isError": false,
+                });
             }
         }
         _ => {}
@@ -340,6 +408,12 @@ fn shell_value(text: &str, ok: bool, details: &Value, wall: f64) -> Option<Value
     });
     if let Some(path) = path {
         value["full_output_path"] = json!(path);
+        // The keelgate build opens no file for a program, which reads it with the
+        // `read` tool: that is checked.
+        if cfg!(not(feature = "full")) {
+            value["truncated"] = json!(true);
+            return Some(value);
+        }
         match std::fs::read(&path) {
             Ok(bytes) if bytes.len() <= SHELL_OUTPUT_BYTES => {
                 value["output"] = json!(String::from_utf8_lossy(&bytes));

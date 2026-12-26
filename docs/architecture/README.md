@@ -312,7 +312,7 @@ editors use it over ACP
 | `evo-office` | Office documents: the native preview renderer (DOCX/PPTX/XLSX → script-free HTML, package preflight, cache, inspection; [ADR 0009](decisions/0009-native-office-preview-renderer.md)), document versions, and the optional pinned LibreOffice runtime (verified install, headless Office to PDF conversion) |
 | `evo-worktrees` | Managed Git worktrees for subagents and nested sessions |
 | `evo-engine` | Composes everything into the headless application and its RPC server; embeds QuickJS (`rquickjs`, no standard modules) for the code tool `run_code` ([ADR 0025](decisions/0025-model-written-code-runs-in-an-embedded-interpreter.md)) |
-| `evo-cli` | `evo`, the command line client: starts itself again as the engine and talks to it over the protocol; no tools, prompts or permission rules of its own ([ADR 0031](decisions/0031-a-thin-command-line-client-of-the-engine.md)). Without the feature `full` it is `evo-keelgate`, ACP over a small engine with a fixed set of tools ([ADR 0033](decisions/0033-the-keelgate-build-is-the-engine-without-its-full-feature.md)) |
+| `evo-cli` | `evo`, the command line client: starts itself again as the engine and talks to it over the protocol; no tools, prompts or permission rules of its own ([ADR 0031](decisions/0031-a-thin-command-line-client-of-the-engine.md)). Without the feature `full` it is `evo-keelgate`, ACP over a small engine with a fixed set of tools ([ADR 0033](decisions/0033-the-keelgate-build-is-the-engine-without-its-full-feature.md)); it starts itself again as the engine, and that once more for each `run_code` program ([ADR 0034](decisions/0034-the-keelgate-build-runs-programs-in-a-process-of-their-own.md)) |
 | `evo-bridge-host` | Native messaging host for Evo Webbridge: frames between the browser's stdio and the shell's pipe; depends on no other Evo crate |
 
 **Dependency rules**
@@ -544,7 +544,10 @@ Details: [app database spec](../features/app-database/spec.md).
   app tool may be exposed to code only: it is then not declared to the
   model, and a direct call to it is refused
   ([ADR 0025](decisions/0025-model-written-code-runs-in-an-embedded-interpreter.md),
-  [code mode](../features/code-mode/spec.md)).
+  [code mode](../features/code-mode/spec.md)). In the keelgate build the
+  interpreter is a process of its own, without environment, files, sockets or
+  processes, which the engine can end
+  ([ADR 0034](decisions/0034-the-keelgate-build-runs-programs-in-a-process-of-their-own.md)).
 - **The person's own browser.** Evo Webbridge acts only in tabs of a chat's
   tab group; per-site permissions (Ask, Allow, Block) sit inside the approval
   gate, and Block holds in every mode. The browser's debugging notice, the tab

@@ -501,6 +501,20 @@ impl ProgressEmitter {
 }
 
 impl AgentEmitter for ProgressEmitter {
+    /// The calls of its programs, for the client (keelgate build, FR-18).
+    #[cfg(not(feature = "full"))]
+    fn tool_program_observer(
+        &self,
+    ) -> Option<Arc<dyn evo_agent::tool_program_observation::ToolProgramObserver>> {
+        let (progress, address) = (self.progress.clone(), self.address.clone());
+        let emit = Arc::new(move |event| {
+            lock(&progress).last_event = Instant::now();
+            mesh::router().event(&address, &event);
+        });
+        let unread = Arc::new(|| mesh::router().unread());
+        Some(crate::nested_calls::Sink { emit, unread }.observer())
+    }
+
     fn emit(&self, event: AgentEvent) -> futures::future::BoxFuture<'static, ()> {
         self.observe(event);
         Box::pin(async {})

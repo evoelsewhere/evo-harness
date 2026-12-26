@@ -184,7 +184,12 @@ impl Core {
                     limit: Some(1),
                     ..Default::default()
                 },
-                &BranchBounds::default(),
+                // The anchor is one of the last entries: look no further back,
+                // or each call takes longer the longer the session is.
+                &BranchBounds {
+                    stop_at_id: Some(id.to_owned()),
+                    ..Default::default()
+                },
                 leaf,
             )
             .await

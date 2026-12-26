@@ -25,7 +25,6 @@ full = [
     "dep:include_dir",
     "dep:notify",
     "dep:ring",
-    "dep:rquickjs",
     "dep:zip",
     "evo-extensions/native",
     "evo-hooks/http",
@@ -78,9 +77,14 @@ rusqlite = { workspace = true }
 evo-store = { workspace = true }
 # The code tool's interpreter: QuickJS with no std modules (ADR 0025,
 # docs/features/code-mode/plan.md).
-rquickjs = { version = "0.14", default-features = false, features = ["std"], optional = true }
+rquickjs = { version = "0.14", default-features = false, features = ["std"] }
 # The system's folder change reports for the Office watcher (fs_watch.rs):
 # ReadDirectoryChangesW, FSEvents, inotify. No polling.
 notify = { version = "8.2.2", optional = true }
 
+[target.'cfg(unix)'.dependencies]
+# What the interpreter's process gives up (tools/code/process.rs, ADR 0034).
+nix = { version = "0.29", features = ["resource", "signal"] }
 
+[target.'cfg(target_os = "linux")'.dependencies]
+libc = "0.2"

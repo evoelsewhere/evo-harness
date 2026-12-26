@@ -10,6 +10,10 @@
 //! Between replies the worker runs QuickJS's job queue. The interrupt handler
 //! stops the program when its time is up or when it is cancelled, and the
 //! runtime's memory limit stops a program that allocates without bound.
+//!
+//! The interrupt handler cannot stop everything: a few of QuickJS's own loops
+//! (`Array.prototype.join` on `{ length: 2 ** 31 }`) never ask it. So the
+//! keelgate build runs this in a process of its own ([`super::process`]).
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
@@ -17,6 +21,8 @@ use std::rc::Rc;
 use std::sync::mpsc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
+
+use serde::{Deserialize, Serialize};
 
 use rquickjs::{
     context::EvalOptions, CatchResultExt, CaughtError, Context, Ctx, Exception, Function,
@@ -27,6 +33,11 @@ use tokio_util::sync::CancellationToken;
 
 /// The file name programs run under, as it appears in errors and stacks.
 const FILE: &str = "code.js";
+/// The longest name of a tool that a call may have, where data that waits is
+/// limited too.
+pub const MAX_NAME: usize = 256;
+/// What is said of a thrown value that says nothing itself.
+const NOT_AN_ERROR: &str = "a non-Error value was thrown";
 /// How often the worker wakes while waiting for a reply, to notice time and
 /// cancellation.
 const TICK: Duration = Duration::from_millis(20);
@@ -35,12 +46,16 @@ const TICK: Duration = Duration::from_millis(20);
 pub const OUTPUT_CHARS: usize = 16 * 1024 * 1024;
 pub const OUTPUT_ITEMS: usize = 100_000;
 /// What a program that passes either output limit fails with.
-pub const OUTPUT_LIMIT_MESSAGE: &str = "script output exceeded the limit of 16777216 characters \
-     or 100000 text(), image(), and console calls. Print a summary instead, or write large data \
-     to a file with a tool.";
+fn output_limit_message(limits: &Limits) -> String {
+    format!(
+        "script output exceeded the limit of {} characters or {} text(), image(), and console \
+         calls. Print a summary instead, or write large data to a file with a tool.",
+        limits.output_chars, limits.output_items
+    )
+}
 
 /// Hard limits for one program (FR-13).
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Limits {
     /// The runtime's memory limit.
     pub memory_bytes: usize,
@@ -50,6 +65,14 @@ pub struct Limits {
     /// program that reads every file of a large folder needs more than any
     /// fixed number, and time and memory still bound it).
     pub max_calls: Option<usize>,
+    /// The most a program's `timeout_ms` may set `time` to.
+    pub max_time: Option<Duration>,
+    /// Running time that is not spent waiting for a tool call.
+    pub busy: Option<Duration>,
+    /// The most characters of arguments in calls that have no reply yet.
+    pub waiting_chars: Option<usize>,
+    pub output_chars: usize,
+    pub output_items: usize,
 }
 
 impl Default for Limits {
@@ -58,6 +81,27 @@ impl Default for Limits {
             memory_bytes: 64 * 1024 * 1024,
             time: Duration::from_secs(10 * 60),
             max_calls: None,
+            max_time: None,
+            busy: None,
+            waiting_chars: None,
+            output_chars: OUTPUT_CHARS,
+            output_items: OUTPUT_ITEMS,
+        }
+    }
+}
+
+impl Limits {
+    /// The limits of the keelgate build, where a program runs next to those of
+    /// other people (docs/features/keelgate-build/spec.md, FR-16).
+    pub fn keelgate() -> Self {
+        Self {
+            max_calls: Some(500),
+            max_time: Some(Duration::from_secs(30 * 60)),
+            busy: Some(Duration::from_secs(30)),
+            waiting_chars: Some(8 * 1024 * 1024),
+            output_chars: 4 * 1024 * 1024,
+            output_items: 10_000,
+            ..Self::default()
         }
     }
 }
@@ -77,9 +121,11 @@ pub struct Call {
 pub type Reply = Result<Json, String>;
 
 /// Which limit stopped a program.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Limit {
     Time,
+    /// Too much computing between the tool calls.
+    Busy,
     Memory,
     Calls,
     Cancelled,
@@ -100,7 +146,11 @@ impl Limit {
                 "The program ran out of time ({} s limit).",
                 limits.time.as_secs()
             ),
-            Limit::Output => OUTPUT_LIMIT_MESSAGE.into(),
+            Limit::Busy => format!(
+                "The program computed for too long ({} s limit, without the time of its tool calls).",
+                limits.busy.unwrap_or_default().as_secs()
+            ),
+            Limit::Output => output_limit_message(limits),
             Limit::Memory => format!(
                 "The program ran out of memory ({} MB limit).",
                 limits.memory_bytes / (1024 * 1024)
@@ -115,7 +165,7 @@ impl Limit {
 }
 
 /// One piece of a program's output, in the order it was made (FR-28).
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Item {
     /// `text(value)`.
     Text(String),
@@ -126,7 +176,7 @@ pub enum Item {
 }
 
 /// What a program produced.
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Serialize, Deserialize)]
 pub struct Outcome {
     /// The value of the last expression, as JSON (`None` for `undefined`).
     pub value: Option<Json>,
@@ -147,7 +197,7 @@ pub struct Outcome {
     pub limit: Option<Limit>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ProgramError {
     pub message: String,
     pub line: Option<u32>,
@@ -168,11 +218,20 @@ pub struct Program<'a> {
     pub calls: tokio::sync::mpsc::UnboundedSender<Call>,
 }
 
+/// A call without a reply: how to settle its promise, and its arguments' size.
+type Pending = (
+    Persistent<Function<'static>>,
+    Persistent<Function<'static>>,
+    usize,
+);
+
 /// Shared between the worker loop and the host functions.
 struct Shared {
     next_id: u64,
     calls: usize,
-    pending: HashMap<u64, (Persistent<Function<'static>>, Persistent<Function<'static>>)>,
+    pending: HashMap<u64, Pending>,
+    /// Characters of arguments in the pending calls.
+    waiting: usize,
     items: Vec<Item>,
     store_writes: Vec<(String, Option<String>)>,
     /// Characters of text and image data output so far.
@@ -187,7 +246,8 @@ struct Shared {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Halt {
     Exit,
-    Output,
+    /// It reached a limit that it could catch the error of.
+    Limit,
 }
 
 /// Run `program` to completion. Blocking.
@@ -201,17 +261,22 @@ pub fn run(program: Program<'_>) -> Outcome {
     let started = Instant::now();
     let interrupt = Rc::new(RefCell::new(None::<Limit>));
     let halt = Rc::new(Cell::new(None::<Halt>));
+    // Time spent waiting for replies.
+    let waited = Rc::new(Cell::new(Duration::ZERO));
     {
         let cancel = program.cancel.clone();
         let paused = program.paused.clone();
         let time = program.limits.time;
         let interrupt = interrupt.clone();
         let halt = halt.clone();
+        let (busy, waited) = (program.limits.busy, waited.clone());
         runtime.set_interrupt_handler(Some(Box::new(move || {
             if halt.get().is_some() {
                 return true;
             }
-            let hit = over_limits(&cancel, paused.as_ref(), time, started);
+            let computed = || started.elapsed().saturating_sub(waited.get());
+            let hit = over_limits(&cancel, paused.as_ref(), time, started)
+                .or_else(|| busy.filter(|busy| computed() > *busy).map(|_| Limit::Busy));
             if let Some(limit) = hit {
                 interrupt.borrow_mut().get_or_insert(limit);
             }
@@ -227,6 +292,7 @@ pub fn run(program: Program<'_>) -> Outcome {
         next_id: 1,
         calls: 0,
         pending: HashMap::new(),
+        waiting: 0,
         items: Vec::new(),
         store_writes: Vec::new(),
         chars: 0,
@@ -275,10 +341,13 @@ pub fn run(program: Program<'_>) -> Outcome {
             }
         };
         drive(
-            &ctx, &promise, &shared, &halt, &program, &reply_rx, &interrupt, started,
+            &ctx, &promise, &shared, &halt, &program, &reply_rx, &interrupt, started, &waited,
         )
     });
 
+    // Without room for an error QuickJS throws `null`.
+    let used = u64::try_from(runtime.memory_usage().malloc_size).unwrap_or_default();
+    let full = used >= program.limits.memory_bytes as u64 / 10 * 9;
     // Persistent handles must go before the runtime does.
     let mut state = shared.borrow_mut();
     state.pending.clear();
@@ -300,7 +369,8 @@ pub fn run(program: Program<'_>) -> Outcome {
         other => other.to_string().len(),
     });
     if outcome.value.is_some()
-        && (state.chars + value_chars > OUTPUT_CHARS || state.items.len() >= OUTPUT_ITEMS)
+        && (state.chars + value_chars > program.limits.output_chars
+            || state.items.len() >= program.limits.output_items)
     {
         state.limit.get_or_insert(Limit::Output);
     }
@@ -308,7 +378,7 @@ pub fn run(program: Program<'_>) -> Outcome {
         outcome
             .error
             .as_ref()
-            .filter(|e| e.message.contains("out of memory"))
+            .filter(|e| e.message.contains("out of memory") || e.message == NOT_AN_ERROR && full)
             .map(|_| Limit::Memory)
     });
     if let Some(limit) = limit {
@@ -317,7 +387,7 @@ pub fn run(program: Program<'_>) -> Outcome {
         // An interrupt for time or a stop has no reliable line (QuickJS
         // reports where the function began), so none is given.
         let line = match limit {
-            Limit::Time | Limit::Cancelled => None,
+            Limit::Time | Limit::Busy | Limit::Cancelled => None,
             _ => outcome.error.as_ref().and_then(|e| e.line),
         };
         outcome.error = Some(ProgramError { line, message });
@@ -362,11 +432,11 @@ fn failed(message: String) -> Outcome {
 }
 
 /// Refuse anything more from a program that has ended (FR-28).
-fn halted(ctx: &Ctx<'_>, halt: &Cell<Option<Halt>>) -> rquickjs::Result<()> {
+fn halted(ctx: &Ctx<'_>, halt: &Cell<Option<Halt>>, too_much: &str) -> rquickjs::Result<()> {
     match halt.get() {
         None => Ok(()),
         Some(Halt::Exit) => Err(Exception::throw_message(ctx, "the program has exited")),
-        Some(Halt::Output) => Err(Exception::throw_range(ctx, OUTPUT_LIMIT_MESSAGE)),
+        Some(Halt::Limit) => Err(Exception::throw_range(ctx, too_much)),
     }
 }
 
@@ -386,15 +456,29 @@ fn install_host<'js>(
     let call_halt = halt.clone();
     let calls = program.calls.clone();
     let max_calls = program.limits.max_calls;
+    let max_waiting = program.limits.waiting_chars;
+    let too_much = output_limit_message(&program.limits);
+    let call_too_much = too_much.clone();
     let call = Function::new(
         ctx.clone(),
         move |ctx: Ctx<'js>, name: String, args: String| -> rquickjs::Result<Promise<'js>> {
-            halted(&ctx, &call_halt)?;
+            halted(&ctx, &call_halt, &call_too_much)?;
+            let size = args.len();
+            if max_waiting.is_some() && name.len() > MAX_NAME {
+                return Err(Exception::throw_type(&ctx, "the tool's name is too long"));
+            }
+            if max_waiting.is_some_and(|max| call_shared.borrow().waiting + size > max) {
+                return Err(Exception::throw_range(
+                    &ctx,
+                    "too much data in tool calls that are not finished: await some of them first",
+                ));
+            }
             let args: Json = serde_json::from_str(&args)
                 .map_err(|e| Exception::throw_type(&ctx, &format!("arguments: {e}")))?;
             let mut state = call_shared.borrow_mut();
             if let Some(max_calls) = max_calls.filter(|max| state.calls >= *max) {
                 state.limit.get_or_insert(Limit::Calls);
+                call_halt.set(Some(Halt::Limit));
                 return Err(Exception::throw_range(
                     &ctx,
                     &format!("The program reached the limit of {max_calls} tool calls."),
@@ -409,8 +493,10 @@ fn install_host<'js>(
                 (
                     Persistent::save(&ctx, resolve),
                     Persistent::save(&ctx, reject),
+                    size,
                 ),
             );
+            state.waiting += size;
             let sent = calls.send(Call {
                 id,
                 name,
@@ -419,6 +505,7 @@ fn install_host<'js>(
             });
             if sent.is_err() {
                 state.pending.remove(&id);
+                state.waiting -= size;
                 return Err(Exception::throw_internal(&ctx, "the code tool has stopped"));
             }
             Ok(promise)
@@ -427,10 +514,11 @@ fn install_host<'js>(
     globals.set("__evo_call", call)?;
     let log_shared = shared.clone();
     let log_halt = halt.clone();
+    let (max_chars, max_items) = (program.limits.output_chars, program.limits.output_items);
     let log = Function::new(
         ctx.clone(),
         move |ctx: Ctx<'js>, kind: i32, text: String| -> rquickjs::Result<()> {
-            halted(&ctx, &log_halt)?;
+            halted(&ctx, &log_halt, &too_much)?;
             if kind == 5 {
                 // A `store()` write: `[key, json | null]`, not output.
                 let write: (String, Option<String>) = serde_json::from_str(&text)
@@ -458,10 +546,10 @@ fn install_host<'js>(
                 Item::Image { data, .. } => data.len(),
             };
             let mut state = log_shared.borrow_mut();
-            if state.chars + size > OUTPUT_CHARS || state.items.len() >= OUTPUT_ITEMS {
+            if state.chars + size > max_chars || state.items.len() >= max_items {
                 state.limit.get_or_insert(Limit::Output);
-                log_halt.set(Some(Halt::Output));
-                return Err(Exception::throw_range(&ctx, OUTPUT_LIMIT_MESSAGE));
+                log_halt.set(Some(Halt::Limit));
+                return Err(Exception::throw_range(&ctx, &too_much));
             }
             state.chars += size;
             if let Item::Console { error, line } = &item {
@@ -497,6 +585,7 @@ fn drive<'js>(
     replies: &mpsc::Receiver<(u64, Reply)>,
     interrupt: &Rc<RefCell<Option<Limit>>>,
     started: Instant,
+    waited: &Cell<Duration>,
 ) -> Outcome {
     loop {
         while ctx.execute_pending_job() {}
@@ -527,7 +616,10 @@ fn drive<'js>(
                     .into(),
             );
         }
-        let reply = match replies.recv_timeout(TICK) {
+        let from = Instant::now();
+        let reply = replies.recv_timeout(TICK);
+        waited.set(waited.get() + from.elapsed());
+        let reply = match reply {
             Ok(reply) => reply,
             Err(mpsc::RecvTimeoutError::Timeout) => {
                 // Let the interrupt handler see time and cancellation even
@@ -543,8 +635,13 @@ fn drive<'js>(
             }
         };
         let (id, reply) = reply;
-        let handles = shared.borrow_mut().pending.remove(&id);
-        let Some((resolve, reject)) = handles else {
+        let handles = {
+            let mut state = shared.borrow_mut();
+            let handles = state.pending.remove(&id);
+            state.waiting -= handles.as_ref().map_or(0, |(_, _, size)| *size);
+            handles
+        };
+        let Some((resolve, reject, _)) = handles else {
             continue;
         };
         let settled = match reply {
@@ -622,7 +719,7 @@ fn thrown_outcome<'js>(_ctx: &Ctx<'js>, thrown: Value<'js>) -> Outcome {
                 .as_string()
                 .and_then(|s| s.to_string().ok())
                 .or_else(|| thrown.as_number().map(|n| n.to_string()))
-                .unwrap_or_else(|| "a non-Error value was thrown".into()),
+                .unwrap_or_else(|| NOT_AN_ERROR.into()),
             None,
         ),
     };

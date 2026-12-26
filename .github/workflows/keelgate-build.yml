@@ -53,7 +53,7 @@ jobs:
       - name: The left out crates are not in the build
         run: |
           tree=$(cargo tree $SLIM --edges normal --prefix none --format '{p}' | cut -d' ' -f1 | sort -u)
-          for name in evo-office evo-web evo-lsp evo-plugins rquickjs notify libloading crossterm; do
+          for name in evo-office evo-web evo-lsp evo-plugins notify libloading crossterm; do
             if grep -qx "$name" <<<"$tree"; then
               echo "::error::$name is in the keelgate build"
               exit 1

@@ -49,6 +49,8 @@ pub fn event_tag_for(event: &AgentEvent) -> Option<EventTag> {
         AgentEvent::ToolExecutionStart { .. } => Some(EventTag::ToolExecutionStart),
         AgentEvent::ToolExecutionUpdate { .. } => Some(EventTag::ToolExecutionUpdate),
         AgentEvent::ToolExecutionEnd { .. } => Some(EventTag::ToolExecutionEnd),
+        // Extensions observe a tool program's own calls apart.
+        AgentEvent::ToolProgramCall { .. } => None,
     }
 }
 
@@ -204,7 +206,7 @@ pub fn translate(event: &AgentEvent) -> Option<StablePluginEvent> {
             Some(StablePluginEvent::empty(tag))
         }
 
-        AgentEvent::RetryScheduled { .. } => None,
+        AgentEvent::RetryScheduled { .. } | AgentEvent::ToolProgramCall { .. } => None,
     }
 }
 

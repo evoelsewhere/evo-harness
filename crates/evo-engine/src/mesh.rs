@@ -279,6 +279,12 @@ impl LocalRouter {
         self.tx.subscribe()
     }
 
+    /// Events that some reader of [`Self::feed`] has not read yet.
+    #[cfg(not(feature = "full"))]
+    pub fn unread(&self) -> usize {
+        self.tx.len()
+    }
+
     /// A new subscriber, at level `none` until it subscribes.
     pub fn subscriber(&self) -> Subscriber<'_> {
         let id = self.ids.fetch_add(1, Ordering::Relaxed) + 1;

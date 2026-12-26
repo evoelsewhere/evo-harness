@@ -6,12 +6,19 @@
 //! tool call it makes goes through [`bridge`] to the tool program capability,
 //! so it is checked like a direct call (FR-10). The API it sees is
 //! `prelude.js` (FR-5, FR-6).
+//!
+//! In the keelgate build the interpreter is in a process of its own
+//! ([`process`]), the limits are tighter, and a program has neither `models`
+//! nor `store` (docs/features/keelgate-build/spec.md, FR-15 – FR-18).
 
 pub mod bridge;
 pub mod declarations;
 pub mod output;
+#[cfg(not(feature = "full"))]
+pub mod process;
 pub mod runtime;
 pub mod source;
+#[cfg(feature = "full")]
 pub mod store;
 
 use std::sync::Arc;
@@ -40,6 +47,13 @@ const DETAILS_CHARS: usize = 64 * 1024;
 /// The most `text()` items `details` keeps.
 const DETAILS_TEXTS: usize = 256;
 
+/// Run after the API: what this build has not is not there.
+#[cfg(feature = "full")]
+const LEFT_OUT: &str = "";
+#[cfg(not(feature = "full"))]
+const LEFT_OUT: &str =
+    "for (const name of [\"models\", \"store\", \"load\"]) delete globalThis[name];";
+
 pub struct CodeTool {
     schema: Tool,
     limits: runtime::Limits,
@@ -62,11 +76,23 @@ pub fn create_code_tool_described(description: String) -> Arc<dyn AgentTool> {
             description,
             ..schema()
         },
-        limits: runtime::Limits::default(),
+        limits: own_limits(),
     };
     register_view();
     Arc::new(tool)
 }
+
+/// The limits of this build.
+fn own_limits() -> runtime::Limits {
+    match cfg!(feature = "full") {
+        true => runtime::Limits::default(),
+        false => runtime::Limits::keelgate(),
+    }
+}
+
+/// The most tokens a program's `max_output_tokens` may ask for in the keelgate
+/// build; `evo` has no limit.
+pub const MAX_OUTPUT_TOKENS: u64 = 25_000;
 
 fn register_view() {
     crate::hooks::register_output_view(
@@ -147,10 +173,14 @@ impl AgentTool for CodeTool {
             Ok(parsed) => {
                 let mut limits = self.limits.clone();
                 if let Some(ms) = parsed.timeout_ms {
-                    limits.time = Duration::from_millis(ms);
+                    let asked = Duration::from_millis(ms);
+                    limits.time = limits.max_time.map_or(asked, |max| asked.min(max));
                 }
                 let mut run = run_program(&program, parsed.code, limits).await;
-                run.max_output_tokens = parsed.max_output_tokens;
+                run.max_output_tokens = match cfg!(feature = "full") {
+                    true => parsed.max_output_tokens,
+                    false => parsed.max_output_tokens.map(|n| n.min(MAX_OUTPUT_TOKENS)),
+                };
                 run
             }
             Err(message) => Run {
@@ -211,14 +241,18 @@ async fn run_program(program: &Arc<ToolProgram>, code: String, limits: runtime::
         })
         .collect();
     // This chat's stored values (FR-31).
+    #[cfg(feature = "full")]
     let host = crate::code_mode::host();
+    #[cfg(feature = "full")]
     let stored = match &host {
         Some(harness) => store::snapshot(harness).await,
         None => serde_json::Map::new(),
     };
+    #[cfg(not(feature = "full"))]
+    let stored = serde_json::Map::new();
     let quoted = |value: Value| serde_json::to_string(&value.to_string()).unwrap_or_default();
     let prelude = format!(
-        "globalThis.__evo_catalog = JSON.parse({});\nglobalThis.__evo_namespaces = JSON.parse({});\nglobalThis.__evo_store = JSON.parse({});\n{PRELUDE}",
+        "globalThis.__evo_catalog = JSON.parse({});\nglobalThis.__evo_namespaces = JSON.parse({});\nglobalThis.__evo_store = JSON.parse({});\n{PRELUDE}\n{LEFT_OUT}",
         quoted(catalog(program)),
         quoted(Value::Array(namespaces)),
         quoted(Value::Object(stored)),
@@ -230,8 +264,12 @@ async fn run_program(program: &Arc<ToolProgram>, code: String, limits: runtime::
     let paused: Arc<dyn Fn() -> Duration + Send + Sync> =
         Arc::new(move || weak.upgrade().map(|p| p.paused()).unwrap_or_default());
     let worker_limits = limits.clone();
+    #[cfg(not(feature = "full"))]
+    use process::run as interpret;
+    #[cfg(feature = "full")]
+    use runtime::run as interpret;
     let outcome = tokio::task::spawn_blocking(move || {
-        runtime::run(runtime::Program {
+        interpret(runtime::Program {
             code: &code,
             prelude: &prelude,
             limits: worker_limits,
@@ -253,6 +291,7 @@ async fn run_program(program: &Arc<ToolProgram>, code: String, limits: runtime::
     program.cancel_all();
     let served = served.await.unwrap_or_default();
     // A program that succeeded keeps what it stored (FR-31).
+    #[cfg(feature = "full")]
     if outcome.error.is_none() && stopped.is_none() {
         if let Some(harness) = &host {
             store::save(harness, &outcome.store_writes).await;
@@ -448,6 +487,9 @@ fn build_result(code: &str, description: &str, run: Run) -> AgentToolResult {
             "args": call.args, "output": call.output, "details": call.details,
         })).collect::<Vec<_>>(),
     });
+    if !served.notes.is_empty() {
+        details["notes"] = json!(served.notes);
+    }
     if let Some(path) = &shown.output_path {
         details["outputPath"] = json!(path);
     }
@@ -470,6 +512,7 @@ fn build_result(code: &str, description: &str, run: Run) -> AgentToolResult {
         });
     }
     let mut content = shown.content;
+    content.extend(served.notes.iter().map(TextContentOrImage::text));
     content.extend(served.images);
     AgentToolResult {
         content,
@@ -589,6 +632,13 @@ fn hook_apply(result: &AgentToolResult, copy: &Value) -> Option<AgentToolResult>
         .content
         .iter()
         .filter(|part| matches!(part, TextContentOrImage::Image(_)));
+    // They are of the calls' hooks, not of the program: they stay.
+    let notes = details["notes"].as_array().into_iter().flatten();
+    content.extend(
+        notes
+            .filter_map(Value::as_str)
+            .map(TextContentOrImage::text),
+    );
     for (index, image) in images.enumerate() {
         if let Some(line) = lines.get(index) {
             content.push(TextContentOrImage::text(*line));

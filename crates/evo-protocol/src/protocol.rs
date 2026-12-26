@@ -265,6 +265,8 @@ impl RemoteEvent {
                 is_error: *is_error,
                 result: tool_result_json(result),
             },
+            // The engine's projection adds `parentToolCallId`.
+            AgentEvent::ToolProgramCall { event, .. } => Self::from_agent_event(event),
         }
     }
 }

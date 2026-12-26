@@ -550,6 +550,10 @@ pub fn is_retryable_assistant_error(message: &AssistantMessage) -> bool {
         "provider returned error",
         "exceeded request buffer limit while retrying upstream",
         "network error",
+        // No answer came at all: the request could not be sent, or the
+        // connection broke (`evo-ai`'s wording). A gateway that restarts looks
+        // like this.
+        "http transport error",
         "connection error",
         "connection refused",
         "connection lost",
@@ -1105,6 +1109,20 @@ mod tests {
             message.error_message = Some(format!("{kind}: try later"));
             assert!(is_retryable_assistant_error(&message), "{kind}");
         }
+    }
+
+    /// What `evo-ai` says of a request that got no answer, as from a gateway
+    /// that restarts.
+    #[test]
+    fn a_request_without_an_answer_is_retryable() {
+        let error = evo_ai::error::AiError::http(
+            None,
+            "http transport error: error sending request for url (http://gateway:8081/v1/chat/completions)",
+        );
+        let mut message = AssistantMessage::empty(evo_ai::types::Api::Faux, "p", "m", 0);
+        message.stop_reason = StopReason::Error;
+        message.error_message = Some(error.to_string());
+        assert!(is_retryable_assistant_error(&message), "{error}");
     }
 
     /// A host error that fails a turn closed so a recorded tool call cannot run

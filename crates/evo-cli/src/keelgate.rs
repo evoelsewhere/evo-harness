@@ -48,6 +48,11 @@ use clap::Parser;
 pub use failure::{Failure, EXIT_FAILED, EXIT_STOPPED, EXIT_USAGE, STOPPED};
 
 fn main() -> ExitCode {
+    // The third thing this program can be: the interpreter of a program that the
+    // agent wrote. It has none of the rest.
+    if let Some(code) = evo_engine::keelgate::run_as_interpreter() {
+        return ExitCode::from(code as u8);
+    }
     // No command may ever reach the machine's own shell (spec FR-6). First, for
     // both halves of this program.
     evo_tools::require_shell_path();

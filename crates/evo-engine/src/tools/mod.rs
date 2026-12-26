@@ -5,7 +5,6 @@
 //! ADR 0014.
 
 pub mod agent;
-#[cfg(feature = "full")]
 pub mod code;
 #[cfg(feature = "full")]
 pub mod docs;
@@ -20,6 +19,8 @@ pub mod memory;
 pub mod mesh;
 #[cfg(feature = "full")]
 pub mod models;
+#[cfg(not(feature = "full"))]
+pub(crate) use crate::absent::models;
 pub mod skill;
 #[cfg(feature = "full")]
 pub mod tool_search;
