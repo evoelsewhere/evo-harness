@@ -156,7 +156,7 @@ async fn abort_returns_error() {
 async fn persists_truncated_full_output_to_temp_file() {
     let (env, ctx) = fresh_context();
     // Emit DEFAULT_MAX_LINES + 1 lines — exceeds the line cap, triggers the
-    // post-stream temp-file spill.
+    // temp-file spill.
     let lines: String = (0..(DEFAULT_MAX_LINES + 1))
         .map(|i| format!("line-{}", i + 1))
         .collect::<Vec<_>>()
@@ -314,4 +314,29 @@ async fn real_shell_honors_fallback_and_explicit_timeouts() {
         let msg = err_text(&result.expect_err("slow command must time out"));
         assert!(msg.contains("Command timed out after 0.1s"), "{msg}");
     }
+}
+
+#[tokio::test]
+async fn full_output_holds_the_first_line() {
+    let (env, ctx) = fresh_context();
+    let lines: String = (0..40_000).map(|i| format!("line-{}\n", i + 1)).collect();
+    env.register_shell("big", ShellScript::success(lines.clone()))
+        .await;
+    let tool = evo_tools::create_bash_tool(&ctx, None);
+    let r = run_bash(tool, serde_json::json!({ "command": "big" }))
+        .await
+        .expect("ok");
+    let path = r
+        .details
+        .get("full_output_path")
+        .and_then(|v| v.as_str())
+        .expect("path");
+    let full = env.read_text_file(path, None).await.expect("read");
+    assert!(
+        full == lines,
+        "printed {} bytes, the file holds {} and starts with {:?}",
+        lines.len(),
+        full.len(),
+        full.lines().next()
+    );
 }
