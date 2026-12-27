@@ -14,28 +14,29 @@
 //! env — owns error rendering via `append_status`). There is NO time-based
 //! throttle here; throttling lives in the bash tool.
 //!
-//! **v1 divergence from the TS:** the TS initializes the temp file mid-stream
-//! (inside the stdout/stderr callback) and appends subsequent chunks. Doing
-//! async file I/O from a sync `FnMut` callback is unsound in Rust, so the v1
-//! port performs the spill in a single **post-stream** pass: the entire
-//! captured tail is written to the temp file after `exec` resolves. The
-//! `full_output_path` and truncation metadata are identical; only the timing
-//! of the file write differs. Tests verify the temp file exists when output
-//! exceeds limits — they don't depend on mid-stream creation.
+//! The temp file is made when the output first passes the inline limit, and
+//! each later chunk is appended while the command runs, up to
+//! [`MAX_FULL_OUTPUT`]. The stdout/stderr callbacks are not async, so they hand
+//! the text to a writer that runs beside `exec`. The path is known to the
+//! terminal [`ShellCaptureResult`] only, once the file is complete.
 
 use std::collections::HashMap;
-use std::path::PathBuf;
-use std::sync::Arc;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, MutexGuard};
 
-use tokio::sync::Mutex;
+use tokio::sync::mpsc::{unbounded_channel, UnboundedReceiver, UnboundedSender};
 use tokio_util::sync::CancellationToken;
 
 use crate::env::{ExecutionEnv, FileContent, ShellExecOptions};
-use crate::error::{ExecutionError, ExecutionErrorCode};
+use crate::error::{ExecutionError, ExecutionErrorCode, FileError};
 use crate::truncate::{
     trim_to_last_utf8_bytes, truncate_tail, TruncationLimit, TruncationOptions, TruncationResult,
     DEFAULT_MAX_LINES,
 };
+
+/// The most that the temp file holds of a command's output. The inline output is
+/// the end of it in any case.
+pub const MAX_FULL_OUTPUT: usize = 64 * 1024 * 1024;
 
 /// Bytes shown inline: the sandbox's limit (`DEFAULT_MAX_BYTES` unless set).
 fn inline_limit() -> usize {
@@ -101,10 +102,52 @@ struct CaptureState {
     has_open_line: bool,
     current_line_bytes: usize,
     full_output_path: Option<PathBuf>,
-    full_output_requested: bool,
+    /// Where the full output goes. None when the command has ended.
+    spill: Option<UnboundedSender<String>>,
+    /// Whether the output passed the inline limit, and how much of it was spilled.
+    spilling: bool,
+    spilled_bytes: usize,
+}
+
+/// The state is only ever held for a moment, and never across an await.
+fn held(state: &Mutex<CaptureState>) -> MutexGuard<'_, CaptureState> {
+    state.lock().unwrap_or_else(|e| e.into_inner())
 }
 
 impl CaptureState {
+    fn total_lines(&self) -> usize {
+        self.completed_lines + usize::from(self.has_open_line)
+    }
+
+    fn passed_inline_limit(&self) -> bool {
+        self.total_lines() > DEFAULT_MAX_LINES || self.total_bytes > inline_limit()
+    }
+
+    /// Hands `text`, the newest chunk, to the file. The first time, that is all
+    /// of the output so far: until the limit is passed, the tail still holds it.
+    fn spill(&mut self, text: &str) {
+        let first = !self.spilling;
+        if first && !self.passed_inline_limit() {
+            return;
+        }
+        self.spilling = true;
+        let Some(file) = &self.spill else { return };
+        let text = if first { &self.tail_output } else { text };
+        let room = MAX_FULL_OUTPUT - self.spilled_bytes;
+        let _ = if text.len() <= room {
+            self.spilled_bytes += text.len();
+            file.send(text.to_owned())
+        } else {
+            let fits = trim_to_first(text, room);
+            let sent = file.send(format!(
+                "{fits}\n\n[The output goes on. This file holds its first {} MB.]\n",
+                MAX_FULL_OUTPUT / (1024 * 1024)
+            ));
+            self.spill = None;
+            sent
+        };
+    }
+
     fn ingest_chunk(&mut self, text: &str) {
         let text_bytes = text.len();
         self.total_bytes += text_bytes;
@@ -124,6 +167,7 @@ impl CaptureState {
             None => {}
         }
         self.tail_output.push_str(text);
+        self.spill(text);
         // Cap the in-memory tail at twice the inline limit.
         let trimmed = trim_to_last_utf8_bytes(&self.tail_output, inline_limit() * 2);
         if trimmed.len() != self.tail_output.len() {
@@ -140,8 +184,8 @@ impl CaptureState {
                 max_bytes: Some(max_bytes),
             },
         );
-        let total_lines = self.completed_lines + if self.has_open_line { 1 } else { 0 };
-        let truncated = total_lines > DEFAULT_MAX_LINES || self.total_bytes > max_bytes;
+        let total_lines = self.total_lines();
+        let truncated = self.passed_inline_limit();
         let truncated_by = if truncated {
             tail_truncation
                 .truncated_by
@@ -172,6 +216,14 @@ impl CaptureState {
             last_line_bytes: self.current_line_bytes,
         }
     }
+}
+
+/// The start of `text`, `most` bytes at most and no character cut.
+fn trim_to_first(text: &str, mut most: usize) -> &str {
+    while !text.is_char_boundary(most) {
+        most -= 1;
+    }
+    &text[..most]
 }
 
 /// Sanitize a chunk: drop C0 controls (except TAB/LF/CR) and interlinear
@@ -246,14 +298,18 @@ fn skip_escape_sequence(chars: &mut std::iter::Peekable<std::str::Chars<'_>>) {
 }
 
 /// Mirrors `executeShellWithCapture`. Drives `env.exec` with on_stdout/on_stderr
-/// callbacks that fold into [`CaptureState`], spills to a temp file in a
-/// post-stream pass, and returns the terminal [`ShellCaptureResult`].
+/// callbacks that fold into [`CaptureState`], spills to a temp file beside it, and
+/// returns the terminal [`ShellCaptureResult`].
 pub async fn execute_shell_with_capture(
     env: &Arc<dyn ExecutionEnv>,
     command: &str,
     options: ShellCaptureOptions<'_>,
 ) -> Result<ShellCaptureResult, ExecutionError> {
-    let state = Arc::new(Mutex::new(CaptureState::default()));
+    let (spill, spilled) = unbounded_channel();
+    let state = Arc::new(Mutex::new(CaptureState {
+        spill: Some(spill),
+        ..Default::default()
+    }));
 
     // The user on_chunk callback. Both streams fire it (the TS wires both to the
     // same onChunk); we share it via Arc<Mutex<Option<Box>>> so both closures can
@@ -270,10 +326,7 @@ pub async fn execute_shell_with_capture(
         // state? The TS calls onChunk after updating, with the post-chunk
         // progress. We match: ingest first, then snapshot.
         let snap = {
-            let mut s = match state_stdout.try_lock() {
-                Ok(g) => g,
-                Err(_) => return, // contention — skip this chunk's callback
-            };
+            let mut s = held(&state_stdout);
             s.ingest_chunk(&text);
             s.create_progress()
         };
@@ -295,10 +348,7 @@ pub async fn execute_shell_with_capture(
     let on_stderr: Box<dyn FnMut(&str) + Send> = Box::new(move |chunk: &str| {
         let text = sanitize_and_strip_cr(chunk);
         let snap = {
-            let mut s = match state_stderr.try_lock() {
-                Ok(g) => g,
-                Err(_) => return,
-            };
+            let mut s = held(&state_stderr);
             s.ingest_chunk(&text);
             s.create_progress()
         };
@@ -324,35 +374,22 @@ pub async fn execute_shell_with_capture(
         on_stderr: Some(on_stderr),
     };
 
-    let exec_result = env.exec(command, exec_opts).await;
-
-    // Post-stream safety net: if truncated and no temp file yet, init it now
-    // with the captured tail.
-    {
-        let progress = state.lock().await.create_progress();
-        if progress.truncation.truncated {
-            let s = state.lock().await;
-            if !s.full_output_requested {
-                let initial = s.tail_output.clone();
-                drop(s);
-                match init_full_output_file(env.clone(), &initial, options.cancel).await {
-                    Ok(path) => {
-                        let mut s2 = state.lock().await;
-                        s2.full_output_path = Some(path);
-                        s2.full_output_requested = true;
-                    }
-                    Err(e) => {
-                        // Spill failure is non-fatal — the capture still
-                        // returns; the truncation metadata is present, just no
-                        // fullOutputPath. Log via tracing.
-                        tracing::warn!("bash full-output temp file init failed: {e}");
-                    }
-                }
-            }
-        }
+    let run = async {
+        let result = env.exec(command, exec_opts).await;
+        // Nothing more comes, which ends the writer.
+        held(&state).spill = None;
+        result
+    };
+    let (exec_result, full_output) =
+        tokio::join!(run, write_full_output(env, spilled, options.cancel));
+    match full_output {
+        Ok(path) => held(&state).full_output_path = path,
+        // The capture still returns, with its truncation metadata and no path:
+        // a file that lacks a part is not the full output.
+        Err(e) => tracing::warn!("the full output of a command was not kept: {e}"),
     }
 
-    let progress = state.lock().await.create_progress();
+    let progress = held(&state).create_progress();
     // Pull the scalar/move fields out once so we never read a partially-moved
     // `progress` (e.g. `progress.truncation.truncated` after `truncation:` moved it).
     let ShellCaptureProgress {
@@ -408,26 +445,28 @@ pub async fn execute_shell_with_capture(
     }
 }
 
-/// Create the temp file with initial content. Mirrors `ensureFullOutputFile`'s
-/// first-call path: `env.createTempFile({prefix:"bash-", suffix:".log"})` +
-/// `appendFile(path, initialContent)`.
-async fn init_full_output_file(
-    env: Arc<dyn ExecutionEnv>,
-    initial: &str,
+/// Writes the output to a temp file as it comes and returns its path, or none for
+/// a command that stayed within the inline limit.
+async fn write_full_output(
+    env: &Arc<dyn ExecutionEnv>,
+    mut spilled: UnboundedReceiver<String>,
     cancel: Option<&CancellationToken>,
-) -> Result<PathBuf, ExecutionError> {
-    let path = env
-        .create_temp_file("bash-", ".log", cancel)
-        .await
-        .map_err(|e| ExecutionError::new(ExecutionErrorCode::Unknown, e.to_string()))?;
-    crate::full_output::remember(&path);
-    env.append_file(
-        &path.to_string_lossy(),
-        FileContent::Text(initial.to_string()),
-        cancel,
-    )
-    .await
-    .map_err(|e| ExecutionError::new(ExecutionErrorCode::Unknown, e.to_string()))?;
+) -> Result<Option<PathBuf>, FileError> {
+    let mut path = None;
+    while let Some(mut text) = spilled.recv().await {
+        // A file is opened for each append, so what has come meanwhile goes along.
+        while let Ok(more) = spilled.try_recv() {
+            text.push_str(&more);
+        }
+        if path.is_none() {
+            let made = env.create_temp_file("bash-", ".log", cancel).await?;
+            crate::full_output::remember(&made);
+            path = Some(made);
+        }
+        let to = path.as_deref().unwrap_or(Path::new("")).to_string_lossy();
+        env.append_file(&to, FileContent::Text(text), cancel)
+            .await?;
+    }
     Ok(path)
 }
 
@@ -485,5 +524,33 @@ mod tests {
         assert_eq!(p.truncation.total_lines, 3);
         assert!(!p.truncation.truncated);
         assert_eq!(p.output, "line1\nline2\nline3");
+    }
+
+    #[test]
+    fn spills_from_the_first_byte_and_stops_at_the_most() {
+        let (to, mut file) = unbounded_channel();
+        let mut s = CaptureState {
+            spill: Some(to),
+            ..Default::default()
+        };
+        s.ingest_chunk("first\n");
+        assert!(
+            file.try_recv().is_err(),
+            "nothing is spilled below the limit"
+        );
+        s.ingest_chunk(&"x\n".repeat(DEFAULT_MAX_LINES));
+        assert!(file.try_recv().unwrap().starts_with("first\nx\n"));
+        s.ingest_chunk("next\n");
+        assert_eq!(file.try_recv().unwrap(), "next\n");
+
+        s.spilled_bytes = MAX_FULL_OUTPUT - 2;
+        s.ingest_chunk("a\u{e9}b");
+        let last = file.try_recv().unwrap();
+        assert!(
+            last.starts_with("a\n\n[The output goes on. This file holds its first 64 MB.]"),
+            "{last}"
+        );
+        s.ingest_chunk("more");
+        assert!(file.try_recv().is_err(), "the file is full");
     }
 }
