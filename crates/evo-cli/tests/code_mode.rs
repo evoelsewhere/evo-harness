@@ -83,8 +83,10 @@ fn a_command_gives_its_own_output_whole_and_no_other_file() {
     );
     let told = run_code(&world, &code);
     assert!(told.contains("Script completed"), "{told}");
-    // Shown to the agent it would be cut at 50 KB.
-    assert!(told.contains(r#""size":102400"#), "{told}");
+    // Shown to the agent it would be cut at 50 KB. This is all of it.
+    let whole = (1..=60_000).map(|n| format!("{n}\n").len()).sum::<usize>() + "end\n".len();
+    assert!(told.contains(&format!(r#""size":{whole}"#)), "{told}");
+    assert!(told.contains(r#""first":"1\n2\n""#), "{told}");
     assert!(!told.contains("SECRET"), "{told}");
     // It is what the command printed, so the program gets it as such.
     assert_eq!(told.matches("Showing lines 1-1").count(), 2, "{told}");
