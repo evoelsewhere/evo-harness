@@ -57,8 +57,14 @@ pub(crate) fn git(args: &[&str], cwd: Option<&std::path::Path>) -> Result<String
     }
 }
 
-/// Copy a folder, leaving out `.git`.
-pub(crate) fn copy_dir(from: &std::path::Path, to: &std::path::Path) -> Result<(), String> {
+/// Copy a folder, leaving out `.git`. A link is followed only to a file of
+/// the repository `root` (a canonical path) the folder is in, so a plugin
+/// cannot take in other files of this computer.
+pub(crate) fn copy_dir(
+    from: &std::path::Path,
+    to: &std::path::Path,
+    root: &std::path::Path,
+) -> Result<(), String> {
     std::fs::create_dir_all(to).map_err(|e| format!("{}: {e}", to.display()))?;
     for entry in std::fs::read_dir(from).map_err(|e| format!("{}: {e}", from.display()))? {
         let entry = entry.map_err(|e| e.to_string())?;
@@ -67,9 +73,22 @@ pub(crate) fn copy_dir(from: &std::path::Path, to: &std::path::Path) -> Result<(
             continue;
         }
         let target = to.join(&name);
-        if entry.file_type().map_err(|e| e.to_string())?.is_dir() {
-            copy_dir(&entry.path(), &target)?;
+        let kind = entry.file_type().map_err(|e| e.to_string())?;
+        if kind.is_dir() {
+            copy_dir(&entry.path(), &target, root)?;
         } else {
+            let own = |real: std::path::PathBuf| {
+                real.is_file()
+                    && real
+                        .strip_prefix(root)
+                        .is_ok_and(|path| path.components().all(|c| c.as_os_str() != ".git"))
+            };
+            if kind.is_symlink() && !entry.path().canonicalize().is_ok_and(own) {
+                return Err(format!(
+                    "`{}` is a link to something other than a file of the repository",
+                    name.to_string_lossy()
+                ));
+            }
             std::fs::copy(entry.path(), &target)
                 .map_err(|e| format!("{}: {e}", target.display()))?;
         }

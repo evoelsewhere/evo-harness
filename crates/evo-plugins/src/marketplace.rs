@@ -15,7 +15,7 @@
 //! "url": <git url>, "ref"?}` or `{"source": "git-subdir", "url", "path",
 //! "ref"?}`.
 
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -165,6 +165,24 @@ pub enum PluginSource {
     },
 }
 
+/// `relative` in the folder `root`, refused when it leads out of it: with
+/// `..`, as an absolute path, or through a link.
+pub(crate) fn inside(root: &Path, relative: &Path) -> Result<PathBuf, String> {
+    let leaves = || format!("`{}` leaves the repository", relative.display());
+    let down = relative
+        .components()
+        .all(|c| matches!(c, Component::Normal(_) | Component::CurDir));
+    let text = relative.to_string_lossy();
+    if !down || text.split(['/', '\\']).any(|p| p == "..") {
+        return Err(leaves());
+    }
+    let path = root.join(relative);
+    match (path.canonicalize(), root.canonicalize()) {
+        (Ok(real), Ok(root)) if !real.starts_with(&root) => Err(leaves()),
+        _ => Ok(path),
+    }
+}
+
 /// Resolve an entry's `source` against the marketplace.
 pub fn plugin_source(marketplace: &Marketplace, entry: &Value) -> Result<PluginSource, String> {
     let root_hint = marketplace.catalog().ok().and_then(|c| {
@@ -172,19 +190,16 @@ pub fn plugin_source(marketplace: &Marketplace, entry: &Value) -> Result<PluginS
             .and_then(Value::as_str)
             .map(str::to_string)
     });
-    let inside = |relative: &str| -> Result<PathBuf, String> {
+    let local = |relative: &str| -> Result<PathBuf, String> {
         let clean = relative.trim().trim_start_matches("./");
-        if clean.split(['/', '\\']).any(|p| p == "..") {
-            return Err(format!("`{relative}` leaves the marketplace"));
-        }
         let base = match (&root_hint, relative.starts_with("./")) {
-            (Some(hint), false) => marketplace.location.join(hint.trim_start_matches("./")),
-            _ => marketplace.location.clone(),
+            (Some(hint), false) => Path::new(hint.trim_start_matches("./")),
+            _ => Path::new(""),
         };
-        Ok(base.join(clean))
+        inside(&marketplace.location, &base.join(clean))
     };
     match entry.get("source") {
-        Some(Value::String(path)) => Ok(PluginSource::Local(inside(path)?)),
+        Some(Value::String(path)) => Ok(PluginSource::Local(local(path)?)),
         Some(Value::Object(source)) => {
             let get = |k: &str| source.get(k).and_then(Value::as_str).map(str::to_string);
             let reference = get("sha").or_else(|| get("ref"));
