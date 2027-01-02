@@ -23,6 +23,7 @@ import { openPath } from "@tauri-apps/plugin-opener";
 import { Markdown } from "@/components/markdown";
 import { Button } from "@/components/ui/button";
 import { ContextMenu, ContextMenuContent, ContextMenuTrigger } from "@/components/ui/context-menu";
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import {
   DropdownMenu,
   DropdownMenuCheckboxItem,
@@ -41,7 +42,8 @@ import { modKey } from "@/lib/platform";
 import { cn } from "@/lib/utils";
 import { useEngineStore } from "@/stores/engine-store";
 import { useFilesStore, type OpenFile } from "@/stores/files-store";
-import { CodeEditor, dropEditorState } from "./code-editor";
+import { saveEdits, unsavedAfterAutoSave } from "./close-files";
+import { CodeEditor, dropEditorState, editorText } from "./code-editor";
 import { isDocument } from "./document-kinds";
 import {
   fileName,
@@ -631,9 +633,11 @@ function FileView({ file, root, onLiveDeckChange }: { file: OpenFile; root: stri
   const autoSave = useFilesStore((s) => s.autoSave);
   const reveal = useFilesStore((s) => (s.reveal?.path === file.path ? s.reveal : null));
   const { save, load, markDirty, setAutoSave, consumeReveal, checkDisk } = useFilesStore.getState();
-  const [preview, setPreview] = React.useState(MARKDOWN.test(file.path));
+  const [preview, setPreview] = React.useState(MARKDOWN.test(file.path) && !file.dirty);
   const [cursor, setCursor] = React.useState<{ line: number; column: number } | null>(null);
-  const text = React.useRef<string | null>(null);
+  // Coming back to a file with unsaved edits: Save knows their text at once.
+  const [typed] = React.useState(() => editorText(file.path) ?? null);
+  const text = React.useRef<string | null>(typed);
   const timer = React.useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const content = file.content;
   const isText = content?.kind === "text";
@@ -675,9 +679,7 @@ function FileView({ file, root, onLiveDeckChange }: { file: OpenFile; root: stri
       clearTimeout(timer.current);
       const state = useFilesStore.getState();
       const current = state.files[file.path];
-      if (state.autoSave && current?.dirty && !current.conflict && text.current !== null) {
-        void state.save(file.path, text.current);
-      }
+      if (state.autoSave && current?.dirty && !current.conflict) void saveEdits(file.path, editorText);
     },
     [file.path],
   );
@@ -812,6 +814,7 @@ function FileView({ file, root, onLiveDeckChange }: { file: OpenFile; root: stri
               text={content.text}
               revision={file.revision}
               readOnly={content.lossy}
+              dirty={file.dirty}
               revealLine={reveal?.line}
               revealNonce={reveal?.nonce}
               gitBase={gitBase}
@@ -879,7 +882,7 @@ function useGitBase(root: string, path: string, isText: boolean): string | null 
 
 // ── Panel ───────────────────────────────────────────────────────────────────
 
-function FileTab({ path, active, dirty }: { path: string; active: boolean; dirty: boolean }) {
+function FileTab({ path, active, dirty, onClose }: { path: string; active: boolean; dirty: boolean; onClose(): void }) {
   const { select } = useFilesStore.getState();
   const name = fileName(path);
   return (
@@ -890,7 +893,7 @@ function FileTab({ path, active, dirty }: { path: string; active: boolean; dirty
       title={path}
       onClick={() => select(path)}
       onAuxClick={(event) => {
-        if (event.button === 1) closeFile(path);
+        if (event.button === 1) onClose();
       }}
       className={cn(
         "group/file relative flex h-7 max-w-44 shrink-0 cursor-default items-center gap-1.5 rounded-md pr-6 pl-2 text-xs transition-colors",
@@ -911,7 +914,7 @@ function FileTab({ path, active, dirty }: { path: string; active: boolean; dirty
         tabIndex={-1}
         onClick={(event) => {
           event.stopPropagation();
-          closeFile(path);
+          onClose();
         }}
         className={cn(
           "absolute top-1/2 right-0.5 size-5 -translate-y-1/2 items-center justify-center rounded-sm text-muted-foreground hover:bg-foreground/10 hover:text-foreground",
@@ -924,10 +927,50 @@ function FileTab({ path, active, dirty }: { path: string; active: boolean; dirty
   );
 }
 
-/** Close a tab (the editor saves pending edits as it unmounts when auto save is on). */
+/** Close a tab; its edits are saved or given up by now (`closeFiles`). */
 function closeFile(path: string) {
   dropEditorState(path);
   useFilesStore.getState().close(path);
+}
+
+/** Asks what to do with the unsaved edits of `paths`, which are being closed. */
+function UnsavedDialog({ paths, onDone }: { paths: string[]; onDone(): void }) {
+  const files = useFilesStore((s) => s.files);
+  const changed = paths.some((path) => files[path]?.conflict);
+  const answer = async (save: boolean) => {
+    onDone();
+    for (const path of paths) {
+      // Over a change on disk only when the question said so.
+      if (!save || (await saveEdits(path, editorText, files[path]?.conflict))) closeFile(path);
+      // It stays open and says why it could not be saved.
+      else useFilesStore.getState().select(path);
+    }
+  };
+  return (
+    <Dialog open={paths.length > 0} onOpenChange={(open) => !open && onDone()}>
+      <DialogContent showCloseButton={false}>
+        <DialogHeader>
+          <DialogTitle>{paths.length === 1 ? `Save changes to ${fileName(paths[0])}?` : `Save changes to ${paths.length} files?`}</DialogTitle>
+          <DialogDescription>
+            {changed
+              ? "Changed on disk while you were editing. Saving replaces that version with yours."
+              : "Your edits are lost if you do not save them."}
+          </DialogDescription>
+        </DialogHeader>
+        <DialogFooter>
+          <Button variant="outline" onClick={onDone}>
+            Cancel
+          </Button>
+          <Button variant="outline" onClick={() => void answer(false)}>
+            Don't save
+          </Button>
+          <Button autoFocus onClick={() => void answer(true)}>
+            Save
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
 }
 
 function NoFileOpen() {
@@ -993,13 +1036,20 @@ export function FilesPanel() {
   const autoSave = useFilesStore((s) => s.autoSave);
   const treeVisible = useFilesStore((s) => s.treeVisible);
   const treeWidth = useFilesStore((s) => s.treeWidth);
-  const { setTreeVisible, setAutoSave, collapseAll, closeAll, refreshGit } = useFilesStore.getState();
+  const { setTreeVisible, setAutoSave, collapseAll, refreshGit } = useFilesStore.getState();
   const [home, setHome] = React.useState("");
   const [query, setQuery] = React.useState("");
   const [generation, setGeneration] = React.useState(0);
   const [width, setWidth] = React.useState(0);
   // Narrow panels: whether the tree is shown over the open file.
   const [treeOver, setTreeOver] = React.useState(false);
+  // Files being closed whose unsaved edits need an answer first.
+  const [unsaved, setUnsaved] = React.useState<string[]>([]);
+  const closeFiles = async (paths: string[]) => {
+    const left = await unsavedAfterAutoSave(paths, editorText);
+    for (const path of paths) if (!left.includes(path)) closeFile(path);
+    setUnsaved(left);
+  };
   // A deck or workbook the agent is building takes the whole panel: the tree
   // steps aside until it is finished, unless you toggle it meanwhile (v3).
   // Not saved: the stored `treeVisible` stays your own choice.
@@ -1095,7 +1145,7 @@ export function FilesPanel() {
           className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto [scrollbar-width:none]"
         >
           {tabs.map((path) => (
-            <FileTab key={path} path={path} active={path === active} dirty={!!files[path]?.dirty} />
+            <FileTab key={path} path={path} active={path === active} dirty={!!files[path]?.dirty} onClose={() => void closeFiles([path])} />
           ))}
         </div>
         <div className="flex shrink-0 items-center gap-0.5">
@@ -1143,13 +1193,7 @@ export function FilesPanel() {
                 </DropdownMenuCheckboxItem>
               </DropdownMenuGroup>
               <DropdownMenuSeparator />
-              <DropdownMenuItem
-                disabled={tabs.length === 0}
-                onClick={() => {
-                  tabs.forEach(dropEditorState);
-                  closeAll();
-                }}
-              >
+              <DropdownMenuItem disabled={tabs.length === 0} onClick={() => void closeFiles(tabs)}>
                 Close all files
               </DropdownMenuItem>
             </DropdownMenuContent>
@@ -1186,6 +1230,7 @@ export function FilesPanel() {
           </aside>
         )}
       </div>
+      <UnsavedDialog paths={unsaved} onDone={() => setUnsaved([])} />
     </div>
   );
 }

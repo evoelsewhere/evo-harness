@@ -46,6 +46,18 @@ const markedLine = StateField.define<DecorationSet>({
 const states = new Map<string, EditorState>();
 /** Forget a closed file's editor state. */
 export const dropEditorState = (path: string) => states.delete(path);
+/** The text in `path`'s editor, unsaved edits included, whether or not it shows. */
+export const editorText = (path: string) => states.get(path)?.doc.toString();
+
+/**
+ * The state the editor of a file starts with: the kept one while it holds
+ * unsaved edits or still matches the disk, else a fresh one. A kept state gets
+ * the new editor's `extensions`: its own belong to an editor that is gone.
+ */
+export function openingState(kept: EditorState | undefined, text: string, dirty: boolean, extensions: Extension[]): EditorState {
+  if (!kept || (!dirty && kept.doc.toString() !== text)) return EditorState.create({ doc: text, extensions });
+  return kept.update({ effects: StateEffect.reconfigure.of(extensions) }).state;
+}
 
 interface Props {
   path: string;
@@ -53,6 +65,8 @@ interface Props {
   /** Bumped when `text` was (re)loaded from disk. */
   revision: number;
   readOnly: boolean;
+  /** The file has unsaved edits: they are kept when its editor shows again. */
+  dirty: boolean;
   onChange(text: string, dirty: boolean): void;
   onSave(text: string): void;
   /** 1-based line to scroll to and mark. */
@@ -68,6 +82,7 @@ export function CodeEditor({
   text,
   revision,
   readOnly,
+  dirty,
   onChange,
   onSave,
   revealLine,
@@ -115,6 +130,7 @@ export function CodeEditor({
       editable.current.of([EditorState.readOnly.of(readOnly), EditorView.editable.of(!readOnly)]),
       EditorView.updateListener.of((update) => {
         if (update.docChanged) {
+          states.set(path, update.state);
           const doc = update.state.doc.toString();
           callbacks.current.onChange(doc, doc !== saved.current);
         }
@@ -133,9 +149,8 @@ export function CodeEditor({
   // One view per mounted file; its state is kept when another file shows.
   React.useLayoutEffect(() => {
     if (!host.current) return;
-    const kept = states.get(path);
-    const state =
-      kept && kept.doc.toString() === text ? kept : EditorState.create({ doc: text, extensions: extensions() });
+    const state = openingState(states.get(path), text, dirty, extensions());
+    states.set(path, state);
     saved.current = text;
     loadedRevision.current = revision;
     const editor = new EditorView({ state, parent: host.current });
@@ -148,7 +163,8 @@ export function CodeEditor({
       });
     }
     return () => {
-      states.set(path, editor.state);
+      // Not for a file that was closed.
+      if (states.has(path)) states.set(path, editor.state);
       editor.destroy();
       view.current = null;
     };
