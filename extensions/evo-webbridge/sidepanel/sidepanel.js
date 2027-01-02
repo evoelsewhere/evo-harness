@@ -159,8 +159,17 @@ thread.onChange = (state) => {
   composer.showQueued(state.queued ?? []);
 };
 
+/** Bumped by each chat asked for: the answer for an earlier one is not shown any more. */
+let wanted = 0;
+
 async function openChat(chat) {
-  const body = await ask({ op: "open", chat }, 90_000);
+  const mine = ++wanted;
+  // A new chat still being made is not the one to show.
+  creating = null;
+  const body = await ask({ op: "open", chat }, 90_000).catch((error) => {
+    if (mine === wanted) throw error;
+  });
+  if (mine !== wanted) return;
   applyChat(body);
   chrome.storage.local.set({ last: body.chat });
   clearWelcome();
@@ -184,7 +193,7 @@ function applyChat(body) {
   composer.showState(view);
 }
 
-/** The new chat being made: starting its engine takes a moment, and a message sent meanwhile waits for it. */
+/** The new chat being made, its id: starting its engine takes a moment, and a message sent meanwhile waits for it. */
 let creating = null;
 
 function newChat({ welcome = true } = {}) {
@@ -198,16 +207,21 @@ function newChat({ welcome = true } = {}) {
   $("chat-title").textContent = "New chat";
   // Sending from the welcome page keeps the message just shown: no welcome over it.
   if (welcome) renderWelcome();
-  creating = (async () => {
+  const mine = ++wanted;
+  const making = (async () => {
     try {
       const body = await ask({ op: "new" }, 90_000);
-      applyChat(body);
-      chrome.storage.local.set({ last: body.chat });
+      if (mine === wanted) {
+        applyChat(body);
+        chrome.storage.local.set({ last: body.chat });
+      }
+      return body.chat;
     } finally {
-      creating = null;
+      if (creating === making) creating = null;
     }
   })();
-  return creating;
+  creating = making;
+  return making;
 }
 
 const SUGGESTIONS = [
@@ -418,8 +432,10 @@ async function send({ text, tab, attachments, queue = false }) {
   clearWelcome();
   // While the agent works: read at its next step, or after it (Ctrl+Enter), as in the app.
   if (thread.busy && view.chat) {
+    const chat = view.chat;
     try {
-      const body = await ask({ op: "queue", chat: view.chat, text, attachments: forEvo(attachments), deliverAs: queue ? "followUp" : "steer" });
+      const body = await ask({ op: "queue", chat, text, attachments: forEvo(attachments), deliverAs: queue ? "followUp" : "steer" });
+      if (view.chat !== chat) return;
       const images = attachments.filter((a) => a.kind === "image" && a.dataUrl).map((a) => a.dataUrl);
       thread.dispatch({ type: "queued", item: { entryId: body.entryId, text: shownPrompt(text, attachments), images: images.length ? images : undefined, deliverAs: body.deliverAs } });
     } catch (error) {
@@ -427,20 +443,26 @@ async function send({ text, tab, attachments, queue = false }) {
     }
     return;
   }
-  if (!view.chat) newChat({ welcome: false }).catch(() => {});
+  // The message goes to this chat, also when another one is opened meanwhile.
+  let chat = view.chat;
+  const making = chat ? null : newChat({ welcome: false });
+  const mine = wanted;
   const images = attachments.filter((a) => a.kind === "image" && a.dataUrl).map((a) => a.dataUrl);
   thread.dispatch({ type: "prompt", text: shownPrompt(text, attachments), images });
   try {
     // A chat still being made gets the message once it is there.
-    if (creating) await creating;
-    if (!view.chat) throw new Error("The chat could not be made.");
-    const sent = await ask({ op: "send", chat: view.chat, text, tab, attachments: forEvo(attachments) }, 90_000);
+    chat ??= await making;
+    if (!chat) throw new Error("The chat could not be made.");
+    const sent = await ask({ op: "send", chat, text, tab, attachments: forEvo(attachments) }, 90_000);
     if (sent?.title && sent.chat === view.chat) {
       view.title = sent.title;
       $("chat-title").textContent = sent.title;
     }
+    // Evo follows the chat of the last message: follow the one shown again.
+    if (view.chat && view.chat !== chat) openChat(view.chat).catch(() => {});
   } catch (error) {
-    thread.dispatch({ type: "fail", error: `Not sent: ${error.message}` });
+    if (chat ? view.chat === chat : mine === wanted) thread.dispatch({ type: "fail", error: `Not sent: ${error.message}` });
+    else addNotice(`Not sent: ${text}\n${error.message}`);
   }
 }
 
