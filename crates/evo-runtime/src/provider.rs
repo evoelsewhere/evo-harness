@@ -264,28 +264,14 @@ pub(crate) fn resolve_with_factories(
         .filter(|key| !key.is_empty())
         .map(str::to_string);
 
-    // ---- Endpoint override (--base-url → ANTHROPIC_BASE_URL) ----
+    // ---- Endpoint override (--base-url) ----
+    // `ANTHROPIC_BASE_URL` is the catalog row's `baseUrlEnv`: its declaration
+    // already applied it, after a base URL saved in Settings.
     let cli_base_url_override = cli_base_url.map(str::to_string);
-    let anthropic_base_url_override = values
-        .env(ANTHROPIC_BASE_URL_ENV)
-        .filter(|value| !value.is_empty());
 
     // ---- Catalog: built-in + ~/.evo/models.json (merged, reusing the
     // already-loaded config) ----
     let mut catalog = build_catalog(&models_cfg, &factories.manifests, values);
-
-    // The ambient Anthropic override belongs only to the built-in identity.
-    // Apply the CLI override after selection so other providers keep their
-    // own endpoints and credentials when switched to via `/model`.
-    for model in &mut catalog {
-        if matches!(model.api, evo_ai::Api::AnthropicMessages)
-            && model.provider == DEFAULT_PROVIDER_ID
-        {
-            if let Some(base) = &anthropic_base_url_override {
-                model.base_url = base.clone();
-            }
-        }
-    }
 
     // Snapshot the full (un-retained) catalog so auxiliary provider runtimes
     // for `/model` hot-switching can be built after the selected one.
