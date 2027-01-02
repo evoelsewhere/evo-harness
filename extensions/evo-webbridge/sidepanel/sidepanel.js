@@ -571,11 +571,15 @@ $("menu").addEventListener("click", async () => {
   showPermission(info?.permission || "ask");
   list.hidden = false;
 });
-$("menu-site-permission").addEventListener("click", (event) => {
+$("menu-site-permission").addEventListener("click", async (event) => {
   const value = event.target.closest("button")?.dataset.value;
   if (!value) return;
+  const before = $("menu-site-permission").querySelector('[aria-checked="true"]')?.dataset.value;
   showPermission(value);
-  chrome.runtime.sendMessage({ type: "set-site", site: $("menu-site-name").textContent, permission: value });
+  const saved = await chrome.runtime.sendMessage({ type: "set-site", site: $("menu-site-name").textContent, permission: value }).catch(() => false);
+  if (saved) return;
+  showPermission(before || "ask");
+  addNotice("This site's permission was not saved: Evo is not connected.");
 });
 $("menu-stop-all").addEventListener("click", () => {
   closeMenus();

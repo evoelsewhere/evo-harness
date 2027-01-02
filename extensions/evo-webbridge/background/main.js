@@ -99,11 +99,13 @@ chrome.runtime.onMessage.addListener((request, _sender, reply) => {
         reply({ site, permission: known.sites[site] || "ask", working: known.working });
       });
       return true;
-    case "set-site":
-      if (request.site) send({ t: "site", site: request.site, permission: request.permission });
-      known.sites[request.site] = request.permission;
-      reply(true);
+    case "set-site": {
+      // Evo keeps the setting: one it does not get would be gone with the next connection.
+      const saved = Boolean(request.site) && status.state === "connected" && send({ t: "site", site: request.site, permission: request.permission });
+      if (saved) known.sites[request.site] = request.permission;
+      reply(saved);
       return false;
+    }
     case "stop-all":
       send({ t: "control", action: "stop_all" });
       detachAll().then(() => reply(true));
