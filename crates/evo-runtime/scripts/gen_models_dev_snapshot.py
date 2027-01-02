@@ -4,8 +4,8 @@ models.dev is evo's model database: the engine downloads
 https://models.dev/api.json, caches it in the application database and
 refreshes it in the background. This snapshot only seeds a machine that has
 never been online, so it keeps exactly what evo reads (see
-`src/models_dev.rs`) and drops models an agent cannot use: deprecated ones
-and ones without tool calling.
+`src/models_dev.rs`) and drops models nothing in evo uses: deprecated ones
+and ones without tool calling, except image models (code mode calls those).
 
 Usage:
     curl -o api.json https://models.dev/api.json
@@ -34,12 +34,20 @@ def main() -> None:
         row = {field: provider[field] for field in PROVIDER_FIELDS if field in provider}
         models = {}
         for model_id, model in sorted((provider.get("models") or {}).items()):
-            if model.get("status") == "deprecated" or model.get("tool_call") is False:
+            modalities = model.get("modalities")
+            modalities = modalities if isinstance(modalities, dict) else {}
+            makes_images = "image" in (modalities.get("output") or [])
+            if model.get("status") == "deprecated" or (model.get("tool_call") is False and not makes_images):
                 continue
             trimmed = {field: model[field] for field in MODEL_FIELDS if field in model}
-            modalities = trimmed.get("modalities")
-            if isinstance(modalities, dict):
+            if modalities:
                 trimmed["modalities"] = {"input": modalities.get("input", [])}
+                # evo reads what a model puts out only to find image models.
+                if makes_images:
+                    trimmed["modalities"]["output"] = modalities["output"]
+            modes = (model.get("experimental") or {}).get("modes")
+            if modes:
+                trimmed["experimental"] = {"modes": modes}
             models[model_id] = trimmed
         row["models"] = models
         models_total += len(models)

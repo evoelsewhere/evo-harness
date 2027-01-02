@@ -282,6 +282,9 @@ def curated(dev: dict) -> list[dict]:
         if provider_id == "opencode-go":
             # Zen and Go are separate subscriptions with separate keys.
             row["apiKeyEnvAliases"] = []
+            # Go serves MiniMax over two protocols; models.dev says which one
+            # each model takes, and a route would win over it.
+            row["routes"] = [r for r in row["routes"] if r["prefix"] != "minimax-"]
         if provider_id == "openrouter":
             # Anthropic-style cache breakpoints on message content.
             row["compat"] = {**row.get("compat", {}), "supportsCacheControl": True}
