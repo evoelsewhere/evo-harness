@@ -709,7 +709,9 @@ function applyEngine(state: TranscriptState, message: EngineMessage, now: number
           parts: settled.parts.map((part) => (part.kind === "tool" ? closeTool(part, now, "Stopped before it finished.", false) : part)),
         };
       });
-      return { ...next, busy: false, streamingMessageId: undefined };
+      // The engine takes the turn's checkpoint after `agent_end` and refuses a
+      // new turn until it has settled: the chat is busy until then.
+      return { ...next, busy: message.type === "agent_end" && state.busy, streamingMessageId: undefined };
     }
     case "message_start": {
       const msg = message.message as AgentMessage | undefined;

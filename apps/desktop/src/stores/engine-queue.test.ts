@@ -134,3 +134,31 @@ describe("messages left in the queue when a run ends", () => {
     expect(engines.a.prompts()).toEqual(["first"]);
   });
 });
+
+describe("between a run's last line and its settlement", () => {
+  /** `a`'s run is over for the agent; the engine still takes the checkpoint. */
+  const settling = async () => {
+    await store().sendPrompt("first");
+    await says("a", { type: "agent_end", messages: [] });
+  };
+  const settle = () => says("a", { type: "agent_settled", outcome: "completed", checkpoint: { id: "c-1", files: [] } });
+
+  test("the chat is busy: a message waits and is sent once the engine is free", async () => {
+    await settling();
+    expect(store().transcript.busy).toBe(true);
+    await store().queueMessage("second", [], "steer");
+    await settle();
+    expect(queued("a")).toEqual([]);
+    expect(engines.a.prompts()).toEqual(["first", "second"]);
+    // The checkpoint belongs to the turn that settled.
+    expect(store().transcript.turns.map((turn) => turn.checkpoint?.id)).toEqual(["c-1", undefined]);
+  });
+
+  test("a stop gives back what waits: the engine has no run to stop any more", async () => {
+    await settling();
+    await store().queueMessage("second", [], "steer");
+    expect(await store().abort()).toEqual(["second"]);
+    await settle();
+    expect(engines.a.prompts()).toEqual(["first"]);
+  });
+});

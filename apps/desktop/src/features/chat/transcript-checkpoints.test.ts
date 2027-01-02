@@ -31,10 +31,14 @@ describe("turn checkpoints", () => {
 
   test("a settlement after agent_end still brings the checkpoint", () => {
     const ended = transcriptReducer(running(), { type: "engine", message: { type: "agent_end", messages: [] } });
+    // The engine takes the checkpoint first: it refuses a new turn until then.
+    expect(ended.turns.at(-1)?.status).toBe("done");
+    expect(ended.busy).toBe(true);
     const settled = transcriptReducer(ended, {
       type: "engine",
       message: { type: "agent_settled", outcome: "completed", checkpoint: checkpoint("c-2") },
     });
+    expect(settled.busy).toBe(false);
     expect(settled.turns.at(-1)?.checkpoint?.id).toBe("c-2");
   });
 

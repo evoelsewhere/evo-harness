@@ -412,7 +412,7 @@ function applyEngine(state, message, now) {
           parts: settled.parts.map((part) => part.kind === "tool" ? closeTool(part, now, "Stopped before it finished.", false) : part)
         };
       });
-      return { ...next, busy: false, streamingMessageId: undefined };
+      return { ...next, busy: message.type === "agent_end" && state.busy, streamingMessageId: undefined };
     }
     case "message_start": {
       const msg = message.message;

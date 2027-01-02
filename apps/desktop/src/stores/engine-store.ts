@@ -303,9 +303,9 @@ interface EngineStore extends Mirrored {
   /**
    * Send the messages still waiting when the run is over as a new turn: one
    * that reached the engine just as the run ended, or one a failed run never
-   * read.
+   * read. In the active chat by default.
    */
-  resendQueued(): Promise<void>;
+  resendQueued(chat?: string): Promise<void>;
   /** Stop the run. Resolves to the waiting messages it never read (to put back in the field). */
   abort(): Promise<string[]>;
   /**
@@ -1387,6 +1387,8 @@ export const useEngineStore = create<EngineStore>((set, get) => {
       void get().refreshState(chat);
       if (chat === get().activeId) void get().loadContextBreakdown();
     }
+    // Sent after the run's last step: the engine takes a new turn only now.
+    if (message.type === "agent_settled" && message.compact !== true) void get().resendQueued(chat);
     // An approval or a question in a chat nobody looks at is the shell's to
     // announce, once (FR-9).
   };
@@ -2065,8 +2067,7 @@ export const useEngineStore = create<EngineStore>((set, get) => {
       return outcome;
     },
 
-    async resendQueued() {
-      const chat = get().activeId;
+    async resendQueued(chat = get().activeId ?? undefined) {
       const left = runtime(chat)?.transcript.queued ?? [];
       if (!client || !chat || left.length === 0) return;
       const reply = await client.request<{ steering?: string[]; followUp?: string[] }>(chat, "clear_queue").catch(() => undefined);
@@ -2084,16 +2085,24 @@ export const useEngineStore = create<EngineStore>((set, get) => {
       if (runtime(chat)?.waking) {
         // Its engine is still starting (FR-14): the first message is not sent.
         update(chat, () => ({ waking: false }));
-        dispatch(chat, { type: "engine", message: { type: "agent_end", aborted: true } });
+        dispatch(chat, { type: "engine", message: { type: "agent_settled", aborted: true } });
         return [];
       }
+      const waiting = runtime(chat)?.transcript.queued?.length ?? 0;
       const reply = await client
         ?.request<{ steer?: { text?: string }[]; followUp?: { text?: string }[] }>(chat, "abort")
         .catch(() => undefined);
+      const unread = [...(reply?.steer ?? []), ...(reply?.followUp ?? [])].map((item) => item.text ?? "");
+      if (unread.length < waiting) {
+        // The run was over and only settling: nothing was stopped, and the
+        // engine kept its queue.
+        const left = await client
+          ?.request<{ steering?: string[]; followUp?: string[] }>(chat, "clear_queue")
+          .catch(() => undefined);
+        unread.push(...(left?.steering ?? []), ...(left?.followUp ?? []));
+      }
       dispatch(chat, { type: "unqueued", entryId: null });
-      return [...(reply?.steer ?? []), ...(reply?.followUp ?? [])]
-        .map((item) => item.text ?? "")
-        .filter((text) => text.trim().length > 0);
+      return unread.filter((text) => text.trim().length > 0);
     },
 
     async editMessage(turnId, text) {
