@@ -133,6 +133,21 @@ describe("messages left in the queue when a run ends", () => {
     expect(queued("a")).toEqual(["one"]);
     expect(engines.a.prompts()).toEqual(["first"]);
   });
+
+  test("of a pane without the focus leave the focused chat's alone", async () => {
+    await waiting("for a");
+    await store().sendPrompt("other", [], "b");
+    useEngineStore.setState({ activeId: "b" });
+    await store().queueMessage("for b", [], "steer");
+    useEngineStore.setState({ activeId: "a" });
+    await says("b", { type: "agent_settled", outcome: "completed" });
+    await store().resendQueued("b");
+    await settled();
+    expect(engines.b.prompts()).toEqual(["other", "for b"]);
+    expect(queued("b")).toEqual([]);
+    expect(engines.a.prompts()).toEqual(["first"]);
+    expect(queued("a")).toEqual(["for a"]);
+  });
 });
 
 describe("between a run's last line and its settlement", () => {

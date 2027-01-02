@@ -342,11 +342,12 @@ export function ChatComposer() {
   }
 
   // A message that reached the engine just as the run ended stays queued for
-  // the next one: send what is left as a new turn.
+  // the next one: send what is left as a new turn. In this pane's chat, which
+  // is not the active one while another pane has the focus.
   React.useEffect(() => {
-    if (busy || queuedCount === 0) return;
-    void useEngineStore.getState().resendQueued();
-  }, [busy, queuedCount]);
+    if (!chatId || busy || queuedCount === 0) return;
+    void useEngineStore.getState().resendQueued(chatId);
+  }, [busy, chatId, queuedCount]);
 
   /** A connector's prompt: its server fills it in, and that text is sent. */
   async function runMcpPrompt(item: CommandItem, rest: string) {
