@@ -52,6 +52,8 @@ const UNSUPPORTED_SCHEMA_KEYS: &[&str] = &[
     "$schema",
     "$id",
     "$ref",
+    "$defs",
+    "definitions",
     "contentEncoding",
     "contentMediaType",
 ];
@@ -106,16 +108,87 @@ impl Provider for GoogleProvider {
 // Request
 // ---------------------------------------------------------------------------
 
+/// `schema` as Gemini takes it: without [`UNSUPPORTED_SCHEMA_KEYS`], and with
+/// its local references written out.
 fn sanitize_schema(schema: &Value) -> Value {
-    match schema {
-        Value::Object(map) => Value::Object(
-            map.iter()
-                .filter(|(key, _)| !UNSUPPORTED_SCHEMA_KEYS.contains(&key.as_str()))
-                .map(|(key, value)| (key.clone(), sanitize_schema(value)))
-                .collect(),
-        ),
-        Value::Array(items) => Value::Array(items.iter().map(sanitize_schema).collect()),
-        other => other.clone(),
+    let mut cleaner = SchemaCleaner {
+        root: schema,
+        open: Vec::new(),
+        inlined: 0,
+    };
+    cleaner.clean(schema)
+}
+
+/// Types that refer to each other multiply when written out: past this many
+/// references in one schema, only their type is kept.
+const MAX_INLINED_REFS: usize = 256;
+
+struct SchemaCleaner<'a> {
+    root: &'a Value,
+    /// The references being written out, to stop at one inside itself.
+    open: Vec<&'a str>,
+    inlined: usize,
+}
+
+impl<'a> SchemaCleaner<'a> {
+    fn clean(&mut self, schema: &'a Value) -> Value {
+        match schema {
+            Value::Object(map) => {
+                // Keys beside a reference win over the ones it brings.
+                let mut out = match map.get("$ref").and_then(Value::as_str) {
+                    Some(reference) => self.inline(reference),
+                    None => Map::new(),
+                };
+                for (key, value) in map {
+                    if UNSUPPORTED_SCHEMA_KEYS.contains(&key.as_str()) {
+                        continue;
+                    }
+                    let value = match value {
+                        // These keys are the parameters' own names.
+                        Value::Object(properties) if key == "properties" => Value::Object(
+                            properties
+                                .iter()
+                                .map(|(name, schema)| (name.clone(), self.clean(schema)))
+                                .collect(),
+                        ),
+                        value => self.clean(value),
+                    };
+                    out.insert(key.clone(), value);
+                }
+                Value::Object(out)
+            }
+            Value::Array(items) => {
+                Value::Array(items.iter().map(|item| self.clean(item)).collect())
+            }
+            other => other.clone(),
+        }
+    }
+
+    /// What a `#/…` reference points at, or nothing when it is not there.
+    fn inline(&mut self, reference: &'a str) -> Map<String, Value> {
+        let Some(target) = reference
+            .strip_prefix('#')
+            .and_then(|pointer| self.root.pointer(pointer))
+        else {
+            return Map::new();
+        };
+        if self.open.contains(&reference) || self.inlined >= MAX_INLINED_REFS {
+            // An array would need its items too: "object" is the closest whole type.
+            let kind = target
+                .get("type")
+                .filter(|kind| *kind != "array")
+                .cloned()
+                .unwrap_or_else(|| json!("object"));
+            return Map::from_iter([("type".to_string(), kind)]);
+        }
+        self.inlined += 1;
+        self.open.push(reference);
+        let inlined = self.clean(target);
+        self.open.pop();
+        match inlined {
+            Value::Object(map) => map,
+            _ => Map::new(),
+        }
     }
 }
 
@@ -1405,5 +1478,92 @@ mod tests {
             sanitize_schema(&schema),
             json!({"type": "object", "properties": {"a": {"type": "string"}}})
         );
+    }
+
+    #[test]
+    fn schema_references_are_inlined_and_their_definitions_dropped() {
+        let schema = json!({
+            "type": "object",
+            "properties": {
+                "to": {"$ref": "#/$defs/Address", "description": "where"},
+                "old": {"type": "array", "items": {"$ref": "#/definitions/Zip"}},
+            },
+            "$defs": {"Address": {"type": "object", "additionalProperties": false,
+                "description": "an address",
+                "properties": {"zip": {"$ref": "#/definitions/Zip"}}}},
+            "definitions": {"Zip": {"type": "string"}},
+        });
+        assert_eq!(
+            sanitize_schema(&schema),
+            json!({
+                "type": "object",
+                "properties": {
+                    "to": {"type": "object", "description": "where",
+                        "properties": {"zip": {"type": "string"}}},
+                    "old": {"type": "array", "items": {"type": "string"}},
+                },
+            })
+        );
+    }
+
+    #[test]
+    fn parameters_named_like_schema_keys_are_kept() {
+        let schema = json!({
+            "type": "object",
+            "properties": {
+                "const": {"type": "string", "const": "x"},
+                "definitions": {"type": "integer"},
+                "properties": {"type": "object", "properties": {"$ref": {"type": "string"}}},
+            },
+            "required": ["const"],
+        });
+        assert_eq!(
+            sanitize_schema(&schema),
+            json!({
+                "type": "object",
+                "properties": {
+                    "const": {"type": "string"},
+                    "definitions": {"type": "integer"},
+                    "properties": {"type": "object", "properties": {"$ref": {"type": "string"}}},
+                },
+                "required": ["const"],
+            })
+        );
+    }
+
+    #[test]
+    fn recursive_schema_references_end() {
+        let schema = json!({
+            "$ref": "#/$defs/Node",
+            "$defs": {"Node": {"type": "object", "properties": {
+                "name": {"type": "string"},
+                "children": {"type": "array", "items": {"$ref": "#/$defs/Node"}}}}},
+        });
+        assert_eq!(
+            sanitize_schema(&schema),
+            json!({"type": "object", "properties": {
+                "name": {"type": "string"},
+                "children": {"type": "array", "items": {"type": "object"}}}})
+        );
+
+        // Types that all refer to each other do not multiply without end.
+        let names: Vec<String> = (0..20).map(|n| format!("T{n}")).collect();
+        let properties: Map<String, Value> = names
+            .iter()
+            .map(|name| (name.clone(), json!({"$ref": format!("#/$defs/{name}")})))
+            .collect();
+        let defs: Map<String, Value> = names
+            .iter()
+            .map(|name| {
+                (
+                    name.clone(),
+                    json!({"type": "object", "properties": properties}),
+                )
+            })
+            .collect();
+        let schema = json!({"type": "object", "properties": properties, "$defs": defs});
+        let clean = sanitize_schema(&schema).to_string();
+        assert!(!clean.contains("$ref"));
+        assert!(clean.len() < 500_000, "{}", clean.len());
     }
 }
