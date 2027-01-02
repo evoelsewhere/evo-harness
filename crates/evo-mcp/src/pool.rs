@@ -134,6 +134,8 @@ struct Entry {
     last_used: Option<Instant>,
     /// Recent crashes, oldest first.
     crashes: VecDeque<Instant>,
+    /// Held while a call starts it, so calls that come together share one start.
+    waking: Arc<tokio::sync::Mutex<()>>,
     /// A local app server's tools ([`AppServer::tools`]): no process; its
     /// calls are the app's.
     local: Option<Vec<Value>>,
@@ -165,6 +167,7 @@ impl Entry {
             lifecycle: Lifecycle::Always,
             last_used: None,
             crashes: VecDeque::new(),
+            waking: Arc::default(),
             local: None,
             ask_by_default: Vec::new(),
         }
@@ -602,7 +605,7 @@ impl Pool {
     /// Start `key` if it is not running (a sleeping, stopped or crashed
     /// plugin server); the connection, or why it could not start.
     pub async fn wake(&self, key: &str) -> Result<Arc<Connection>, String> {
-        let running = {
+        let waking = {
             let mut servers = self.shared.servers.lock().unwrap();
             let entry = servers
                 .get_mut(key)
@@ -614,9 +617,18 @@ impl Pool {
                 return Err(handled_by_app(&entry.label, "its tools"));
             }
             entry.last_used = Some(Instant::now());
-            entry.conn.clone().filter(|c| !c.is_closed())
+            if let Some(conn) = entry.conn.clone().filter(|c| !c.is_closed()) {
+                return Ok(conn);
+            }
+            entry.waking.clone()
         };
-        if let Some(conn) = running {
+        let _one = waking.lock().await;
+        // The call before this one may have started it meanwhile.
+        let running = {
+            let servers = self.shared.servers.lock().unwrap();
+            servers.get(key).and_then(|e| e.conn.clone())
+        };
+        if let Some(conn) = running.filter(|c| !c.is_closed()) {
             return Ok(conn);
         }
         self.connect(key).await;
@@ -2443,5 +2455,108 @@ mod tests {
         assert_eq!(pool.snapshot()["servers"].as_array().unwrap().len(), 0);
         // Outside any project: nothing.
         assert!(pool.project_state(dir.path())["root"].is_null());
+    }
+
+    /// A small MCP server over HTTP that takes a moment to answer; how often
+    /// it was asked to start a session.
+    async fn slow_backend() -> (String, Arc<std::sync::atomic::AtomicUsize>) {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/mcp", listener.local_addr().unwrap());
+        let starts = Arc::new(AtomicUsize::new(0));
+        let count = starts.clone();
+        tokio::spawn(async move {
+            while let Ok((mut stream, _)) = listener.accept().await {
+                let count = count.clone();
+                tokio::spawn(async move {
+                    let mut read = Vec::new();
+                    let mut buf = [0u8; 4096];
+                    // One request per connection: its head, then a body of Content-Length.
+                    let body = loop {
+                        let n = stream.read(&mut buf).await.unwrap_or(0);
+                        if n == 0 {
+                            return;
+                        }
+                        read.extend_from_slice(&buf[..n]);
+                        let text = String::from_utf8_lossy(&read).to_string();
+                        let Some((head, body)) = text.split_once("\r\n\r\n") else {
+                            continue;
+                        };
+                        let length = head
+                            .lines()
+                            .filter_map(|line| line.split_once(':'))
+                            .find(|(name, _)| name.eq_ignore_ascii_case("content-length"))
+                            .and_then(|(_, n)| n.trim().parse().ok())
+                            .unwrap_or(0);
+                        if body.len() >= length {
+                            break body.to_string();
+                        }
+                    };
+                    let call: Value = serde_json::from_str(&body).unwrap_or(Value::Null);
+                    let result = match call["method"].as_str() {
+                        Some("initialize") => {
+                            count.fetch_add(1, Ordering::SeqCst);
+                            tokio::time::sleep(Duration::from_millis(100)).await;
+                            Some(json!({
+                                "protocolVersion": call["params"]["protocolVersion"],
+                                "capabilities": { "tools": {} },
+                                "serverInfo": { "name": "slow", "version": "1" },
+                            }))
+                        }
+                        Some("tools/list") => Some(json!({ "tools": [
+                            { "name": "sync", "inputSchema": { "type": "object" } },
+                        ] })),
+                        _ => None,
+                    };
+                    let (status, answer) = match (result, call.get("id")) {
+                        (Some(result), Some(id)) => (
+                            "200 OK",
+                            json!({ "jsonrpc": "2.0", "id": id, "result": result }).to_string(),
+                        ),
+                        (None, Some(id)) => (
+                            "200 OK",
+                            json!({ "jsonrpc": "2.0", "id": id,
+                                "error": { "code": -32601, "message": "Method not found" } })
+                            .to_string(),
+                        ),
+                        (_, None) => ("202 Accepted", String::new()),
+                    };
+                    let _ = stream
+                        .write_all(
+                            format!(
+                                "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{answer}",
+                                answer.len()
+                            )
+                            .as_bytes(),
+                        )
+                        .await;
+                });
+            }
+        });
+        (url, starts)
+    }
+
+    #[tokio::test]
+    async fn calls_that_come_together_share_one_start() {
+        let dir = tempfile::tempdir().unwrap();
+        let (url, starts) = slow_backend().await;
+        let pool = pool_with_cached_tools(dir.path());
+        let mut server = broken(Lifecycle::OnDemand {
+            idle: Duration::from_secs(60),
+        });
+        server.config = ServerConfig {
+            url: Some(url),
+            ..Default::default()
+        };
+        pool.set_plugin_servers(vec![server]).await;
+        // The second call comes while the first one's start is under way.
+        let second = async {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+            pool.wake(KEY).await.err()
+        };
+        let (first, second) = tokio::join!(async { pool.wake(KEY).await.err() }, second);
+        assert_eq!((first, second), (None, None));
+        assert_eq!(starts.load(std::sync::atomic::Ordering::SeqCst), 1);
     }
 }
