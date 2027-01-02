@@ -48,7 +48,6 @@ interface FilesStore {
   /** Open `path` (at `line`, 1-based) in the Files tool and show it. */
   open(path: string, line?: number): Promise<void>;
   close(path: string): void;
-  closeAll(): void;
   select(path: string | null): void;
   toggleFolder(path: string, open?: boolean): void;
   /** Fold every folder except `keep`. */
@@ -92,6 +91,9 @@ const gitRun = {
   warned: "",
 };
 
+/** The save running for each file: the next one of that file waits for it. */
+const saves = new Map<string, Promise<boolean>>();
+
 /** The tab already open for `path`, whatever its slashes or case. */
 const openKey = (tabs: string[], path: string) => tabs.find((tab) => samePath(tab, path));
 
@@ -100,6 +102,28 @@ export const useFilesStore = create<FilesStore>()(
     (set, get) => {
       const patch = (path: string, change: Partial<OpenFile>) =>
         set((s) => (s.files[path] ? { files: { ...s.files, [path]: { ...s.files[path], ...change } } } : s));
+
+      const write = async (path: string, text: string, force: boolean) => {
+        const file = get().files[path];
+        if (!file || file.content?.kind !== "text") return false;
+        patch(path, { saving: true });
+        try {
+          const mtime = await writeFile(path, text, force ? undefined : file.content.mtime);
+          const current = get().files[path];
+          if (current?.content?.kind === "text") {
+            patch(path, {
+              saving: false,
+              conflict: false,
+              content: { ...current.content, text, mtime, size: new Blob([text]).size },
+            });
+          }
+          return true;
+        } catch (error) {
+          if (isConflict(error)) patch(path, { saving: false, conflict: true });
+          else patch(path, { saving: false, error: String(error) });
+          return false;
+        }
+      };
 
       return {
         tabs: [],
@@ -165,7 +189,8 @@ export const useFilesStore = create<FilesStore>()(
             reveal: line && line > 0 ? { path: key, line, nonce: Date.now() } : s.reveal,
           }));
           useUiStore.getState().openPanel("files");
-          if (!known || (known.error && !known.loading)) await get().load(key);
+          // A file whose save failed keeps its edits.
+          if (!known || (known.error && !known.loading && !known.dirty)) await get().load(key);
           else void get().checkDisk(key);
         },
 
@@ -179,7 +204,6 @@ export const useFilesStore = create<FilesStore>()(
           });
         },
 
-        closeAll: () => set({ tabs: [], files: {}, active: null }),
         select: (active) => set({ active }),
 
         toggleFolder(path, open) {
@@ -203,10 +227,16 @@ export const useFilesStore = create<FilesStore>()(
         setAutoSave: (autoSave) => set({ autoSave }),
 
         async load(path) {
-          if (!get().files[path]) return;
+          const file = get().files[path];
+          if (!file) return;
           patch(path, { loading: true, error: undefined });
           try {
             const content = await readFile(path);
+            // Typed while it was read: ask, as for a file already being edited.
+            if (!file.dirty && get().files[path]?.dirty) {
+              patch(path, { loading: false, conflict: true });
+              return;
+            }
             patch(path, {
               content,
               loading: false,
@@ -224,25 +254,14 @@ export const useFilesStore = create<FilesStore>()(
         },
 
         async save(path, text, force = false) {
-          const file = get().files[path];
-          if (!file || file.content?.kind !== "text") return false;
-          patch(path, { saving: true });
-          try {
-            const mtime = await writeFile(path, text, force ? undefined : file.content.mtime);
-            const current = get().files[path];
-            if (current?.content?.kind === "text") {
-              patch(path, {
-                saving: false,
-                conflict: false,
-                content: { ...current.content, text, mtime, size: new Blob([text]).size },
-              });
-            }
-            return true;
-          } catch (error) {
-            if (isConflict(error)) patch(path, { saving: false, conflict: true });
-            else patch(path, { saving: false, error: String(error) });
-            return false;
-          }
+          // One at a time: a write started meanwhile would take the first one
+          // for a change made by someone else.
+          const running = saves.get(path);
+          const saving = (running ?? Promise.resolve(true)).then(() => write(path, text, force));
+          saves.set(path, saving);
+          const ok = await saving;
+          if (saves.get(path) === saving) saves.delete(path);
+          return ok;
         },
 
         async checkDisk(path) {
