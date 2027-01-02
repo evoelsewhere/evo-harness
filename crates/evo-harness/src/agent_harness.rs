@@ -32,7 +32,7 @@
 //! rejections are `Result<T, HarnessError>`.
 
 use std::collections::{BTreeMap, VecDeque};
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 use futures::future::BoxFuture;
@@ -52,7 +52,8 @@ use evo_ai::types::{
 use evo_ai::{Model, Provider as AiProvider};
 
 use crate::compaction::{
-    compact, estimate_context_tokens, prepare_compaction, should_compact, CompactionLlmOptions,
+    compact, estimate_context_tokens, prepare_compaction, should_compact, CompactionErrorCode,
+    CompactionLlmOptions,
 };
 use crate::error::{SessionError, SessionErrorCode};
 use crate::events::{HarnessEvent, HarnessEventBus, RunEndEvent, RunEndOutcome, RunStartEvent};

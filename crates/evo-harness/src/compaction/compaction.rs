@@ -30,6 +30,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use evo_agent::message::AgentMessage;
+use evo_ai::model::thinking_budget_for_level;
 use evo_ai::types::{
     AssistantMessage, Content, Context, Message, StopReason, Usage, UserContent, UserMessage,
 };
@@ -69,6 +70,8 @@ const TURN_PREFIX_SUMMARIZATION_PROMPT: &str = "This is the PREFIX of a turn tha
 pub enum CompactionErrorCode {
     Aborted,
     SummarizationFailed,
+    /// The model answered, but blank or cut off at its output limit.
+    UnusableSummary,
 }
 
 impl CompactionErrorCode {
@@ -76,6 +79,7 @@ impl CompactionErrorCode {
         match self {
             CompactionErrorCode::Aborted => "aborted",
             CompactionErrorCode::SummarizationFailed => "summarization_failed",
+            CompactionErrorCode::UnusableSummary => "unusable_summary",
         }
     }
 }
@@ -97,6 +101,12 @@ impl CompactionError {
     pub fn summarization_failed(message: impl Into<String>) -> Self {
         Self {
             code: CompactionErrorCode::SummarizationFailed,
+            message: message.into(),
+        }
+    }
+    pub fn unusable_summary(message: impl Into<String>) -> Self {
+        Self {
+            code: CompactionErrorCode::UnusableSummary,
             message: message.into(),
         }
     }
@@ -629,6 +639,59 @@ fn turn_prefix_max_tokens(reserve_tokens: i64, model_max_tokens: u64) -> u64 {
     }
 }
 
+/// `answer` tokens plus room for the reasoning before it. Most endpoints count
+/// reasoning in `max_tokens` and get a pinned one as it is, so without the room
+/// a long chain of thought leaves no summary. Never more than the model puts
+/// out or its window has left.
+fn with_reasoning_room(opts: &CompactionLlmOptions, prompt: &str, answer: u64) -> u64 {
+    // The size of the prompt is an estimate.
+    const WINDOW_MARGIN: u64 = 4096;
+    let model = &opts.model;
+    if !model.reasoning {
+        return answer;
+    }
+    let level = match opts.thinking_level.unwrap_or(ThinkingLevel::Off) {
+        // It reasons all the same, at a level of its own.
+        ThinkingLevel::Off
+            if !model
+                .supported_thinking_levels()
+                .contains(&ThinkingLevel::Off) =>
+        {
+            ThinkingLevel::Medium
+        }
+        level => level,
+    };
+    let budget =
+        thinking_budget_for_level(model, level, opts.stream_options.thinking_budgets.as_ref());
+    let mut max_tokens = answer.saturating_add(budget);
+    if model.max_tokens > 0 {
+        max_tokens = max_tokens.min(model.max_tokens);
+    }
+    if model.context_window > 0 {
+        let asked = prompt.chars().count() as u64 / 4;
+        let left = model.context_window.saturating_sub(asked);
+        max_tokens = max_tokens.min(left.saturating_sub(WINDOW_MARGIN));
+    }
+    max_tokens.max(answer)
+}
+
+/// The text of a summary that can take the place of the history. A blank one
+/// and one cut off at the output limit cannot.
+fn usable_summary(response: &AssistantMessage) -> Result<String, CompactionError> {
+    if response.stop_reason == StopReason::Length {
+        return Err(CompactionError::unusable_summary(
+            "The summary was cut off at the model's output limit",
+        ));
+    }
+    let text = Content::text_only(&response.content, "\n");
+    if text.trim().is_empty() {
+        return Err(CompactionError::unusable_summary(
+            "The model returned an empty summary",
+        ));
+    }
+    Ok(text)
+}
+
 /// Build the per-call `SimpleStreamOptions` from the LLM options + a resolved
 /// `max_tokens`. Sets `api_key`/`signal`/`max_tokens`/`reasoning` (reasoning
 /// only when the model reasons AND a non-`Off` level is set — mirrors TS).
@@ -650,8 +713,8 @@ fn build_summary_options(opts: &CompactionLlmOptions, max_tokens: u64) -> Simple
 }
 
 /// `generateSummaryWithUsage`. Builds the conversation+prompt user message,
-/// calls `complete_simple_with_retries`, maps `aborted`/`error` stop reasons to
-/// `CompactionError`. Returns `(text, usage)`.
+/// calls `complete_simple_with_retries`, maps `aborted`/`error` stop reasons and
+/// an unusable summary to `CompactionError`. Returns `(text, usage)`.
 pub async fn generate_summary_with_usage(
     current_messages: &[AgentMessage],
     reserve_tokens: i64,
@@ -677,6 +740,8 @@ pub async fn generate_summary_with_usage(
         prompt_text += &format!("<previous-summary>\n{prev}\n</previous-summary>\n\n");
     }
     prompt_text += &base_prompt;
+
+    let max_tokens = with_reasoning_room(opts, &prompt_text, max_tokens);
 
     let summarization_messages = vec![Message::User(UserMessage::new(
         UserContent::Blocks(vec![Content::text(prompt_text)]),
@@ -713,7 +778,7 @@ pub async fn generate_summary_with_usage(
         )));
     }
 
-    let text = Content::text_only(&response.content, "\n");
+    let text = usable_summary(&response)?;
     Ok((text, response.usage.clone()))
 }
 
@@ -732,6 +797,8 @@ pub async fn generate_turn_prefix_summary(
     let prompt_text = format!(
         "<conversation>\n{conversation_text}\n</conversation>\n\n{TURN_PREFIX_SUMMARIZATION_PROMPT}"
     );
+
+    let max_tokens = with_reasoning_room(opts, &prompt_text, max_tokens);
 
     let summarization_messages = vec![Message::User(UserMessage::new(
         UserContent::Blocks(vec![Content::text(prompt_text)]),
@@ -768,7 +835,7 @@ pub async fn generate_turn_prefix_summary(
         )));
     }
 
-    let text = Content::text_only(&response.content, "\n");
+    let text = usable_summary(&response)?;
     Ok((text, response.usage.clone()))
 }
 
@@ -962,6 +1029,46 @@ mod tests {
         assert_eq!(options.request_timeout(), Duration::from_secs(30));
         assert_eq!(options.stream_idle_timeout(), None);
         assert_eq!(options.max_tokens, Some(42));
+    }
+
+    #[test]
+    fn a_reasoning_model_gets_room_to_reason_and_answer() {
+        let provider =
+            evo_ai::providers::faux::FauxProvider::new(evo_ai::providers::faux::FauxScript::new());
+        let mut model = provider.default_model().clone();
+        model.reasoning = true;
+        model.context_window = 200_000;
+        model.max_tokens = 64_000;
+        let mut opts = CompactionLlmOptions {
+            model,
+            provider,
+            api_key: None,
+            signal: CancellationToken::new(),
+            thinking_level: Some(ThinkingLevel::High),
+            retry: None,
+            custom_instructions: None,
+            stream_options: Default::default(),
+        };
+        // The answer and the 16,384 tokens of this level.
+        let short = "x".repeat(4);
+        assert_eq!(with_reasoning_room(&opts, &short, 13_107), 29_491);
+        // Not more than the model puts out.
+        opts.model.max_tokens = 20_000;
+        assert_eq!(with_reasoning_room(&opts, &short, 13_107), 20_000);
+        // Not more than the window has left, and never less than the answer.
+        let long = "x".repeat(4 * 180_000);
+        assert_eq!(with_reasoning_room(&opts, &long, 13_107), 15_904);
+        let full = "x".repeat(4 * 199_000);
+        assert_eq!(with_reasoning_room(&opts, &full, 13_107), 13_107);
+        opts.model.max_tokens = 64_000;
+
+        // No level asked for: room only when the model reasons all the same.
+        opts.thinking_level = None;
+        assert_eq!(with_reasoning_room(&opts, &short, 13_107), 13_107);
+        opts.model.thinking_level_map = Some([(ThinkingLevel::Off, None)].into_iter().collect());
+        assert_eq!(with_reasoning_room(&opts, &short, 13_107), 21_299);
+        opts.model.reasoning = false;
+        assert_eq!(with_reasoning_room(&opts, &short, 13_107), 13_107);
     }
 
     fn user_msg(text: &str, seq: u64) -> Entry {

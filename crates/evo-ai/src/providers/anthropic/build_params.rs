@@ -1710,48 +1710,7 @@ fn set_cache_control_on_block(
 // Thinking config — anthropic-messages.ts:1027-1056 + simple-options.ts
 // ----------------------------------------------------------------------------
 
-/// Default per-level thinking budgets (tokens). minimal..high mirror the
-/// `defaultBudgets` literal in `adjustMaxTokensForThinking`; xhigh and max
-/// double upward from high.
-pub fn default_thinking_budgets() -> crate::types::ThinkingBudgets {
-    crate::types::ThinkingBudgets {
-        minimal: Some(1024),
-        low: Some(2048),
-        medium: Some(8192),
-        high: Some(16384),
-        xhigh: Some(32768),
-        max: Some(65536),
-    }
-}
-
-/// The thinking budget for one level, custom budgets first. Mirrors
-/// `thinkingBudgetForLevel`, except that `xhigh` and `max` keep their own
-/// budgets on models whose `thinkingLevelMap` offers them; collapsing them onto
-/// `high` made the extra levels identical to `high` on budget-based models.
-/// Models that don't offer them still clamp to `high` (`clampReasoning`).
-/// `0` when thinking is off.
-pub fn thinking_budget_for_level(
-    model: &Model,
-    level: ThinkingLevel,
-    custom_budgets: Option<&crate::types::ThinkingBudgets>,
-) -> u64 {
-    let defaults = default_thinking_budgets();
-    let custom = custom_budgets.copied().unwrap_or_default();
-    let level = match level {
-        ThinkingLevel::Xhigh | ThinkingLevel::Max => model.clamp_thinking_level(level),
-        other => other,
-    };
-    match level {
-        ThinkingLevel::Off => None,
-        ThinkingLevel::Minimal => custom.minimal.or(defaults.minimal),
-        ThinkingLevel::Low => custom.low.or(defaults.low),
-        ThinkingLevel::Medium => custom.medium.or(defaults.medium),
-        ThinkingLevel::High => custom.high.or(defaults.high),
-        ThinkingLevel::Xhigh => custom.xhigh.or(defaults.xhigh),
-        ThinkingLevel::Max => custom.max.or(defaults.max),
-    }
-    .unwrap_or(0)
-}
+pub use crate::model::{default_thinking_budgets, thinking_budget_for_level};
 
 /// Fit a thinking budget inside the response-token ceiling for budget-based
 /// thinking models. Mirrors `adjustMaxTokensForThinking`. Returns the effective

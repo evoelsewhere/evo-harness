@@ -83,6 +83,8 @@ buffer" segment grows, "until auto-compact" shrinks to the tokens left before
   has never saved the setting: that threshold stays (window − reserve).
 - The model's window is unknown (0), or smaller than said: nothing compacts
   before the provider refuses the conversation; then FR-8 applies.
+- The model's summary is empty or cut off at its output limit: it is not used.
+  The run goes on with the whole history, and the next run tries again.
 
 ## 4. Requirements
 
