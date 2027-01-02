@@ -774,8 +774,7 @@ fn apply_manifest_defaults(
         if !models_cfg.providers.contains_key(&manifest.id) {
             let first = manifest.models.first();
             let config = serde_json::from_value(serde_json::json!({
-                "api": first.map(|model| model.api.as_str()),
-                "baseUrl": first.map(|model| model.base_url.as_str()), "models":[]
+                "api": first.map(|model| model.api.as_str()), "models":[]
             }))
             .expect("provider config defaults");
             models_cfg.providers.insert(manifest.id.clone(), config);
@@ -787,9 +786,24 @@ fn apply_manifest_defaults(
             config
                 .api
                 .get_or_insert_with(|| default.api.as_str().to_string());
-            config
-                .base_url
-                .get_or_insert_with(|| default.base_url.clone());
+            let api = config.api.as_deref();
+            // Not as the provider's base URL, which would move every declared
+            // model there: only the person's own models need an endpoint.
+            if config.base_url.is_none() {
+                for model in &mut config.models {
+                    let declared = manifest
+                        .models
+                        .iter()
+                        .find(|declared| {
+                            declared.id.eq_ignore_ascii_case(&model.id)
+                                && api == Some(declared.api.as_str())
+                        })
+                        .unwrap_or(default);
+                    model
+                        .base_url
+                        .get_or_insert_with(|| declared.base_url.clone());
+                }
+            }
         }
     }
 }
