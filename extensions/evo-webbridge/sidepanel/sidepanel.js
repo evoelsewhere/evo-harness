@@ -435,7 +435,7 @@ async function send({ text, tab, attachments, queue = false }) {
   if (thread.busy && view.chat) {
     const chat = view.chat;
     try {
-      const body = await ask({ op: "queue", chat, text, attachments: forEvo(attachments), deliverAs: queue ? "followUp" : "steer" });
+      const body = await ask({ op: "queue", chat, text, tab, attachments: forEvo(attachments), deliverAs: queue ? "followUp" : "steer" });
       if (view.chat !== chat) return;
       const images = attachments.filter((a) => a.kind === "image" && a.dataUrl).map((a) => a.dataUrl);
       thread.dispatch({ type: "queued", item: { entryId: body.entryId, text: shownPrompt(text, attachments), images: images.length ? images : undefined, deliverAs: body.deliverAs, sent: { text, tab, attachments } } });
