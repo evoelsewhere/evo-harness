@@ -110,6 +110,19 @@ pub fn format_file_operations(read_files: &[String], modified_files: &[String]) 
     }
 }
 
+/// `summary` without the lists that [`format_file_operations`] put at its end.
+pub(crate) fn without_file_operations(summary: &str) -> &str {
+    let mut rest = summary.trim_end();
+    for tag in ["modified-files", "read-files"] {
+        if rest.ends_with(&format!("</{tag}>")) {
+            if let Some(start) = rest.rfind(&format!("<{tag}>")) {
+                rest = rest[..start].trim_end();
+            }
+        }
+    }
+    rest
+}
+
 // ---------------------------------------------------------------------------
 // serializeConversation — mirrors utils.ts (operates on provider Message[])
 // ---------------------------------------------------------------------------
