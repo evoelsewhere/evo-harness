@@ -1,6 +1,6 @@
 import { CornerDownLeftIcon, ImageIcon, PencilIcon, SendHorizontalIcon, XIcon } from "lucide-react";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
-import { useEngineStore, usePaneEngine } from "@/stores/engine-store";
+import { useEngineStore, usePaneChat, usePaneEngine } from "@/stores/engine-store";
 import { cn } from "@/lib/utils";
 import type { QueuedMessage } from "./transcript";
 import { splitPrompt } from "./composer-input";
@@ -33,6 +33,7 @@ function RowButton({ label, onClick, children }: { label: string; onClick(): voi
  */
 export function QueuedMessages({ onEdit }: { onEdit(text: string): void }) {
   const queued = usePaneEngine((s) => s.transcript.queued);
+  const chat = usePaneChat();
   if (!queued?.length) return null;
   const { cancelQueued, queueMessage } = useEngineStore.getState();
 
@@ -42,7 +43,7 @@ export function QueuedMessages({ onEdit }: { onEdit(text: string): void }) {
       const match = /^data:([^;]+);base64,(.*)$/.exec(url);
       return match ? [{ mimeType: match[1], data: match[2] }] : [];
     });
-    await queueMessage(item.text, images, "steer").catch(() => onEdit(item.text));
+    await queueMessage(item.text, images, "steer", chat ?? undefined).catch(() => onEdit(item.text));
   }
 
   return (

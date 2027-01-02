@@ -47,14 +47,14 @@ function tellShell(chat: string | null, used: boolean) {
 }
 
 /**
- * Send `text` with its pictures and files (FR-24), as the main window's
+ * Send `text` with its pictures and files (FR-24) to `chat`, as the main window's
  * Enter does: a turn, or read at the agent's next step while one runs.
  */
-async function deliver(text: string, files: PromptAttachment[]): Promise<void> {
+async function deliver(chat: string, text: string, files: PromptAttachment[]): Promise<void> {
   const prompt = await buildPrompt(text, files);
   const engine = useEngineStore.getState();
-  if (engine.transcript.busy) await engine.queueMessage(prompt.text, prompt.images, "steer");
-  else await engine.sendPrompt(prompt.text, prompt.images);
+  if (engine.runtimes[chat]?.transcript.busy) await engine.queueMessage(prompt.text, prompt.images, "steer", chat);
+  else await engine.sendPrompt(prompt.text, prompt.images, chat);
   files.forEach(releaseAttachment);
 }
 
@@ -68,7 +68,7 @@ export async function startChat(text: string, files: PromptAttachment[] = []): P
   const chat = useEngineStore.getState().activeId;
   if (!chat) return null;
   tellShell(chat, true);
-  await deliver(text, files);
+  await deliver(chat, text, files);
   return chat;
 }
 
@@ -84,7 +84,7 @@ export async function followUp(text: string, files: PromptAttachment[] = []): Pr
   const chat = useEngineStore.getState().activeId;
   if (!chat) return;
   tellShell(chat, true);
-  await deliver(text, files);
+  await deliver(chat, text, files);
 }
 
 /** Empty the box: let go of its chat, which runs on while it has work. */

@@ -32,7 +32,7 @@ export function Starters({ starters }: { starters: string[] }) {
     const engine = useEngineStore.getState();
     const chat = engine.activeId;
     void (chat ? engine.whenSetUp(chat) : Promise.resolve())
-      .then(() => useEngineStore.getState().sendPrompt(text, []))
+      .then(() => useEngineStore.getState().sendPrompt(text, [], chat ?? undefined))
       .catch((error) => log("warn", "mates", `could not send a starter: ${String(error)}`));
   };
   return (

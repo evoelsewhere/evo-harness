@@ -636,7 +636,7 @@ export function MateThread({
     if (old?.entryId) carry.current = `${old.entryId}:`;
     try {
       await engine.editMessage(turn, prompt);
-      const sent = useEngineStore.getState().transcript.turns.at(-1);
+      const sent = useEngineStore.getState().runtimes[mate.chatId]?.transcript.turns.at(-1);
       if (mark && sent) useMatesUiStore.getState().markEdited(mate.chatId, `${sent.entryId ?? sent.id}:prompt`);
     } catch (error) {
       notify({ source: "mates", level: "warning", title: mark ? "Couldn't edit the message" : "Couldn't try again", body: String(error), system: false });
