@@ -1048,7 +1048,7 @@ async fn run_stream(
                     request = request.header(name, value);
                 }
                 let response = tokio::select! {
-                    result = request.body(bytes).send() => result.map_err(|error| AiError::http(None, error.to_string()))?,
+                    result = request.body(bytes).send() => result.map_err(|error| AiError::http(None, format!("http transport error: {error}")))?,
                     _ = signal.cancelled() => return Err(AiError::Abort { message: "Request aborted".into() }),
                 };
                 let status = response.status();
