@@ -345,7 +345,7 @@ fn build_request(model: &Model, ctx: &Context, opts: &SimpleStreamOptions) -> Va
                 }
                 messages.push(json!({
                     "role": "user",
-                    "content": user_content(&message.content),
+                    "content": user_content(&message.content, model),
                 }));
                 last_was_tool_result = false;
             }
@@ -460,7 +460,13 @@ fn build_request(model: &Model, ctx: &Context, opts: &SimpleStreamOptions) -> Va
                 let text = if sees {
                     Content::text_only(&message.content, "\n")
                 } else {
-                    Content::text_only(&without_images(&message.content), "\n")
+                    Content::text_only(
+                        &without_images(
+                            &message.content,
+                            "(tool image omitted: model does not support images)",
+                        ),
+                        "\n",
+                    )
                 };
                 let has_images = message
                     .content
@@ -659,15 +665,14 @@ fn answer_unanswered(
 /// `content` for a model that sees no pictures: a note in place of each run of
 /// them, as with the other APIs. Leaving one out in silence would make the
 /// rest look complete.
-fn without_images(content: &[Content]) -> Vec<Content> {
-    const PLACEHOLDER: &str = "(tool image omitted: model does not support images)";
+fn without_images(content: &[Content], note: &str) -> Vec<Content> {
     let mut kept: Vec<Content> = Vec::new();
     let mut after_image = false;
     for block in content {
         let image = matches!(block, Content::Image(_));
         match (image, after_image) {
             (true, true) => {}
-            (true, false) => kept.push(Content::text(PLACEHOLDER)),
+            (true, false) => kept.push(Content::text(note)),
             (false, _) => kept.push(block.clone()),
         }
         after_image = image;
@@ -697,9 +702,18 @@ fn flush_tool_result_images(
     messages.push(json!({ "role": "user", "content": content }));
 }
 
-fn user_content(content: &UserContent) -> Value {
+fn user_content(content: &UserContent, model: &Model) -> Value {
     match content {
         UserContent::Text(text) => Value::String(text.clone()),
+        UserContent::Blocks(blocks)
+            if !model.input.contains(&InputModality::Image)
+                && blocks
+                    .iter()
+                    .any(|block| matches!(block, Content::Image(_))) =>
+        {
+            let note = "(image omitted: model does not support images)";
+            user_content(&UserContent::Blocks(without_images(blocks, note)), model)
+        }
         UserContent::Blocks(blocks) => Value::Array(
             blocks
                 .iter()
@@ -2338,6 +2352,44 @@ mod tests {
             "(tool image omitted: model does not support images)"
         );
         assert!(!body.to_string().contains("aW1hZ2U="));
+    }
+
+    #[test]
+    fn a_text_only_model_gets_a_note_in_place_of_pictures() {
+        let image = || {
+            Content::Image(ImageContent {
+                kind: ImageContentType,
+                data: "aW1hZ2U=".into(),
+                mime_type: "image/png".into(),
+            })
+        };
+        let content = vec![
+            Content::text("before"),
+            image(),
+            image(),
+            Content::text("after"),
+        ];
+        let context = Context::new(vec![Message::User(UserMessage::new(
+            UserContent::Blocks(content),
+            1,
+        ))]);
+        let mut model = model();
+        let body = build_request(&model, &context, &SimpleStreamOptions::default());
+        assert_eq!(
+            body["messages"][0]["content"],
+            json!([
+                {"type": "text", "text": "before"},
+                {"type": "text", "text": "(image omitted: model does not support images)"},
+                {"type": "text", "text": "after"},
+            ])
+        );
+
+        // A model that sees pictures gets both.
+        model.input.push(InputModality::Image);
+        let body = build_request(&model, &context, &SimpleStreamOptions::default());
+        let parts = body["messages"][0]["content"].as_array().unwrap();
+        let pictures = parts.iter().filter(|part| part["type"] == "image_url");
+        assert_eq!(pictures.count(), 2);
     }
 
     #[tokio::test]
