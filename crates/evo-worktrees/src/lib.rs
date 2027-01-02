@@ -32,7 +32,7 @@ pub mod checkpoint;
 pub mod scm;
 mod snapshot;
 
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::process::Command;
 
 use serde::{Deserialize, Serialize};
@@ -529,7 +529,13 @@ impl Worktrees {
                 }
             }
             let Some(path) = path else { continue };
-            if let Some((_, location)) = places.iter().find(|(dir, _)| is_under(&path, dir)) {
+            if let Some((dir, location)) = places.iter().find(|(dir, _)| is_under(&path, dir)) {
+                // Git lists the real path. Named as `create` named it, also
+                // when the place is reached through a link.
+                let path = match resolved(&path).strip_prefix(resolved(dir)) {
+                    Ok(rest) => dir.join(rest),
+                    Err(_) => path,
+                };
                 let changed = match recorded_base(&path) {
                     Some(base) => Self::changed(&path, Some(&base)),
                     // Made before the fork was recorded: commits on the branch
@@ -1122,13 +1128,27 @@ pub fn file_at_head(dir: &Path, path: &Path) -> Result<Option<String>, String> {
     let Ok(root) = git(dir, &["rev-parse", "--show-toplevel"]) else {
         return Ok(None);
     };
-    let root = root.replace('\\', "/");
+    let root = resolved(Path::new(&root))
+        .to_string_lossy()
+        .replace('\\', "/");
     let root = root.trim_end_matches('/');
     let absolute = if path.is_absolute() {
         path.to_path_buf()
     } else {
         dir.join(path)
     };
+    if absolute
+        .components()
+        .any(|part| part == Component::ParentDir)
+    {
+        return Ok(None);
+    }
+    let (Some(parent), Some(name)) = (absolute.parent(), absolute.file_name()) else {
+        return Ok(None);
+    };
+    // Git names the root by its real path. Only the folder is resolved: a
+    // tracked link is an entry of its own.
+    let absolute = resolved(parent).join(name);
     let absolute = absolute.to_string_lossy().replace('\\', "/");
     let fold = |s: &str| {
         if cfg!(any(windows, target_os = "macos")) {
@@ -1145,9 +1165,6 @@ pub fn file_at_head(dir: &Path, path: &Path) -> Result<Option<String>, String> {
         return Ok(None);
     }
     let relative = &absolute[prefix.len()..];
-    if relative.split('/').any(|part| part == "..") {
-        return Ok(None);
-    }
     let Ok(text) = git_raw(
         Path::new(root),
         &[
@@ -1277,6 +1294,43 @@ mod tests {
         );
         assert!(ignored.iter().any(|p| p.ends_with("/a.log")), "{ignored:?}");
         assert_eq!(ignored_paths(dir.path()).unwrap(), None);
+    }
+
+    /// A project and data folder opened through a link, as macOS's `/var` is.
+    #[cfg(unix)]
+    #[test]
+    fn paths_through_a_link_are_the_repositorys_own() {
+        let Some((dir, root)) = repo() else { return };
+        let link = dir.path().join("link");
+        std::os::unix::fs::symlink(dir.path(), &link).unwrap();
+        let linked = link.join("project");
+        let text = |dir: &Path, path: &Path| file_at_head(dir, path).unwrap();
+        let committed = Some("fn main() {}\n".to_string());
+        assert_eq!(text(&linked, &linked.join("src/main.rs")), committed);
+        assert_eq!(text(&root, &linked.join("src/main.rs")), committed);
+        assert_eq!(text(&linked.join("src"), Path::new("main.rs")), committed);
+        // Also a file that is gone with its folder; still nothing outside.
+        std::fs::remove_dir_all(root.join("src")).unwrap();
+        assert_eq!(text(&linked, &linked.join("src/main.rs")), committed);
+        assert_eq!(text(&linked, &link.join("main.rs")), None);
+        assert_eq!(text(&linked, &linked), None);
+
+        // A tracked link is read as the link it is, not as what it points to.
+        std::os::unix::fs::symlink("old.txt", root.join("current")).unwrap();
+        std::fs::write(root.join("old.txt"), "old\n").unwrap();
+        git(&root, &["add", "."]).unwrap();
+        git(&root, &["commit", "-q", "-m", "link"]).unwrap();
+        assert_eq!(
+            text(&linked, &linked.join("current")).as_deref(),
+            Some("old.txt")
+        );
+
+        let worktrees = Worktrees::with_data_root(link.join("data"));
+        for location in [WorktreeLocation::Repository, WorktreeLocation::UserData] {
+            let made = worktrees.create(&linked, location).unwrap().worktree;
+            let listed = worktrees.list(&linked).unwrap();
+            assert!(listed.contains(&made), "{made:?} in {listed:?}");
+        }
     }
 
     // docs/features/session-roles-and-mail/spec.md (FR-9).
