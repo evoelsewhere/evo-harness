@@ -91,6 +91,52 @@ fn extension_api_defaults_are_resolved_before_compat_diagnostics() {
     assert_eq!(compat.requires_reasoning_content, Some(true));
 }
 
+/// models.dev serves some models of a provider elsewhere (Fireworks' `-us`
+/// models): only a base URL the person configured moves a declared model.
+#[test]
+fn declared_models_keep_their_own_endpoint() {
+    let declared = |id: &str, base: &str| {
+        Model::new(id, id, evo_ai::Api::OpenaiCompletions, "fireworks", base)
+    };
+    let manifests = [crate::ProviderDeclaration {
+        id: "fireworks".into(),
+        models: vec![
+            declared("kimi", "https://global.example/v1"),
+            declared("kimi-us", "https://us.example/v1"),
+        ],
+        api_key_env: None,
+        requires_auth: false,
+    }];
+    let endpoints = |config: serde_json::Value| -> BTreeMap<String, String> {
+        let mut cfg = serde_json::from_value(config).unwrap();
+        execution_catalog_with_diagnostics(&mut cfg, &manifests, &crate::test_host::TestValues)
+            .0
+            .into_iter()
+            .map(|model| (model.id, model.base_url))
+            .collect()
+    };
+
+    let plain = endpoints(serde_json::json!({}));
+    assert_eq!(plain["kimi"], "https://global.example/v1");
+    assert_eq!(plain["kimi-us"], "https://us.example/v1");
+
+    // An entry without a base URL configures no endpoint. Its own models get
+    // the declared one, and one it describes again stays where it was.
+    let own_models = endpoints(serde_json::json!({"providers": {"fireworks": {
+        "models": [{"id": "mine"}, {"id": "kimi-us", "contextWindow": 1000}]
+    }}}));
+    assert_eq!(own_models["kimi"], "https://global.example/v1");
+    assert_eq!(own_models["kimi-us"], "https://us.example/v1");
+    assert_eq!(own_models["mine"], "https://global.example/v1");
+
+    let configured = endpoints(serde_json::json!({"providers": {"fireworks": {
+        "baseUrl": "https://proxy.example/v1", "models": [{"id": "mine"}]
+    }}}));
+    assert!(configured
+        .values()
+        .all(|base| base == "https://proxy.example/v1"));
+}
+
 #[test]
 fn anthropic_messages_models_keep_their_compat() {
     let cfg: config::ModelsConfig = serde_json::from_value(serde_json::json!({
