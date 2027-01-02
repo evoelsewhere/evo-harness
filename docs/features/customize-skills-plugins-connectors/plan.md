@@ -276,7 +276,8 @@ Stores:
   (approval and tool permissions), `pluginServers` (plugin connector
   permissions).
 - `mcp-auth.json` next to the connectors file — sign-in tokens per
-  connector (like provider credentials in `auth.json`).
+  connector, with the origin of the server they are for (like provider
+  credentials in `auth.json`).
 - `<agent dir>/plugins` — `marketplaces.json` + clones; installed copies in
   `cache/<marketplace>/<plugin>/<version>` (manifest version, else the
   entry's, else the commit); `data/<id>`; `installed.json` (version, path,
@@ -395,6 +396,8 @@ Instructions:
   they can be switched off (`disableSkillShellExecution`). They do not yet
   pass the sandbox policy (FR-45, planned).
 - Plugin paths must stay inside the plugin.
+- A sign-in belongs to the server it was made with: tokens are not used for
+  another origin, and changing a connector's URL signs it out.
 - Sign-in tokens are kept in `mcp-auth.json` (planned: the OS keychain,
   FR-50); plugin option values are saved with the other settings (planned:
   sensitive ones in the keychain, FR-57).

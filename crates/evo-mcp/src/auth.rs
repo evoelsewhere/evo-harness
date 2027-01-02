@@ -8,10 +8,14 @@
 //! (`http://127.0.0.1:<port>/callback`). Tokens are kept per connector in
 //! `mcp-auth.json` next to the connectors file — the same place evo keeps
 //! provider credentials (`auth.json`) — and are refreshed when they expire.
+//! Each entry names the origin of the server it was made for: a connector
+//! whose URL moved to another one counts as not signed in.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
+
+use serde::{Deserialize, Serialize};
 
 use rmcp::transport::auth::{
     AuthClient, AuthError, AuthorizationManager, AuthorizationRequest, CredentialStore, OAuthState,
@@ -22,30 +26,62 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 /// How long the sign-in page may stay open.
 pub const SIGN_IN_TIMEOUT: Duration = Duration::from_secs(5 * 60);
 
-/// One connector's tokens in the shared file.
+/// One connector's tokens in the shared file, for the server at one origin.
 #[derive(Clone)]
 pub struct FileCredentialStore {
     path: PathBuf,
     key: String,
+    server: String,
 }
 
 impl FileCredentialStore {
-    pub fn new(path: &Path, key: &str) -> Self {
+    /// The tokens of connector `key`, whose server is at `url`.
+    pub fn new(path: &Path, key: &str, url: &str) -> Self {
         Self {
             path: path.to_path_buf(),
             key: key.to_string(),
+            server: origin(url),
         }
     }
 }
 
-fn read_all(path: &Path) -> BTreeMap<String, StoredCredentials> {
+/// One entry of the file.
+#[derive(Serialize, Deserialize)]
+struct Saved {
+    /// The origin the tokens are for; entries written before this was kept
+    /// have none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    server: Option<String>,
+    #[serde(flatten)]
+    credentials: StoredCredentials,
+}
+
+impl Saved {
+    /// Whether these tokens may be used for the server at `origin`. An entry
+    /// without one may: nothing says which server it is for, and refusing it
+    /// would sign everyone out.
+    fn is_for(&self, origin: &str) -> bool {
+        self.server.as_deref().is_none_or(|server| server == origin)
+    }
+}
+
+/// `https://host:port` of a server's URL (never a path or query, which may
+/// hold a key). A URL without one is its own.
+fn origin(url: &str) -> String {
+    match reqwest::Url::parse(url) {
+        Ok(parsed) if parsed.has_host() => parsed.origin().ascii_serialization(),
+        _ => url.to_string(),
+    }
+}
+
+fn read_all(path: &Path) -> BTreeMap<String, Saved> {
     std::fs::read_to_string(path)
         .ok()
         .and_then(|text| serde_json::from_str(&text).ok())
         .unwrap_or_default()
 }
 
-fn write_all(path: &Path, all: &BTreeMap<String, StoredCredentials>) -> Result<(), String> {
+fn write_all(path: &Path, all: &BTreeMap<String, Saved>) -> Result<(), String> {
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     }
@@ -58,12 +94,21 @@ fn write_all(path: &Path, all: &BTreeMap<String, StoredCredentials>) -> Result<(
 #[async_trait::async_trait]
 impl CredentialStore for FileCredentialStore {
     async fn load(&self) -> Result<Option<StoredCredentials>, AuthError> {
-        Ok(read_all(&self.path).remove(&self.key))
+        Ok(read_all(&self.path)
+            .remove(&self.key)
+            .filter(|saved| saved.is_for(&self.server))
+            .map(|saved| saved.credentials))
     }
 
     async fn save(&self, credentials: StoredCredentials) -> Result<(), AuthError> {
         let mut all = read_all(&self.path);
-        all.insert(self.key.clone(), credentials);
+        all.insert(
+            self.key.clone(),
+            Saved {
+                server: Some(self.server.clone()),
+                credentials,
+            },
+        );
         write_all(&self.path, &all).map_err(AuthError::CredentialStoreError)
     }
 
@@ -76,11 +121,22 @@ impl CredentialStore for FileCredentialStore {
     }
 }
 
-/// Whether `key` has tokens saved.
-pub fn signed_in(path: &Path, key: &str) -> bool {
+/// Whether `key` has tokens saved for the server at `url`.
+pub fn signed_in(path: &Path, key: &str, url: &str) -> bool {
     read_all(path)
         .get(key)
-        .is_some_and(|c| c.token_response.is_some())
+        .is_some_and(|s| s.is_for(&origin(url)) && s.credentials.token_response.is_some())
+}
+
+/// Bind an entry saved without a server to the one its connector has now, so
+/// a later change of the URL does not take the tokens along.
+fn bind(path: &Path, key: &str, url: &str) -> Result<(), String> {
+    let mut all = read_all(path);
+    match all.get_mut(key) {
+        Some(saved) if saved.server.is_none() => saved.server = Some(origin(url)),
+        _ => return Ok(()),
+    }
+    write_all(path, &all)
 }
 
 /// Forget `key`'s tokens.
@@ -111,7 +167,7 @@ pub async fn sign_in(
         .await
         .map_err(|e| format!("authorization discovery failed: {e}"))?;
     if let OAuthState::Unauthorized(manager) = &mut state {
-        manager.set_credential_store(FileCredentialStore::new(path, key));
+        manager.set_credential_store(FileCredentialStore::new(path, key, url));
     }
     state
         .start_authorization(AuthorizationRequest::new(redirect).with_client_name("evo"))
@@ -184,19 +240,20 @@ async fn wait_for_callback(listener: tokio::net::TcpListener, port: u16) -> Resu
 }
 
 /// An HTTP client that adds `key`'s saved token (refreshing it when needed),
-/// or `None` when the connector is not signed in.
+/// or `None` when the connector is not signed in to the server at `url`.
 pub async fn authorized_client(
     url: &str,
     path: &Path,
     key: &str,
 ) -> Result<Option<AuthClient<reqwest::Client>>, String> {
-    if !signed_in(path, key) {
+    if !signed_in(path, key, url) {
         return Ok(None);
     }
+    bind(path, key, url)?;
     let mut manager = AuthorizationManager::new(url)
         .await
         .map_err(|e| e.to_string())?;
-    manager.set_credential_store(FileCredentialStore::new(path, key));
+    manager.set_credential_store(FileCredentialStore::new(path, key, url));
     if !manager
         .initialize_from_store()
         .await
@@ -215,8 +272,8 @@ mod tests {
     async fn the_store_keeps_each_connector_apart() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("mcp-auth.json");
-        let a = FileCredentialStore::new(&path, "a");
-        let b = FileCredentialStore::new(&path, "b");
+        let a = FileCredentialStore::new(&path, "a", "https://a.example/mcp");
+        let b = FileCredentialStore::new(&path, "b", "https://b.example/mcp");
         assert!(a.load().await.unwrap().is_none());
         a.save(StoredCredentials::new(
             "client-a".into(),
@@ -236,7 +293,7 @@ mod tests {
         .unwrap();
         assert_eq!(a.load().await.unwrap().unwrap().client_id, "client-a");
         // No token yet: not signed in.
-        assert!(!signed_in(&path, "a"));
+        assert!(!signed_in(&path, "a", "https://a.example/mcp"));
         a.clear().await.unwrap();
         assert!(a.load().await.unwrap().is_none());
         assert_eq!(b.load().await.unwrap().unwrap().client_id, "client-b");
