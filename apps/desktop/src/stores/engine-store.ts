@@ -54,6 +54,31 @@ export interface PromptImage {
 }
 
 const dataUrl = (image: PromptImage) => `data:${image.mimeType};base64,${image.data}`;
+/** The pictures of a turn or a waiting message (data URLs) as they are sent. */
+export const promptImages = (urls: string[] = []): PromptImage[] =>
+  urls.flatMap((url) => {
+    const match = /^data:([^;]+);base64,(.*)$/.exec(url);
+    return match ? [{ mimeType: match[1], data: match[2] }] : [];
+  });
+
+/** A waiting message the agent never read, given back. */
+export interface UnreadMessage {
+  text: string;
+  images: PromptImage[];
+}
+
+/** What `clear_queue` gave back. It answers with the texts only: the pictures are those of the list. */
+function clearedMessages(
+  reply: { steering?: string[]; followUp?: string[] } | undefined,
+  items: { text: string; images?: string[] }[],
+): UnreadMessage[] {
+  const rest = [...items];
+  return [...(reply?.steering ?? []), ...(reply?.followUp ?? [])].map((text) => {
+    const at = rest.findIndex((item) => item.text === text.trim());
+    const [item] = at === -1 ? [] : rest.splice(at, 1);
+    return { text, images: promptImages(item?.images) };
+  });
+}
 
 /** The `prompt`/`queue_message` payload: plain text, or text and pictures as content blocks. */
 function promptPayload(text: string, images: PromptImage[] = []): Record<string, unknown> {
@@ -308,7 +333,7 @@ interface EngineStore extends Mirrored {
    */
   resendQueued(chat?: string): Promise<void>;
   /** Stop the run. Resolves to the waiting messages it never read (to put back in the field). */
-  abort(): Promise<string[]>;
+  abort(): Promise<UnreadMessage[]>;
   /**
    * Replace the prompt of `turnId` and everything after it: the chat goes back
    * to just before that prompt (the old branch stays in the session) and
@@ -2076,8 +2101,16 @@ export const useEngineStore = create<EngineStore>((set, get) => {
       if (!reply) return;
       for (const item of left) dispatch(chat, { type: "unqueued", entryId: item.entryId });
       // Only what it gave back: the agent may have read some after all.
-      const text = [...(reply.steering ?? []), ...(reply.followUp ?? [])].join("\n\n");
-      await get().sendPrompt(text, [], chat);
+      const messages = clearedMessages(reply, left);
+      if (!messages.some((message) => message.images.length > 0)) {
+        await get().sendPrompt(messages.map((message) => message.text).join("\n\n"), [], chat);
+        return;
+      }
+      // A message takes few pictures: each keeps its own, and the turn the
+      // first one starts reads the others.
+      const [first, ...others] = messages;
+      await get().sendPrompt(first.text, first.images, chat);
+      for (const message of others) await get().queueMessage(message.text, message.images, "steer", chat).catch(() => undefined);
     },
 
     async abort() {
@@ -2089,21 +2122,23 @@ export const useEngineStore = create<EngineStore>((set, get) => {
         dispatch(chat, { type: "engine", message: { type: "agent_settled", aborted: true } });
         return [];
       }
-      const waiting = runtime(chat)?.transcript.queued?.length ?? 0;
-      const reply = await client
-        ?.request<{ steer?: { text?: string }[]; followUp?: { text?: string }[] }>(chat, "abort")
-        .catch(() => undefined);
-      const unread = [...(reply?.steer ?? []), ...(reply?.followUp ?? [])].map((item) => item.text ?? "");
-      if (unread.length < waiting) {
+      const waiting = runtime(chat)?.transcript.queued ?? [];
+      type Reclaimed = { text?: string; images?: { mediaType: string; data: string }[] };
+      const reply = await client?.request<{ steer?: Reclaimed[]; followUp?: Reclaimed[] }>(chat, "abort").catch(() => undefined);
+      const unread: UnreadMessage[] = [...(reply?.steer ?? []), ...(reply?.followUp ?? [])].map((item) => ({
+        text: item.text ?? "",
+        images: (item.images ?? []).map((image) => ({ mimeType: image.mediaType, data: image.data })),
+      }));
+      if (unread.length < waiting.length) {
         // The run was over and only settling: nothing was stopped, and the
         // engine kept its queue.
         const left = await client
           ?.request<{ steering?: string[]; followUp?: string[] }>(chat, "clear_queue")
           .catch(() => undefined);
-        unread.push(...(left?.steering ?? []), ...(left?.followUp ?? []));
+        unread.push(...clearedMessages(left, waiting));
       }
       dispatch(chat, { type: "unqueued", entryId: null });
-      return unread.filter((text) => text.trim().length > 0);
+      return unread.filter((message) => message.text.trim().length > 0 || message.images.length > 0);
     },
 
     async editMessage(turnId, text) {
@@ -2132,12 +2167,8 @@ export const useEngineStore = create<EngineStore>((set, get) => {
       await client.request(chat, "navigate", parentId ? { targetId: parentId } : {});
       await restoreTranscript(chat);
       // The prompt keeps its pictures.
-      const images = (turn.images ?? []).flatMap((url) => {
-        const match = /^data:([^;]+);base64,(.*)$/.exec(url);
-        return match ? [{ mimeType: match[1], data: match[2] }] : [];
-      });
       // The person may have opened another chat meanwhile.
-      await get().sendPrompt(text, images, chat);
+      await get().sendPrompt(text, promptImages(turn.images), chat);
     },
 
     async setModel(model) {

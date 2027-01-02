@@ -1,6 +1,6 @@
 import { CornerDownLeftIcon, ImageIcon, PencilIcon, SendHorizontalIcon, XIcon } from "lucide-react";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
-import { useEngineStore, usePaneChat, usePaneEngine } from "@/stores/engine-store";
+import { promptImages, useEngineStore, usePaneChat, usePaneEngine, type UnreadMessage } from "@/stores/engine-store";
 import { cn } from "@/lib/utils";
 import type { QueuedMessage } from "./transcript";
 import { splitPrompt } from "./composer-input";
@@ -31,7 +31,7 @@ function RowButton({ label, onClick, children }: { label: string; onClick(): voi
  * "Send now" turns a queued one into a steer; "Edit" takes it back into the
  * field; the cross takes it back altogether.
  */
-export function QueuedMessages({ onEdit }: { onEdit(text: string): void }) {
+export function QueuedMessages({ onEdit }: { onEdit(message: UnreadMessage): void }) {
   const queued = usePaneEngine((s) => s.transcript.queued);
   const chat = usePaneChat();
   if (!queued?.length) return null;
@@ -39,11 +39,8 @@ export function QueuedMessages({ onEdit }: { onEdit(text: string): void }) {
 
   async function sendNow(item: QueuedMessage) {
     await cancelQueued(item.entryId);
-    const images = (item.images ?? []).flatMap((url) => {
-      const match = /^data:([^;]+);base64,(.*)$/.exec(url);
-      return match ? [{ mimeType: match[1], data: match[2] }] : [];
-    });
-    await queueMessage(item.text, images, "steer", chat ?? undefined).catch(() => onEdit(item.text));
+    const images = promptImages(item.images);
+    await queueMessage(item.text, images, "steer", chat ?? undefined).catch(() => onEdit({ text: item.text, images }));
   }
 
   return (
@@ -83,7 +80,7 @@ export function QueuedMessages({ onEdit }: { onEdit(text: string): void }) {
               label="Edit"
               onClick={() => {
                 void cancelQueued(item.entryId);
-                onEdit(item.text);
+                onEdit({ text: item.text, images: promptImages(item.images) });
               }}
             >
               <PencilIcon />
