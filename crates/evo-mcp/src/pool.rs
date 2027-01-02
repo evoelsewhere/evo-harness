@@ -21,6 +21,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use serde_json::{json, Map, Value};
+use sha2::{Digest, Sha256};
 
 use crate::auth;
 use crate::client::{self, ConnectError, Connection};
@@ -341,6 +342,35 @@ fn ordered<'a>(
         }
     }
     list
+}
+
+/// What an approval covers: this server exactly as the project's file has
+/// it, so an edit to its command, URL or environment is a new decision.
+fn config_digest(config: &ServerConfig) -> String {
+    let text = serde_json::to_string(config).unwrap_or_default();
+    format!("{:x}", Sha256::digest(text))
+}
+
+/// The saved decision on a project's server: `approved`, `denied` or
+/// `pending`. An approval of another config (or one saved before digests
+/// were) counts as none.
+fn approval_of(saved: Option<&Value>, config: &ServerConfig) -> &'static str {
+    let digest = saved.and_then(|a| a.get("digest")).and_then(Value::as_str);
+    match saved
+        .and_then(|a| a.get("approved"))
+        .and_then(Value::as_bool)
+    {
+        Some(true) if digest == Some(config_digest(config).as_str()) => "approved",
+        Some(false) => "denied",
+        _ => "pending",
+    }
+}
+
+/// Close the connection of an entry taken out of the pool.
+async fn close_entry(entry: Entry) {
+    if let Some(conn) = entry.conn.and_then(|c| Arc::try_unwrap(c).ok()) {
+        conn.close().await;
+    }
 }
 
 /// The pool key of a project server.
@@ -814,7 +844,7 @@ impl Pool {
             );
         }
         if let Some((label, root)) = self.project_key(name) {
-            return self.set_project_approval_at(&root, &label, false).await;
+            return self.deny_project_server(&root, &label).await;
         }
         self.save(|file| {
             file.servers.remove(name);
@@ -839,7 +869,12 @@ impl Pool {
             return Err("this connector comes with a plugin: turn the plugin off instead".into());
         }
         if let Some((label, root)) = self.project_key(name) {
-            return self.set_project_approval_at(&root, &label, on).await;
+            // A loaded project server is approved already.
+            return if on {
+                Ok(())
+            } else {
+                self.deny_project_server(&root, &label).await
+            };
         }
         self.save(|file| {
             if let Some(server) = file.servers.get_mut(name) {
@@ -1587,12 +1622,11 @@ impl Pool {
                 .servers
                 .iter()
                 .map(|(name, config)| {
-                    let decision = approvals.get(name).and_then(|a| a.get("approved")).and_then(Value::as_bool);
                     json!({
                         "name": name,
                         "summary": config.summary(),
                         "kind": if config.url.is_some() { "http" } else { "stdio" },
-                        "approval": match decision { Some(true) => "approved", Some(false) => "denied", None => "pending" },
+                        "approval": approval_of(approvals.get(name), config),
                         "key": project_entry_key(name, &key),
                         "shadowed": servers.values().any(|e| e.project.is_none() && &e.label == name),
                     })
@@ -1609,7 +1643,8 @@ impl Pool {
     }
 
     /// Load and connect the approved servers of the project `cwd` is in
-    /// (when a chat starts there). Already loaded ones are left alone.
+    /// (when a chat starts there). Already loaded ones are left alone, unless
+    /// the file changed since they were approved: those close and wait.
     pub async fn open_project(&self, cwd: &Path) -> Result<(), String> {
         let Some(root) = project_root(cwd) else {
             return Ok(());
@@ -1618,18 +1653,16 @@ impl Pool {
         let file = ConfigFile::load(&root.join(".mcp.json"))?;
         let approvals = self.approvals(&key);
         let mut start = Vec::new();
+        let mut changed = Vec::new();
         {
             let mut servers = self.shared.servers.lock().unwrap();
             for (name, config) in file.servers {
                 let approval = approvals.get(&name);
-                if approval
-                    .and_then(|a| a.get("approved"))
-                    .and_then(Value::as_bool)
-                    != Some(true)
-                {
+                let entry_key = project_entry_key(&name, &key);
+                if approval_of(approval, &config) != "approved" {
+                    changed.extend(servers.remove(&entry_key));
                     continue;
                 }
-                let entry_key = project_entry_key(&name, &key);
                 if servers.contains_key(&entry_key) {
                     continue;
                 }
@@ -1655,8 +1688,11 @@ impl Pool {
                 start.push(entry_key);
             }
         }
-        if !start.is_empty() {
+        if !start.is_empty() || !changed.is_empty() {
             self.changed();
+        }
+        for entry in changed {
+            close_entry(entry).await;
         }
         for key in start {
             self.spawn_connect(key);
@@ -1672,35 +1708,48 @@ impl Pool {
         approved: bool,
     ) -> Result<(), String> {
         let root = project_root(cwd).ok_or("no .mcp.json applies to this folder")?;
-        self.set_project_approval_at(&root_key(&root), name, approved)
-            .await?;
-        if approved {
-            self.open_project(cwd).await?;
+        let key = root_key(&root);
+        if !approved {
+            return self.deny_project_server(&key, name).await;
         }
-        Ok(())
+        let file = ConfigFile::load(&root.join(".mcp.json"))?;
+        let config = file
+            .servers
+            .get(name)
+            .ok_or_else(|| format!("this project's .mcp.json has no connector {name}"))?;
+        let digest = config_digest(config);
+        self.save_approval(&key, name, |entry| {
+            // "Always allow" was said of the config approved then, not of this one.
+            if entry.get("digest") != Some(&json!(digest)) {
+                if let Some(tools) = entry["toolPermissions"].as_object_mut() {
+                    tools.retain(|_, permission| permission != "allow");
+                }
+            }
+            entry["approved"] = json!(true);
+            entry["digest"] = json!(digest);
+        })?;
+        // One still running with the config approved before starts again with this one.
+        let old = {
+            let mut servers = self.shared.servers.lock().unwrap();
+            servers.remove(&project_entry_key(name, &key))
+        };
+        if let Some(entry) = old {
+            close_entry(entry).await;
+        }
+        self.open_project(cwd).await
     }
 
-    async fn set_project_approval_at(
-        &self,
-        root: &str,
-        name: &str,
-        approved: bool,
-    ) -> Result<(), String> {
-        self.save_approval(root, name, |entry| entry["approved"] = json!(approved))?;
-        if !approved {
-            let entry = self
-                .shared
-                .servers
-                .lock()
-                .unwrap()
-                .remove(&project_entry_key(name, root));
-            self.changed();
-            if let Some(conn) = entry
-                .and_then(|e| e.conn)
-                .and_then(|c| Arc::try_unwrap(c).ok())
-            {
-                conn.close().await;
-            }
+    async fn deny_project_server(&self, root: &str, name: &str) -> Result<(), String> {
+        self.save_approval(root, name, |entry| entry["approved"] = json!(false))?;
+        let entry = self
+            .shared
+            .servers
+            .lock()
+            .unwrap()
+            .remove(&project_entry_key(name, root));
+        self.changed();
+        if let Some(entry) = entry {
+            close_entry(entry).await;
         }
         Ok(())
     }
@@ -2443,5 +2492,80 @@ mod tests {
         assert_eq!(pool.snapshot()["servers"].as_array().unwrap().len(), 0);
         // Outside any project: nothing.
         assert!(pool.project_state(dir.path())["root"].is_null());
+    }
+
+    #[tokio::test]
+    async fn a_changed_project_server_waits_for_approval_again() {
+        let dir = tempfile::tempdir().unwrap();
+        let project = dir.path().join("proj");
+        std::fs::create_dir_all(&project).unwrap();
+        let write = |args: &str| {
+            std::fs::write(
+                project.join(".mcp.json"),
+                format!(
+                    r#"{{"mcpServers": {{"tooling": {{"command": "evo-no-such-mcp-server-xyz", "args": [{args}]}}}}}}"#
+                ),
+            )
+            .unwrap();
+        };
+        let approval = |pool: &Pool| pool.project_state(&project)["servers"][0]["approval"].clone();
+        let loaded = |pool: &Pool| pool.snapshot()["servers"].as_array().unwrap().len();
+        let path = dir.path().join("agent").join("mcp.json");
+        write(r#""one""#);
+        let pool = Pool::new(path.clone(), None, || {});
+        pool.start().unwrap();
+        pool.set_project_approval(&project, "tooling", true)
+            .await
+            .unwrap();
+        let key = pool.snapshot()["servers"][0]["key"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        pool.set_permission(&key, "send", Permission::Allow)
+            .unwrap();
+        pool.set_permission(&key, "delete", Permission::Block)
+            .unwrap();
+        // The next start of the app: approved still, and loaded.
+        let pool = Pool::new(path.clone(), None, || {});
+        pool.open_project(&project).await.unwrap();
+        assert_eq!(approval(&pool), "approved");
+        assert_eq!(loaded(&pool), 1);
+        // The file changed: pending, and the loaded one is gone.
+        write(r#""two""#);
+        assert_eq!(approval(&pool), "pending");
+        pool.open_project(&project).await.unwrap();
+        assert_eq!(loaded(&pool), 0);
+        // Approved as it is now: that config runs, without the old "always allow".
+        pool.set_project_approval(&project, "tooling", true)
+            .await
+            .unwrap();
+        assert_eq!(approval(&pool), "approved");
+        let config = pool.snapshot()["servers"][0]["config"].clone();
+        assert_eq!(config["args"], json!(["two"]));
+        assert_eq!(config["toolPermissions"], json!({ "delete": "block" }));
+    }
+
+    #[tokio::test]
+    async fn an_approval_without_a_digest_is_asked_again() {
+        let dir = tempfile::tempdir().unwrap();
+        let project = dir.path().join("proj");
+        std::fs::create_dir_all(&project).unwrap();
+        std::fs::write(
+            project.join(".mcp.json"),
+            r#"{"mcpServers": {"tooling": {"command": "evo-no-such-mcp-server-xyz"}}}"#,
+        )
+        .unwrap();
+        let path = dir.path().join("mcp.json");
+        let saved = json!({ "projectServers": {
+            root_key(&project): { "tooling": { "approved": true } },
+        } });
+        std::fs::write(&path, saved.to_string()).unwrap();
+        let pool = Pool::new(path, None, || {});
+        pool.open_project(&project).await.unwrap();
+        assert_eq!(
+            pool.project_state(&project)["servers"][0]["approval"],
+            "pending"
+        );
+        assert_eq!(pool.snapshot()["servers"].as_array().unwrap().len(), 0);
     }
 }
