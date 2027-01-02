@@ -48,6 +48,21 @@ jobs:
       # denied; tighten to `-D warnings` once the backlog is cleared.
       - run: cargo clippy --workspace --all-targets --locked
 
+  # Only Linux: the other systems run the command line client's tests (cli.yml).
+  test:
+    name: workspace tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions-rust-lang/setup-rust-toolchain@v1
+        with:
+          rustflags: ""
+      # What tests start or load: the engine, the MCP example server and the
+      # plugin stub.
+      - run: cargo build --workspace --lib --bins --examples --locked
+      - run: cargo test --workspace --locked --no-fail-fast
+
   msrv:
     name: MSRV (1.89)
     runs-on: ubuntu-latest
