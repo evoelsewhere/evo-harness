@@ -263,7 +263,8 @@ export function ChatComposer() {
    */
   async function send(message: string, queue = false) {
     const files = attachments;
-    const chat = useEngineStore.getState().activeId;
+    // Pictures and mentions are read first: another chat may show by then.
+    const chat = chatId;
     const annotations = chat ? (useAnnotationsStore.getState().pending[chat] ?? []) : [];
     const comments = chat ? (useAnnotationsStore.getState().code[chat] ?? []) : [];
     setText("");
@@ -277,12 +278,15 @@ export function ChatComposer() {
       const prompt = await buildPrompt(await withResources(message), files);
       // Comments on changed lines go in the text; the office block stays last.
       const text = composeAnnotatedMessage(composeCodeComments(prompt.text, comments), annotations);
-      if (useEngineStore.getState().transcript.busy) {
-        await queueMessage(text, prompt.images, queue ? "followUp" : "steer");
+      const target = chat ? useEngineStore.getState().runtimes[chat] : undefined;
+      // Leaving a new chat before its first message discards it.
+      if (!chat || !target) throw new Error("The chat was closed before the message could be sent.");
+      if (target.transcript.busy) {
+        await queueMessage(text, prompt.images, queue ? "followUp" : "steer", chat);
       } else {
         // The new turn comes into view even if older turns were being read.
         followNextTurn(chat);
-        await sendPrompt(text, prompt.images);
+        await sendPrompt(text, prompt.images, chat);
       }
       files.forEach(releaseAttachment);
     } catch (error) {

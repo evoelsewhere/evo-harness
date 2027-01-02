@@ -291,8 +291,9 @@ interface EngineStore extends Mirrored {
   /**
    * Send a message while the agent works: `steer` reaches it at its next step,
    * `followUp` once it would otherwise stop. Shown as waiting until it does.
+   * In the active chat, or in `chat` when given, as for `sendPrompt`.
    */
-  queueMessage(text: string, images: PromptImage[], deliverAs: "steer" | "followUp"): Promise<void>;
+  queueMessage(text: string, images: PromptImage[], deliverAs: "steer" | "followUp", chat?: string): Promise<void>;
   /** A channel's message while it works: true when it went into a working mate's turn (FR-56). */
   steerChannel(text: string): Promise<boolean>;
   /** Whether a channel line is a question a reaction answers (evo-mates-messaging FR-19). */
@@ -1993,7 +1994,7 @@ export const useEngineStore = create<EngineStore>((set, get) => {
       const deferred = Boolean(runtime(chat)?.deferred);
       let saving: Promise<void> | undefined;
       if (sessions.sessions.find((s) => s.id === chat)?.draft) {
-        const { provider, modelId, model } = get().state;
+        const { provider, modelId, model } = runtime(chat)?.state ?? {};
         saving = sessions.saveDraft(chat, message, { provider, model: modelId ?? model });
       }
       dispatch(chat, { type: "prompt", text: message, images: images.map(dataUrl) });
@@ -2020,9 +2021,9 @@ export const useEngineStore = create<EngineStore>((set, get) => {
       }
     },
 
-    async queueMessage(text, images, deliverAs) {
+    async queueMessage(text, images, deliverAs, forChat) {
       const message = text.trim();
-      const chat = get().activeId;
+      const chat = forChat ?? get().activeId;
       if (!client || !chat || (!message && images.length === 0)) return;
       try {
         const queued = await client.request<{ entryId: string }>(chat, "queue_message", {
@@ -2135,7 +2136,8 @@ export const useEngineStore = create<EngineStore>((set, get) => {
         const match = /^data:([^;]+);base64,(.*)$/.exec(url);
         return match ? [{ mimeType: match[1], data: match[2] }] : [];
       });
-      await get().sendPrompt(text, images);
+      // The person may have opened another chat meanwhile.
+      await get().sendPrompt(text, images, chat);
     },
 
     async setModel(model) {

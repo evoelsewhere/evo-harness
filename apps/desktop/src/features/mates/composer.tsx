@@ -205,13 +205,16 @@ export function MateComposer({ mate, reply, onReplyDone }: { mate: Mate; reply: 
   const send = async (next = false) => {
     const typed = replaceShortcodes(text.trim());
     if (!typed && files.length === 0) return;
-    const engine = useEngineStore.getState();
+    // Files and reactions are read first: another conversation may show by then.
+    const chat = mate.chatId;
     const prompt = await buildPrompt(typed, files);
     // Reactions since the mate's last turn travel with this message (FR-60).
-    const reactions = await matesApi.takeReactions(mate.chatId).catch(() => []);
+    const reactions = await matesApi.takeReactions(chat).catch(() => []);
     const full = composePrompt(prompt.text, reply, reactions);
-    setText("");
-    setFiles([]);
+    const engine = useEngineStore.getState();
+    if (engine.activeId === chat) setText("");
+    else useMatesUiStore.getState().setDraft(chat, "");
+    setFiles((current) => current.filter((file) => !files.includes(file)));
     onReplyDone();
     files.forEach(releaseAttachment);
     try {
@@ -219,8 +222,8 @@ export function MateComposer({ mate, reply, onReplyDone }: { mate: Mate; reply: 
       // of starting one the engine would refuse ("a run is already active").
       // Enter: read at the mate's next step ("Seen while working"); Send as
       // next (Alt+Enter): after its turn (FR-49).
-      if (engine.transcript.busy || working(mate.chatId)) await engine.queueMessage(full, prompt.images, next ? "followUp" : "steer");
-      else await engine.sendPrompt(full, prompt.images);
+      if (engine.runtimes[chat]?.transcript.busy || working(chat)) await engine.queueMessage(full, prompt.images, next ? "followUp" : "steer", chat);
+      else await engine.sendPrompt(full, prompt.images, chat);
     } catch (error) {
       log("warn", "mates", `could not send: ${String(error)}`);
     }

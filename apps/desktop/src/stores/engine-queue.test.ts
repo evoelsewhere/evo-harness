@@ -177,3 +177,23 @@ describe("between a run's last line and its settlement", () => {
     expect(engines.a.prompts()).toEqual(["first"]);
   });
 });
+
+describe("a message whose chat is left while it is prepared", () => {
+  test("waits in its own chat", async () => {
+    await store().queueMessage("for b", [], "steer", "b");
+    expect(queued("b")).toEqual(["for b"]);
+    expect(engines.a.queue).toEqual([]);
+  });
+
+  test("an edit is sent in the chat it rewound", async () => {
+    const turn = { id: "t1", entryId: "e1", parentId: null, prompt: "old", parts: [], status: "done" as const, startedAt: 1, meta: {} };
+    const a = { ...store().runtimes.a, transcript: { turns: [turn], busy: false } };
+    useEngineStore.setState({ runtimes: { ...store().runtimes, a }, transcript: a.transcript });
+    const edit = store().editMessage("t1", "new");
+    store().focusPane("b");
+    await edit;
+    expect(engines.a.sent.map((m) => m.type)).toContain("navigate");
+    expect(engines.a.prompts()).toEqual(["new"]);
+    expect(engines.b.prompts()).toEqual([]);
+  });
+});
