@@ -627,7 +627,9 @@ jobs:
             Linux) dir="$BUNDLE_DIR/deb"; pattern='*.deb'; sum='sha256sum' ;;
           esac
           cd "$dir"
-          $sum $pattern > "$RUNNER_TEMP/${{ matrix.artifact }}-SHA256SUMS.txt"
+          # The names as the release has them: GitHub stores spaces as dots.
+          $sum $pattern | awk '{ name = substr($0, 67); gsub(/ /, ".", name); print substr($0, 1, 66) name }' \
+            > "$RUNNER_TEMP/${{ matrix.artifact }}-SHA256SUMS.txt"
           cat "$RUNNER_TEMP/${{ matrix.artifact }}-SHA256SUMS.txt"
 
       # `evo`, the command line client (docs/features/command-line, FR-42): one
