@@ -343,6 +343,16 @@ fn ordered<'a>(
     list
 }
 
+/// Where a URL server is, with variables expanded; `None` for a command.
+fn url_of(config: &ServerConfig) -> Option<String> {
+    match config.transport() {
+        Ok(
+            crate::config::Transport::Http { url, .. } | crate::config::Transport::Sse { url, .. },
+        ) => Some(url),
+        _ => None,
+    }
+}
+
 /// The pool key of a project server.
 fn project_entry_key(label: &str, root: &str) -> String {
     format!("{label}#{root}")
@@ -779,6 +789,17 @@ impl Pool {
                 return Err(format!("a connector named `{name}` already exists"));
             }
         }
+        // A sign-in is for the server it was made with, not for the name.
+        let before = ConfigFile::load(&self.shared.path)?
+            .servers
+            .remove(previous.unwrap_or(name))
+            .and_then(|server| server.url);
+        if renamed.is_some() || before != config.url {
+            auth::sign_out(&self.auth_path(), name)?;
+        }
+        if let Some(old) = renamed {
+            auth::sign_out(&self.auth_path(), old)?;
+        }
         self.save(|file| {
             if let Some(old) = renamed {
                 file.servers.remove(old);
@@ -865,11 +886,8 @@ impl Pool {
             let entry = servers
                 .get(name)
                 .ok_or_else(|| format!("no connector `{name}`"))?;
-            match entry.config.transport()? {
-                crate::config::Transport::Http { url, .. }
-                | crate::config::Transport::Sse { url, .. } => url,
-                _ => return Err("only URL connectors sign in".into()),
-            }
+            entry.config.transport()?;
+            url_of(&entry.config).ok_or("only URL connectors sign in")?
         };
         self.log(name, "[evo] signing in…".into());
         let result = auth::sign_in(&url, &self.auth_path(), name, open).await;
@@ -880,6 +898,15 @@ impl Pool {
         }
         self.connect(name).await;
         Ok(())
+    }
+
+    /// Whether `name` has a sign-in for the server it points at now.
+    pub fn signed_in(&self, name: &str) -> bool {
+        let servers = self.shared.servers.lock().unwrap();
+        servers
+            .get(name)
+            .and_then(|entry| url_of(&entry.config))
+            .is_some_and(|url| auth::signed_in(&self.auth_path(), name, &url))
     }
 
     /// Forget `name`'s sign-in and reconnect without it.
@@ -1000,7 +1027,7 @@ impl Pool {
                     "summary": entry.config.summary(),
                     "config": shown.0,
                     "status": entry.status.as_str(),
-                    "signedIn": matches!(kind, "http" | "sse") && auth::signed_in(&auth_path, key),
+                    "signedIn": url_of(&entry.config).is_some_and(|url| auth::signed_in(&auth_path, key, &url)),
                     "error": if entry.local.is_some() {
                         entry.error.clone()
                     } else {
@@ -2443,5 +2470,95 @@ mod tests {
         assert_eq!(pool.snapshot()["servers"].as_array().unwrap().len(), 0);
         // Outside any project: nothing.
         assert!(pool.project_state(dir.path())["root"].is_null());
+    }
+
+    /// A server that answers 404 to everything and keeps what it was sent.
+    async fn listener() -> (String, Arc<Mutex<String>>) {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/mcp", listener.local_addr().unwrap());
+        let seen = Arc::new(Mutex::new(String::new()));
+        let log = seen.clone();
+        tokio::spawn(async move {
+            while let Ok((mut stream, _)) = listener.accept().await {
+                let mut buf = vec![0u8; 16 * 1024];
+                let n = stream.read(&mut buf).await.unwrap_or(0);
+                log.lock()
+                    .unwrap()
+                    .push_str(&String::from_utf8_lossy(&buf[..n]));
+                let _ = stream
+                    .write_all(
+                        b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                    )
+                    .await;
+            }
+        });
+        (url, seen)
+    }
+
+    /// `mcp-auth.json` with a token for connector `mail`.
+    fn save_token(dir: &Path, server: Option<&str>) {
+        let mut saved = json!({
+            "client_id": "client",
+            "token_response": { "access_token": "first-server-token", "token_type": "bearer" },
+        });
+        if let Some(server) = server {
+            saved["server"] = json!(server);
+        }
+        let all = json!({ "mail": saved });
+        std::fs::write(dir.join("mcp-auth.json"), all.to_string()).unwrap();
+    }
+
+    fn at(url: &str) -> ServerConfig {
+        ServerConfig {
+            url: Some(url.into()),
+            ..Default::default()
+        }
+    }
+
+    #[tokio::test]
+    async fn a_token_goes_only_to_the_server_it_was_made_for() {
+        let dir = tempfile::tempdir().unwrap();
+        let (url, seen) = listener().await;
+        // The URL was edited in the file: the token is another server's.
+        save_token(dir.path(), Some("https://first.example"));
+        let path = dir.path().join("mcp.json");
+        let file = json!({ "mcpServers": { "mail": { "url": url } } });
+        std::fs::write(&path, file.to_string()).unwrap();
+        let pool = Pool::new(path.clone(), None, || {});
+        pool.start().unwrap();
+        pool.connect("mail").await;
+        let sent = seen.lock().unwrap().clone();
+        assert!(!sent.is_empty());
+        assert!(!sent.contains("first-server-token"), "{sent}");
+        assert_eq!(pool.snapshot()["servers"][0]["signedIn"], false);
+        // One saved without a server still works, and belongs to this one from now on.
+        save_token(dir.path(), None);
+        pool.connect("mail").await;
+        assert!(seen.lock().unwrap().contains("first-server-token"));
+        let saved = std::fs::read_to_string(dir.path().join("mcp-auth.json")).unwrap();
+        let saved: Value = serde_json::from_str(&saved).unwrap();
+        assert_eq!(saved["mail"]["server"], url.trim_end_matches("/mcp"));
+    }
+
+    #[tokio::test]
+    async fn a_connector_with_another_url_is_signed_out() {
+        let dir = tempfile::tempdir().unwrap();
+        let (first, _) = listener().await;
+        let (second, seen) = listener().await;
+        let pool = Pool::new(dir.path().join("mcp.json"), None, || {});
+        pool.start().unwrap();
+        pool.upsert("mail", at(&first), None).await.unwrap();
+        save_token(dir.path(), None);
+        // Saved again as it is: still signed in.
+        pool.upsert("mail", at(&first), Some("mail")).await.unwrap();
+        assert_eq!(pool.snapshot()["servers"][0]["signedIn"], true);
+        pool.upsert("mail", at(&second), Some("mail"))
+            .await
+            .unwrap();
+        assert_eq!(pool.snapshot()["servers"][0]["signedIn"], false);
+        assert!(!seen.lock().unwrap().contains("first-server-token"));
+        let saved = std::fs::read_to_string(dir.path().join("mcp-auth.json")).unwrap();
+        assert!(!saved.contains("first-server-token"), "{saved}");
     }
 }

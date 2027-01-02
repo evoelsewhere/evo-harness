@@ -437,10 +437,7 @@ impl Files {
         match done {
             // `evo_mcp::auth::sign_in` completes the sign-in a second time,
             // which rmcp 3.9 refuses: the token is there, the connection not.
-            Err(error)
-                if error.ends_with("Not in session state")
-                    && auth::signed_in(&self.auth_path(), &key) =>
-            {
+            Err(error) if error.ends_with("Not in session state") && pool.signed_in(&key) => {
                 pool.connect(&key).await;
             }
             done => done?,
