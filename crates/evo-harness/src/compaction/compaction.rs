@@ -40,7 +40,8 @@ use uuid::Uuid;
 use crate::compaction::cut_point::find_cut_point;
 use crate::compaction::tokens::{
     build_session_context, compute_file_lists, create_file_ops, estimate_context_tokens,
-    extract_file_ops_from_message, format_file_operations, serialize_conversation, FileOperations,
+    extract_file_ops_from_message, format_file_operations, serialize_conversation,
+    without_file_operations, FileOperations,
 };
 use crate::compaction::user_messages;
 use crate::messages::convert_to_llm;
@@ -831,7 +832,12 @@ pub async fn compact(
     let (summary, usage) =
         if preparation.is_split_turn && !preparation.turn_prefix_messages.is_empty() {
             let (history_text, history_usage) = if preparation.messages_to_summarize.is_empty() {
-                ("No prior history.".to_string(), None)
+                // Nothing new before this turn. What an earlier compaction
+                // summed up goes on as it is.
+                let history = previous_summary
+                    .as_deref()
+                    .map_or("No prior history.", without_file_operations);
+                (history.to_string(), None)
             } else {
                 let (t, u) = summarize(
                     &preparation.messages_to_summarize,

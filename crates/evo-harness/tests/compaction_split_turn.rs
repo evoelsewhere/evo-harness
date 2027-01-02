@@ -212,3 +212,52 @@ async fn split_turn_turn_prefix_error_maps_to_summarization_failed() {
 
     let _ = CompactionError::summarization_failed("");
 }
+
+/// The cut falls inside the first turn after an earlier compaction: there is
+/// nothing new before that turn, but what the earlier one summed up still is.
+#[tokio::test]
+async fn split_turn_right_after_a_compaction_keeps_the_previous_summary() {
+    let compact_with = |reply: &str| {
+        let provider = FauxProvider::new(FauxScript::new().with_text(reply));
+        let model = provider.default_model().clone();
+        llm_options(provider as Arc<dyn Provider>, model)
+    };
+    let files = FileOperations {
+        read: ["/src/old.rs".to_string()].into(),
+        edited: ["/src/new.rs".to_string()].into(),
+        ..Default::default()
+    };
+    let mut preparation = split_preparation(vec![user_message("Port the parser.")]);
+    preparation.is_split_turn = false;
+    preparation.turn_prefix_messages.clear();
+    preparation.file_ops = files.clone();
+    let first = compact(&preparation, &compact_with("## Goal\nPort the parser"))
+        .await
+        .unwrap();
+
+    let mut preparation = split_preparation(vec![user_message("Now the printer.")]);
+    preparation.messages_to_summarize.clear();
+    preparation.previous_summary = Some(first.summary);
+    preparation.file_ops = files;
+    let second = compact(&preparation, &compact_with("the printer so far"))
+        .await
+        .unwrap();
+
+    let summary = second.summary;
+    assert!(!summary.contains("No prior history."), "{summary}");
+    assert!(
+        summary.starts_with("## Goal\nPort the parser\n\n---\n\n**Turn Context (split turn):**"),
+        "{summary}"
+    );
+    assert!(summary.contains("the printer so far"), "{summary}");
+    // What is added after every summary is there once.
+    for once in [
+        "<read-files>",
+        "<modified-files>",
+        "<user-messages>",
+        "Port the parser.",
+        "Now the printer.",
+    ] {
+        assert_eq!(summary.matches(once).count(), 1, "{once}: {summary}");
+    }
+}
