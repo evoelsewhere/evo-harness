@@ -94,7 +94,8 @@ old `evo` CLI/TUI; treat those parts as stale, not as current behaviour.
 
 ## Commands
 
-Engine and crates (repo root) — mirrors CI:
+Engine and crates (repo root). CI runs them on Linux (`ci.yml`; its build
+leaves out the test targets, which the last command builds):
 
 ```bash
 cargo fmt --all -- --check
