@@ -28,9 +28,10 @@ writeFileSync(path.join(stage, "manifest.json"), `${JSON.stringify(manifest, nul
 
 const zip = path.join(dist, `evo-webbridge-${version}.zip`);
 rmSync(zip, { force: true });
-// bsdtar (Windows 10+ in System32, macOS) writes zip files with -a; elsewhere use zip.
+// bsdtar (Windows 10+ in System32, macOS) writes zip files with -a. Linux has
+// GNU tar, which writes a plain tar under that name and succeeds: use zip there.
 const tar = process.platform === "win32" ? path.join(process.env.SystemRoot ?? "C:\\Windows", "System32", "tar.exe") : "tar";
-const packed = await $`${tar} -a -c -f ${zip} -C ${stage} .`.nothrow().quiet();
-if (packed.exitCode !== 0) await $`zip -r -q ${zip} .`.cwd(stage);
+const packed = process.platform !== "linux" && (await $`${tar} -a -c -f ${zip} -C ${stage} .`.nothrow().quiet()).exitCode === 0;
+if (!packed) await $`zip -r -q ${zip} .`.cwd(stage);
 rmSync(stage, { recursive: true, force: true });
 console.log(`packed ${path.relative(process.cwd(), zip)} (version ${version}, no key)`);
