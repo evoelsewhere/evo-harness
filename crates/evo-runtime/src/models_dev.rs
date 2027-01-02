@@ -469,6 +469,17 @@ mod tests {
         assert!(reasoning.anthropic_compat().force_adaptive_thinking == Some(true));
     }
 
+    /// The snapshot keeps every field read here, so a machine that has never
+    /// been online also has speed modes and image models.
+    #[test]
+    fn snapshot_keeps_speed_modes_and_image_models() {
+        let db = ModelsDev::bundled();
+        let any = |test: fn(&DevModel) -> bool| db.providers().any(|p| p.models.iter().any(test));
+        assert!(any(|m| !m.modes.is_empty()));
+        assert!(any(|m| m.output_image && !m.tool_call));
+        assert!(!any(|m| m.deprecated));
+    }
+
     // docs/features/code-mode/spec.md (FR-32): image models are the ones
     // whose output modalities include images.
     #[test]

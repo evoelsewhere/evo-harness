@@ -904,7 +904,40 @@ mod tests {
         assert!(!own.is_empty());
         for row in &own {
             let same: Vec<_> = rows.iter().filter(|r| r["id"] == row["id"]).collect();
-            assert_eq!(same, [row], "run gen_provider_catalog.py --own");
+            assert_eq!(same, [row], "run scripts/own_providers.py");
+        }
+    }
+
+    /// A route wins over models.dev, so a stale one sends a model to an
+    /// endpoint that does not serve it (OpenCode Go's newer MiniMax models
+    /// left Anthropic Messages for Chat Completions).
+    #[test]
+    fn routes_agree_with_models_dev() {
+        let db = ModelsDev::bundled();
+        for provider in catalog().providers.iter().filter(|p| !p.routes.is_empty()) {
+            let unrouted = CatalogProvider {
+                routes: Vec::new(),
+                ..provider.clone()
+            };
+            let id = provider.models_dev_id.as_deref().unwrap_or(&provider.id);
+            let listed = db.provider(id).expect("a routed provider is in models.dev");
+            for model in listed.models.iter().filter(|m| m.usable()) {
+                let api = |p: &CatalogProvider| {
+                    p.api_for(
+                        &model.id,
+                        None,
+                        model.npm.as_deref(),
+                        model.shape.as_deref(),
+                    )
+                };
+                assert_eq!(
+                    api(provider),
+                    api(&unrouted),
+                    "{} {}",
+                    provider.id,
+                    model.id
+                );
+            }
         }
     }
 
