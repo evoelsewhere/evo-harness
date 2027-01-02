@@ -273,7 +273,7 @@ existing folder trust (`trust.rs`).
 Stores:
 
 - `~/.evo/agent/mcp.json` — connectors, `projectServers[<root>][<name>]`
-  (approval and tool permissions), `pluginServers` (plugin connector
+  (approval, digest of the approved config and tool permissions), `pluginServers` (plugin connector
   permissions).
 - `mcp-auth.json` next to the connectors file — sign-in tokens per
   connector (like provider credentials in `auth.json`).
@@ -387,7 +387,8 @@ Instructions:
   trusted.
 - Project `.mcp.json` servers are pending until approved, per project, and
   offered only to chats in that project; the person's own connector of the
-  same name wins.
+  same name wins. An approval is saved with a digest of the server's config:
+  one that changed since is pending again, without its old Allow choices.
 - Connector tools: Allow / Ask / Block; read-only-annotated tools default to
   Allow, others to Ask; tool search keeps the same checks.
 - Hooks run in the engine process with the person's permissions.
