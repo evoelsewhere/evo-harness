@@ -22,6 +22,17 @@ async function saveGroups(map) {
   await chrome.storage.session.set({ groups: map });
 }
 
+/**
+ * Changes to the kept groups run one after another: each reads the whole map
+ * and writes it back, so two at once would drop one of the changes.
+ */
+let changes = Promise.resolve();
+function changeGroups(change) {
+  const done = changes.then(change);
+  changes = done.catch(() => {});
+  return done;
+}
+
 /** The chat a group belongs to. */
 export async function chatOfGroup(groupId) {
   if (groupId === undefined || groupId < 0) return null;
@@ -54,7 +65,9 @@ async function lastWindow() {
 }
 
 /** Put tabs into the chat's group, making it (in the tabs' window) when it does not exist. */
-async function joinGroup(chat, title, tabIds) {
+const joinGroup = (chat, title, tabIds) => changeGroups(() => join(chat, title, tabIds));
+
+async function join(chat, title, tabIds) {
   const map = await groups();
   let groupId = map[chat];
   if (groupId !== undefined) {
@@ -230,11 +243,13 @@ async function rebuild() {
 }
 rebuild();
 
-chrome.tabGroups.onRemoved.addListener(async (group) => {
-  const map = await groups();
-  const chat = Object.keys(map).find((c) => map[c] === group.id);
-  if (!chat) return;
-  delete map[chat];
-  await saveGroups(map);
-  send({ t: "group", change: "closed", group: group.id, chat });
-});
+chrome.tabGroups.onRemoved.addListener((group) =>
+  changeGroups(async () => {
+    const map = await groups();
+    const chat = Object.keys(map).find((c) => map[c] === group.id);
+    if (!chat) return;
+    delete map[chat];
+    await saveGroups(map);
+    send({ t: "group", change: "closed", group: group.id, chat });
+  }),
+);
