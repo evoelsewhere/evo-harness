@@ -2,7 +2,7 @@ import * as React from "react";
 import { Confirmation } from "@/components/ai-elements/confirmation";
 import { Kbd } from "@/components/ui/kbd";
 import { EvoFace } from "@/components/icons/evo-face";
-import { usePaneEngine } from "@/stores/engine-store";
+import { PaneChatContext, useEngineStore, usePaneEngine } from "@/stores/engine-store";
 import type { PermissionRequest } from "./transcript";
 
 /**
@@ -30,6 +30,34 @@ function approvalTitle(permission: PermissionRequest): string {
 
 const rejects = (option: { title: string; permission?: string }) =>
   option.permission?.startsWith("reject") || /^(deny|reject|no)\b/i.test(option.title);
+
+export interface ApprovalKeyPress {
+  key: string;
+  /** Ctrl, Shift, Alt or Meta is held. */
+  modified: boolean;
+  focus: "nowhere" | "panel" | "button" | "elsewhere";
+  /** The prompt's pane is the one with the focus (always, without a split). */
+  activePane: boolean;
+}
+
+/**
+ * What a key press answers (approval-modes FR-6). A key meant for something
+ * else answers nothing: a field being typed in, a focused button (Enter on
+ * Deny presses Deny), the prompt of another pane.
+ */
+export function approvalKey({ key, modified, focus, activePane }: ApprovalKeyPress): "allow" | "deny" | undefined {
+  if (!activePane || modified || focus === "button" || focus === "elsewhere") return undefined;
+  return key === "Enter" ? "allow" : key === "Escape" ? "deny" : undefined;
+}
+
+/** Where the focus is, for `approvalKey`. */
+function focusOf(panel: HTMLElement | null): ApprovalKeyPress["focus"] {
+  const active = document.activeElement;
+  // The composer the prompt replaced is hidden and may still hold the focus.
+  if (!active || active === document.body || active.getClientRects().length === 0) return "nowhere";
+  if (active.tagName === "BUTTON") return "button";
+  return panel?.contains(active) ? "panel" : "elsewhere";
+}
 
 /**
  * A permission request takes the composer's place until it is answered, as in
@@ -64,25 +92,31 @@ export function ApprovalPanel({
     [answerPermission, permission],
   );
 
+  const panel = React.useRef<HTMLDivElement>(null);
+  const pane = React.useContext(PaneChatContext);
   React.useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       // A held key answers one request, not the ones waiting behind it.
       if (event.defaultPrevented || event.isComposing || event.repeat) return;
-      if (event.key === "Enter" && allowIndex !== -1) {
-        event.preventDefault();
-        answer(allowIndex);
-      } else if (event.key === "Escape" && rejectIndex !== -1) {
-        event.preventDefault();
-        answer(rejectIndex);
-      }
+      const key = approvalKey({
+        key: event.key,
+        modified: event.shiftKey || event.altKey || event.ctrlKey || event.metaKey,
+        focus: focusOf(panel.current),
+        activePane: pane === null || pane === useEngineStore.getState().activeId,
+      });
+      if (!key) return;
+      const index = key === "allow" ? allowIndex : rejectIndex;
+      if (index === -1) return;
+      event.preventDefault();
+      answer(index);
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [answer, allowIndex, rejectIndex]);
+  }, [answer, allowIndex, pane, rejectIndex]);
 
   const title = approvalTitle(permission);
   return (
-    <div className="flex flex-col gap-2" role="alertdialog" aria-label={title}>
+    <div ref={panel} className="flex flex-col gap-2" role="alertdialog" aria-label={title}>
       <div className="flex items-center gap-2 px-1 text-xs text-muted-foreground">
         {/* Evo waits, looking down at the choices (subagents FR-26). */}
         <EvoFace size={18} mode="live" state="waiting" lookAt={{ x: 0, y: 1 }} />
