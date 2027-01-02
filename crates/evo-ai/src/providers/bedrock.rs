@@ -1130,7 +1130,7 @@ async fn run_stream(
                     request = request.header(name, value);
                 }
                 let response = tokio::select! {
-                    result = request.body(bytes).send() => result.map_err(|error| AiError::http(None, error.to_string()))?,
+                    result = request.body(bytes).send() => result.map_err(|error| AiError::http(None, format!("http transport error: {error}")))?,
                     _ = signal.cancelled() => return Err(AiError::Abort { message: "Request aborted".into() }),
                 };
                 let status = response.status();
@@ -1178,7 +1178,11 @@ async fn run_stream(
         let chunk = match next {
             None => {
                 state
-                    .error(producer, "Bedrock stream stalled".into(), false)
+                    .error(
+                        producer,
+                        "Bedrock stream idle timeout: no response bytes received".into(),
+                        false,
+                    )
                     .await;
                 return;
             }
@@ -1188,7 +1192,11 @@ async fn run_stream(
             }
             Some(Some(Err(error))) => {
                 state
-                    .error(producer, format!("Bedrock stream failed: {error}"), false)
+                    .error(
+                        producer,
+                        format!("Bedrock stream failed: http transport error: {error}"),
+                        false,
+                    )
                     .await;
                 return;
             }

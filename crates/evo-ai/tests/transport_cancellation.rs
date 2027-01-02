@@ -5,8 +5,8 @@ use std::{sync::Arc, time::Duration};
 
 use evo_ai::{
     providers::{
-        anthropic::AnthropicProvider, openai_completions::OpenAiCompletionsProvider,
-        openai_responses::OpenAiResponsesProvider,
+        anthropic::AnthropicProvider, bedrock::BedrockProvider, google::GoogleProvider,
+        openai_completions::OpenAiCompletionsProvider, openai_responses::OpenAiResponsesProvider,
     },
     Api, Content, Context, Model, Provider, SimpleStreamOptions, StopReason,
 };
@@ -243,4 +243,73 @@ async fn completions_ignores_named_and_empty_keepalives_before_json_events() {
     assert_eq!(result.stop_reason, StopReason::Stop, "{result:?}");
     assert_eq!(Content::text_only(&result.content, ""), "alive");
     server.await.unwrap();
+}
+
+/// The error message of a Gemini or Bedrock request to `address`.
+async fn failure(api: Api, address: std::net::SocketAddr) -> String {
+    let model = Model::new(
+        "fixture",
+        "Fixture",
+        api.clone(),
+        "fixture",
+        format!("http://{address}"),
+    );
+    let client = reqwest::Client::builder().no_proxy().build().unwrap();
+    let models = vec![model.clone()];
+    let provider: Arc<dyn Provider> = match api {
+        Api::GoogleGenerativeAi => Arc::new(GoogleProvider::with_models("fixture", client, models)),
+        Api::BedrockConverseStream => {
+            Arc::new(BedrockProvider::with_models("fixture", client, models))
+        }
+        _ => unreachable!(),
+    };
+    let options = SimpleStreamOptions {
+        api_key: Some("fixture-only".into()),
+        stream_idle_timeout: Some(Duration::from_millis(200)),
+        ..Default::default()
+    };
+    let stream = provider
+        .stream_simple(&model, &Context::new(vec![]), &options)
+        .await;
+    let message = tokio::time::timeout(Duration::from_secs(10), stream.result())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(message.stop_reason, StopReason::Error, "{message:?}");
+    message.error_message.unwrap()
+}
+
+/// The harness retries by these words.
+#[tokio::test]
+async fn a_refused_connection_is_reported_as_a_transport_error() {
+    for api in [Api::GoogleGenerativeAi, Api::BedrockConverseStream] {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        drop(listener);
+        let error = failure(api.clone(), address).await;
+        assert!(error.contains("http transport error"), "{api:?}: {error}");
+    }
+}
+
+#[tokio::test]
+async fn a_bedrock_stream_that_breaks_or_stalls_says_so() {
+    for (stalls, expected) in [(false, "http transport error"), (true, "timeout")] {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            read_request(&mut socket).await;
+            // Less body than announced, then the connection closes or goes silent.
+            socket
+                .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 4096\r\n\r\n")
+                .await
+                .unwrap();
+            if stalls {
+                std::future::pending::<()>().await;
+            }
+        });
+        let error = failure(Api::BedrockConverseStream, address).await;
+        server.abort();
+        assert!(error.contains(expected), "{error}");
+    }
 }

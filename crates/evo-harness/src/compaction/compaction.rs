@@ -554,6 +554,8 @@ pub fn is_retryable_assistant_error(message: &AssistantMessage) -> bool {
         // connection broke (`evo-ai`'s wording). A gateway that restarts looks
         // like this.
         "http transport error",
+        // The connection broke in the middle of an answer (`evo-ai`'s wording).
+        "error reading sse body",
         "connection error",
         "connection refused",
         "connection lost",
@@ -1119,6 +1121,18 @@ mod tests {
             None,
             "http transport error: error sending request for url (http://gateway:8081/v1/chat/completions)",
         );
+        let mut message = AssistantMessage::empty(evo_ai::types::Api::Faux, "p", "m", 0);
+        message.stop_reason = StopReason::Error;
+        message.error_message = Some(error.to_string());
+        assert!(is_retryable_assistant_error(&message), "{error}");
+    }
+
+    /// What `evo-ai` says when the connection drops in the middle of an answer.
+    #[test]
+    fn a_connection_lost_mid_stream_is_retryable() {
+        let error = evo_ai::error::AiError::Sse {
+            message: "error reading sse body: error decoding response body (caused by: error reading a body from connection; unexpected EOF during chunk size line)".into(),
+        };
         let mut message = AssistantMessage::empty(evo_ai::types::Api::Faux, "p", "m", 0);
         message.stop_reason = StopReason::Error;
         message.error_message = Some(error.to_string());
