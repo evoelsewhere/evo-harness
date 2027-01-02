@@ -1033,6 +1033,43 @@ fn base_url_env_is_fallback_for_flag() {
     assert_eq!(r.model.base_url, "https://env-gw.example.com");
 }
 
+/// The documented order: a base URL saved in Settings, then the environment.
+/// Both lose a trailing `/v1`, which the protocol adds itself.
+#[test]
+fn a_saved_base_url_wins_over_the_anthropic_environment_variable() {
+    let _env = TestEnv::new();
+    std::env::set_var(ANTHROPIC_API_KEY_ENV, "k");
+    std::env::set_var(ANTHROPIC_BASE_URL_ENV, "https://env-gw.example.com/v1");
+    let base_url = |saved: Option<&str>| {
+        let state = crate::provider_catalog::ProviderState {
+            base_url: saved,
+            session_id: "test",
+            ..Default::default()
+        };
+        let mut providers = crate::ProviderRegistry::default();
+        providers.declare(
+            crate::provider_catalog::find("anthropic")
+                .unwrap()
+                .declaration(&state, &crate::test_host::TestValues)
+                .unwrap(),
+        );
+        crate::RuntimeConfig::default()
+            .resolve(
+                &crate::ModelRequest::default(),
+                &providers,
+                &crate::test_host::TestValues,
+            )
+            .unwrap()
+            .model
+            .base_url
+    };
+    assert_eq!(
+        base_url(Some("https://saved.example.com/v1")),
+        "https://saved.example.com"
+    );
+    assert_eq!(base_url(None), "https://env-gw.example.com");
+}
+
 #[test]
 fn anthropic_base_url_env_does_not_redirect_a_custom_provider() {
     let _env = TestEnv::new();
