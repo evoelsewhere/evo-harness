@@ -17,22 +17,39 @@ for (const name of ["localStorage", "sessionStorage"]) {
 const { useEngineStore } = await import("./engine-store");
 
 type Sent = { type: string; id: string; [key: string]: any };
+/** The text and pictures of a `prompt` or `queue_message`. */
+const content = (command: Sent) => {
+  const blocks: any[] = command.contentBlocks ?? [{ type: "text", text: command.message }];
+  return {
+    text: blocks.filter((b) => b.type === "text").map((b) => b.text).join("\n"),
+    images: blocks.filter((b) => b.type === "image").map((b) => b.data as string),
+  };
+};
+
 /** One chat's engine: what it was sent, and its queue. */
 class FakeEngine {
   sent: Sent[] = [];
-  queue: { entryId: string; text: string }[] = [];
+  queue: { entryId: string; text: string; images: string[] }[] = [];
+  /** A run that Stop can end. */
+  running = true;
   /** Commands it answers with an error. */
   refuses = new Set<string>();
 
   answer(command: Sent): unknown {
     switch (command.type) {
       case "queue_message": {
-        const entry = { entryId: `q${this.sent.length}`, text: command.message };
+        const entry = { entryId: `q${this.sent.length}`, ...content(command) };
         this.queue.push(entry);
         return { entryId: entry.entryId };
       }
       case "clear_queue":
         return { steering: this.queue.splice(0).map((m) => m.text), followUp: [] };
+      case "abort": {
+        // As the engine does: with no run there is nothing to stop, and the queue stays.
+        const images = (m: { images: string[] }) => m.images.map((data) => ({ mediaType: "image/png", data }));
+        const reclaimed = this.running ? this.queue.splice(0) : [];
+        return { aborted: true, steer: reclaimed.map((m) => ({ text: m.text, images: images(m) })), followUp: [] };
+      }
       case "cancel_queued": {
         const at = this.queue.findIndex((m) => m.entryId === command.entryId);
         if (at !== -1) this.queue.splice(at, 1);
@@ -43,7 +60,7 @@ class FakeEngine {
     }
   }
 
-  prompts = () => this.sent.filter((m) => m.type === "prompt").map((m) => m.message);
+  prompts = () => this.sent.filter((m) => m.type === "prompt").map((m) => content(m).text);
 }
 
 let engines: Record<string, FakeEngine> = {};
@@ -171,8 +188,9 @@ describe("between a run's last line and its settlement", () => {
 
   test("a stop gives back what waits: the engine has no run to stop any more", async () => {
     await settling();
+    engines.a.running = false;
     await store().queueMessage("second", [], "steer");
-    expect(await store().abort()).toEqual(["second"]);
+    expect(await store().abort()).toEqual([{ text: "second", images: [] }]);
     await settle();
     expect(engines.a.prompts()).toEqual(["first"]);
   });
@@ -195,5 +213,37 @@ describe("a message whose chat is left while it is prepared", () => {
     expect(engines.a.sent.map((m) => m.type)).toContain("navigate");
     expect(engines.a.prompts()).toEqual(["new"]);
     expect(engines.b.prompts()).toEqual([]);
+  });
+});
+
+describe("pictures of a waiting message", () => {
+  const picture = (data: string) => ({ data, mimeType: "image/png" });
+
+  test("come back with Stop, also of a message with only a picture", async () => {
+    await store().sendPrompt("first");
+    await store().queueMessage("look", [picture("AAAA")], "steer");
+    await store().queueMessage("", [picture("BBBB")], "steer");
+    expect(await store().abort()).toEqual([
+      { text: "look", images: [picture("AAAA")] },
+      { text: "", images: [picture("BBBB")] },
+    ]);
+  });
+
+  test("come back with Stop while the run settles", async () => {
+    await store().sendPrompt("first");
+    engines.a.running = false;
+    await store().queueMessage("", [picture("BBBB")], "steer");
+    expect(await store().abort()).toEqual([{ text: "", images: [picture("BBBB")] }]);
+  });
+
+  test("are sent with their message when the run ends before it is read", async () => {
+    await store().sendPrompt("first");
+    await store().queueMessage("look", [picture("AAAA")], "steer");
+    await store().queueMessage("", [picture("BBBB")], "steer");
+    await says("a", { type: "agent_settled", outcome: "completed" });
+    const last = engines.a.sent.filter((m) => m.type === "prompt").at(-1)!;
+    expect(content(last)).toEqual({ text: "look", images: ["AAAA"] });
+    expect(engines.a.queue).toMatchObject([{ text: "", images: ["BBBB"] }]);
+    expect(store().transcript.queued).toMatchObject([{ text: "", images: ["data:image/png;base64,BBBB"] }]);
   });
 });

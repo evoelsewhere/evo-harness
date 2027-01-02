@@ -41,7 +41,7 @@ import { useAnnotationsStore } from "@/stores/annotations-store";
 import { useConnectorsStore } from "@/stores/connectors-store";
 import { useCustomizeStore } from "@/stores/customize-store";
 import { useProviderStore } from "@/stores/provider-store";
-import { useApprovalGrants, useDeferred, useEngineStore, usePaneEngine, useRestoring } from "@/stores/engine-store";
+import { useApprovalGrants, useDeferred, useEngineStore, usePaneEngine, useRestoring, type UnreadMessage } from "@/stores/engine-store";
 import { useSessionStore } from "@/stores/session-store";
 import { useUiStore, type ApprovalMode } from "@/stores/ui-store";
 import { ComposerAnnotations, ComposerCodeComments } from "./annotation-chips";
@@ -53,6 +53,7 @@ import {
   fileAttachment,
   isLongPaste,
   releaseAttachment,
+  sentImageAttachment,
   textAttachment,
 } from "./composer-input";
 import { followNextTurn } from "./chat-thread";
@@ -341,8 +342,14 @@ export function ChatComposer() {
 
   /** Stop the run; messages it never read go back into the field. */
   async function stop() {
-    const unread = await abort();
-    if (unread.length) setText((current) => [...unread, current].filter((part) => part.trim()).join("\n\n"));
+    takeBack(await abort());
+  }
+
+  /** Put messages the agent did not read, with their pictures, back before what is typed. */
+  function takeBack(messages: UnreadMessage[]) {
+    if (messages.length === 0) return;
+    setText((current) => [...messages.map((message) => message.text), current].filter((part) => part.trim()).join("\n\n"));
+    addAttachments(messages.flatMap((message) => message.images.map(sentImageAttachment)));
   }
 
   // A message that reached the engine just as the run ended stays queued for
@@ -448,7 +455,8 @@ export function ChatComposer() {
         <>
           <QueuedMessages
             onEdit={(queued) => {
-              setText((current) => [current, queued].filter((part) => part.trim()).join("\n\n"));
+              setText((current) => [current, queued.text].filter((part) => part.trim()).join("\n\n"));
+              addAttachments(queued.images.map(sentImageAttachment));
               requestAnimationFrame(() => textareaRef.current?.focus());
             }}
           />

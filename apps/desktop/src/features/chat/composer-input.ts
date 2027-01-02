@@ -36,6 +36,12 @@ export function textAttachment(text: string): PromptAttachment {
 /** A file or folder on disk, referenced by path. */
 export const fileAttachment = (path: string): PromptAttachment => ({ id: path, name: baseName(path), kind: "file", path });
 
+/** The picture of a message taken back from the queue, as an attachment again. */
+export function sentImageAttachment({ data, mimeType }: PromptImage): PromptAttachment {
+  const bytes = Uint8Array.from(atob(data), (char) => char.charCodeAt(0));
+  return imageAttachment(new Blob([bytes], { type: mimeType }), `Picture ${++pasted}.${mimeType.split("/").pop()}`);
+}
+
 /** Let go of a removed attachment's thumbnail. */
 export function releaseAttachment(file: PromptAttachment) {
   if (file.preview?.startsWith("blob:")) URL.revokeObjectURL(file.preview);
