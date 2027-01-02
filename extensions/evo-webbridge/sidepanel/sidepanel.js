@@ -157,6 +157,7 @@ const thread = new Thread($("thread"), {
 thread.onChange = (state) => {
   setRunning(Boolean(state.busy));
   composer.showQueued(state.queued ?? []);
+  if (!state.busy) resendQueued();
 };
 
 async function openChat(chat) {
@@ -421,7 +422,7 @@ async function send({ text, tab, attachments, queue = false }) {
     try {
       const body = await ask({ op: "queue", chat: view.chat, text, attachments: forEvo(attachments), deliverAs: queue ? "followUp" : "steer" });
       const images = attachments.filter((a) => a.kind === "image" && a.dataUrl).map((a) => a.dataUrl);
-      thread.dispatch({ type: "queued", item: { entryId: body.entryId, text: shownPrompt(text, attachments), images: images.length ? images : undefined, deliverAs: body.deliverAs } });
+      thread.dispatch({ type: "queued", item: { entryId: body.entryId, text: shownPrompt(text, attachments), images: images.length ? images : undefined, deliverAs: body.deliverAs, sent: { text, tab, attachments } } });
     } catch (error) {
       addNotice(`Not sent: ${error.message}`);
     }
@@ -442,6 +443,29 @@ async function send({ text, tab, attachments, queue = false }) {
   } catch (error) {
     thread.dispatch({ type: "fail", error: `Not sent: ${error.message}` });
   }
+}
+
+let resending = false;
+
+/**
+ * A message that reached the engine as the run ended waits for one that never
+ * comes: take it back and start a turn with it, as the app does. That turn
+ * reads the others that wait.
+ */
+async function resendQueued() {
+  const item = thread.queued[0];
+  const chat = view.chat;
+  if (resending || !item?.sent || !chat) return;
+  resending = true;
+  const taken = await ask({ op: "cancel_queued", chat, entryId: item.entryId }).then(
+    () => true,
+    () => false,
+  );
+  resending = false;
+  if (!taken) return;
+  if (view.chat !== chat) return addNotice(`Not sent, the chat was changed: ${item.sent.text}`);
+  thread.dispatch({ type: "unqueued", entryId: item.entryId });
+  await send(item.sent);
 }
 
 const composer = new Composer({
