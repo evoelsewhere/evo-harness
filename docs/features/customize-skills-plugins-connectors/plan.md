@@ -394,7 +394,9 @@ Instructions:
 - Skill shell lines come from the skill file only, never from arguments;
   they can be switched off (`disableSkillShellExecution`). They do not yet
   pass the sandbox policy (FR-45, planned).
-- Plugin paths must stay inside the plugin.
+- Plugin paths must stay inside the plugin, and a plugin's source inside its
+  repository: absolute paths, `..` and links that lead out are refused. A
+  link to a file of the repository is copied as that file.
 - Sign-in tokens are kept in `mcp-auth.json` (planned: the OS keychain,
   FR-50); plugin option values are saved with the other settings (planned:
   sensitive ones in the keychain, FR-57).

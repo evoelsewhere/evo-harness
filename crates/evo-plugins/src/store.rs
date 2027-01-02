@@ -284,6 +284,10 @@ fn remove_dir(path: &Path) {
             if let Ok(entries) = std::fs::read_dir(dir) {
                 for entry in entries.flatten() {
                     let p = entry.path();
+                    // What a link points to is not this folder's.
+                    if p.is_symlink() {
+                        continue;
+                    }
                     if p.is_dir() {
                         writable(&p);
                     } else if let Ok(meta) = std::fs::metadata(&p) {
@@ -298,6 +302,23 @@ fn remove_dir(path: &Path) {
         writable(path);
         let _ = std::fs::remove_dir_all(path);
     }
+}
+
+/// Put the folder `new` in `dest`'s place. `dest` stays as it was when that fails.
+fn replace_dir(new: &Path, dest: &Path) -> Result<(), String> {
+    if let Some(dir) = dest.parent() {
+        std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    }
+    let old = new.with_extension("old");
+    if dest.exists() {
+        std::fs::rename(dest, &old).map_err(|e| format!("{}: {e}", dest.display()))?;
+    }
+    if let Err(e) = std::fs::rename(new, dest) {
+        let _ = std::fs::rename(&old, dest);
+        return Err(format!("{}: {e}", dest.display()));
+    }
+    remove_dir(&old);
+    Ok(())
 }
 
 #[derive(Debug, Clone)]
@@ -525,12 +546,12 @@ impl Store {
             .root
             .join("cache")
             .join(format!(".installing-{}", now_ms()));
-        let (from, commit) = match &source {
+        let (root, from, commit) = match &source {
             PluginSource::Local(path) => {
                 if !path.is_dir() {
                     return Err(format!("{} does not exist", path.display()));
                 }
-                (path.clone(), None)
+                (&marketplace.location, path.clone(), None)
             }
             PluginSource::Git {
                 url,
@@ -539,19 +560,19 @@ impl Store {
             } => {
                 marketplace::clone(url, reference.as_deref(), &staging)?;
                 let commit = marketplace::head(&staging);
-                let from = match subdir {
-                    Some(sub) => staging.join(sub.trim_start_matches("./")),
-                    None => staging.clone(),
+                let sub = subdir.as_deref().unwrap_or("");
+                let from = match marketplace::inside(&staging, Path::new(sub)) {
+                    Ok(from) if from.is_dir() => from,
+                    Ok(_) => {
+                        remove_dir(&staging);
+                        return Err(format!("{url} has no folder `{sub}`"));
+                    }
+                    Err(error) => {
+                        remove_dir(&staging);
+                        return Err(error);
+                    }
                 };
-                if !from.is_dir() {
-                    remove_dir(&staging);
-                    return Err(format!(
-                        "{} has no folder `{}`",
-                        url,
-                        subdir.as_deref().unwrap_or("")
-                    ));
-                }
-                (from, commit)
+                (&staging, from, commit)
             }
         };
         let manifest = manifest::read_manifest(&from).unwrap_or_default();
@@ -562,7 +583,7 @@ impl Store {
             .map(str::to_string)
             .or(commit)
             .unwrap_or_else(|| "0".into());
-        let safe_version: String = version
+        let mut safe_version: String = version
             .chars()
             .map(|c| {
                 if c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_') {
@@ -572,14 +593,27 @@ impl Store {
                 }
             })
             .collect();
+        // Never `..` or nothing, which would be a folder above this version's.
+        if safe_version.is_empty() || safe_version.starts_with('.') {
+            safe_version.insert(0, 'v');
+        }
         let dest = self
             .root
             .join("cache")
             .join(&marketplace.name)
             .join(plugin)
             .join(&safe_version);
-        remove_dir(&dest);
-        let copied = copy_dir(&from, &dest);
+        // Copied beside the installed one first: a copy that fails leaves it alone.
+        let copy = self
+            .root
+            .join("cache")
+            .join(format!(".copying-{}", now_ms()));
+        let copied = root
+            .canonicalize()
+            .map_err(|e| format!("{}: {e}", root.display()))
+            .and_then(|root| copy_dir(&from, &copy, &root))
+            .and_then(|()| replace_dir(&copy, &dest));
+        remove_dir(&copy);
         remove_dir(&staging);
         copied?;
         let id = format!("{plugin}@{}", marketplace.name);
@@ -1287,5 +1321,88 @@ mod tests {
         assert!(remote.exists(), "a folder plugin is not deleted");
         store.remove_marketplace("team").unwrap();
         assert!(!added.location.exists());
+    }
+
+    /// Commit everything in `dir` to a new repository there; its URL.
+    fn commit_all(dir: &Path) -> String {
+        let git = |args: &[&str]| {
+            let who = ["-c", "user.email=t@t", "-c", "user.name=t"];
+            crate::git(&[&who, args].concat(), Some(dir)).unwrap()
+        };
+        git(&["init", "--quiet"]);
+        git(&["add", "."]);
+        git(&["commit", "--quiet", "-m", "m"]);
+        let path = dir.to_string_lossy().replace('\\', "/");
+        format!("file:///{}", path.trim_start_matches('/'))
+    }
+
+    #[test]
+    fn a_source_that_leaves_its_repository_is_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        let outside = dir.path().join("outside");
+        write_file(&outside.join("private.md"), "private");
+        let remote = dir.path().join("remote");
+        write_file(&remote.join("plugin/commands/a.md"), "A");
+        let url = commit_all(&remote);
+        let market = dir.path().join("market");
+        let full = outside.to_string_lossy().replace('\\', "/");
+        let catalog = json!({ "name": "team", "plugins": [
+            { "name": "good", "source": { "source": "git-subdir", "url": url, "path": "./plugin" } },
+            { "name": "up", "source": { "source": "git-subdir", "url": url, "path": "../../../outside" } },
+            { "name": "full", "source": { "source": "git-subdir", "url": url, "path": full } },
+            { "name": "local", "source": format!("./{full}") },
+            { "name": "dots", "source": "./dots", "version": ".." },
+        ] });
+        write_file(&market.join("marketplace.json"), &catalog.to_string());
+        write_file(&market.join("dots/commands/b.md"), "B");
+        let store = Store::new(dir.path().join("plugins"));
+        store.add_marketplace(&market.to_string_lossy()).unwrap();
+        for name in ["up", "full", "local"] {
+            let error = store.install("team", name).unwrap_err();
+            assert!(error.contains("leaves the repository"), "{name}: {error}");
+        }
+        let good = store.install("team", "good").unwrap();
+        assert!(good.path.join("commands/a.md").is_file());
+        assert_eq!(store.installed().len(), 1);
+        // Nothing is left of the refused ones.
+        let cache = std::fs::read_dir(store.root().join("cache")).unwrap();
+        assert_eq!(cache.count(), 1);
+        // A version is one folder name of the plugin's own.
+        let dots = store.install("team", "dots").unwrap();
+        assert!(good.path.join("commands/a.md").is_file());
+        assert!(dots.path.ends_with("dots/v.."), "{}", dots.path.display());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn links_out_of_the_repository_are_refused_and_the_installed_version_stays() {
+        use std::os::unix::fs::{symlink, PermissionsExt};
+        let dir = tempfile::tempdir().unwrap();
+        let private = dir.path().join("private.md");
+        write_file(&private, "private");
+        std::fs::set_permissions(&private, std::fs::Permissions::from_mode(0o400)).unwrap();
+        let (market, _) = fixture(dir.path());
+        let plugin = market.join("plugins/notes");
+        // A link to a file of the same repository is fine: its text is copied.
+        write_file(&market.join("shared.md"), "shared");
+        symlink("../../../shared.md", plugin.join("commands/shared.md")).unwrap();
+        let url = commit_all(&market);
+        let store = Store::new(dir.path().join("plugins"));
+        store.add_marketplace(&url).unwrap();
+        let notes = store.install("team", "notes").unwrap();
+        let shared = notes.path.join("commands/shared.md");
+        assert!(!shared.is_symlink());
+        assert_eq!(std::fs::read_to_string(&shared).unwrap(), "shared");
+
+        symlink(&private, plugin.join("commands/taken.md")).unwrap();
+        commit_all(&market);
+        let error = store.update("notes@team").unwrap_err();
+        assert!(error.contains("taken.md"), "{error}");
+        assert!(shared.is_file(), "the installed version is untouched");
+        assert!(!notes.path.join("commands/taken.md").exists());
+        // Removing the clone with the link leaves the file's mode alone.
+        store.remove_marketplace("team").unwrap();
+        let mode = private.metadata().unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o400);
     }
 }
