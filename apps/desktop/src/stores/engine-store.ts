@@ -300,6 +300,12 @@ interface EngineStore extends Mirrored {
   /** Take back a waiting message. */
   /** Take a queued message back; `alreadyconsumed` when the agent took it in first. */
   cancelQueued(entryId: string): Promise<"cancelled" | "alreadyconsumed" | "failed">;
+  /**
+   * Send the messages still waiting when the run is over as a new turn: one
+   * that reached the engine just as the run ended, or one a failed run never
+   * read.
+   */
+  resendQueued(): Promise<void>;
   /** Stop the run. Resolves to the waiting messages it never read (to put back in the field). */
   abort(): Promise<string[]>;
   /**
@@ -2057,6 +2063,19 @@ export const useEngineStore = create<EngineStore>((set, get) => {
       // Taken in already: the message stays where it is (evo-mates-messaging FR-9).
       if (outcome !== "alreadyconsumed") dispatch(chat, { type: "unqueued", entryId });
       return outcome;
+    },
+
+    async resendQueued() {
+      const chat = get().activeId;
+      const left = runtime(chat)?.transcript.queued ?? [];
+      if (!client || !chat || left.length === 0) return;
+      const reply = await client.request<{ steering?: string[]; followUp?: string[] }>(chat, "clear_queue").catch(() => undefined);
+      // No answer: the engine still holds them.
+      if (!reply) return;
+      for (const item of left) dispatch(chat, { type: "unqueued", entryId: item.entryId });
+      // Only what it gave back: the agent may have read some after all.
+      const text = [...(reply.steering ?? []), ...(reply.followUp ?? [])].join("\n\n");
+      await get().sendPrompt(text, [], chat);
     },
 
     async abort() {

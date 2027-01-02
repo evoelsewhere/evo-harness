@@ -345,13 +345,7 @@ export function ChatComposer() {
   // the next one: send what is left as a new turn.
   React.useEffect(() => {
     if (busy || queuedCount === 0) return;
-    const engine = useEngineStore.getState();
-    const left = engine.transcript.queued ?? [];
-    void engine.request("clear_queue").then(() => {
-      for (const item of left) void engine.cancelQueued(item.entryId);
-      const text = left.map((item) => item.text).join("\n\n");
-      if (text.trim()) void engine.sendPrompt(text);
-    });
+    void useEngineStore.getState().resendQueued();
   }, [busy, queuedCount]);
 
   /** A connector's prompt: its server fills it in, and that text is sent. */
