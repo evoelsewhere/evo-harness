@@ -47,10 +47,12 @@ class FakeEngine {
 }
 
 let engines: Record<string, FakeEngine> = {};
+/** The engine process whose lines count (engine/client.ts). */
+let generation = 1;
 const settled = () => new Promise((resolve) => setTimeout(resolve, 5));
 /** What `chat`'s engine says on its own. */
 const says = async (chat: string, message: object) => {
-  await emit("engine://message", { chat, generation: 1, message });
+  await emit("engine://message", { chat, generation, message });
   await settled();
 };
 const store = () => useEngineStore.getState();
@@ -74,7 +76,7 @@ beforeAll(async () => {
         const reply = engine.refuses.has(message.type)
           ? { type: "response", id: message.id, command: message.type, success: false, error: "refused" }
           : { type: "response", id: message.id, command: message.type, success: true, data: engine.answer(message) };
-        queueMicrotask(() => void emit("engine://message", { chat: args.chat, generation: 1, message: reply }));
+        queueMicrotask(() => void emit("engine://message", { chat: args.chat, generation, message: reply }));
         return null;
       }
       if (command === "settings_all") return {};
@@ -93,6 +95,24 @@ beforeEach(() => {
   const runtime = (chatId: string) => ({ chatId, status: "ready" as const, state: {}, transcript: { turns: [], busy: false }, lastActive: 0, restore: false });
   // From the start: other test files replace actions of this store.
   useEngineStore.setState({ ...useEngineStore.getInitialState(), activeId: "a", runtimes: { a: runtime("a"), b: runtime("b") }, ...runtime("a") });
+});
+
+describe("Compact session", () => {
+  for (const [how, gone] of [
+    ["stops", () => emit("engine://exit", { chat: "a", generation, code: 1 })],
+    ["is replaced", () => emit("engine://state", { chat: "a", generation: ++generation, status: "starting", reason: "settings" })],
+  ] as const) {
+    test(`ends when the engine ${how}`, async () => {
+      let done = false;
+      void store().compact().then(() => (done = true));
+      await settled();
+      expect(store().compactingChats.a).toBe(true);
+      await gone();
+      await settled();
+      expect(store().compactingChats.a).toBe(false);
+      expect(done).toBe(true);
+    });
+  }
 });
 
 describe("messages left in the queue when a run ends", () => {

@@ -886,6 +886,9 @@ export const useEngineStore = create<EngineStore>((set, get) => {
     meshViews.delete(chat);
     engineSetup.delete(chat);
     syncAgentsRunning(chat);
+    // Its compaction will not report any more.
+    compactWaiters.get(chat)?.(null);
+    compactWaiters.delete(chat);
   };
 
   /** Chats whose engine `stopEngine` stopped; their runtime stays, status `idle`. */
