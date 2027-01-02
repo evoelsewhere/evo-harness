@@ -411,11 +411,15 @@ impl AgentHarness {
                 let compaction_run_id = run_id.clone();
                 if enabled && model.context_window > 0 && provider.is_some() {
                     let cut_for_hook = Arc::clone(&post_compaction_cut);
+                    // One unusable summary is enough for a run: the next tool
+                    // step would pay for another.
+                    let gave_up = Arc::new(AtomicBool::new(false));
                     Some(Arc::new(move |ctx: ShouldStopAfterTurnContext<'_>| -> BoxFuture<'static, Option<evo_agent::AgentLoopTurnUpdate>> {
                         let harness = harness.clone();
                         let model = model.clone();
                         let provider = provider.clone().expect("checked above");
                         let cut = Arc::clone(&cut_for_hook);
+                        let gave_up = Arc::clone(&gave_up);
                         let compaction_signal = compaction_signal.clone();
                         let stream_options = stream_options.clone();
                         let compaction_run_id = compaction_run_id.clone();
@@ -423,7 +427,7 @@ impl AgentHarness {
                         let new_messages_len = ctx.new_messages.len();
                         Box::pin(async move {
                             let tokens = estimate_context_tokens(&context.messages).tokens;
-                            if !should_compact(tokens, model.context_window as i64, &settings) {
+                            if gave_up.load(Ordering::Acquire) || !should_compact(tokens, model.context_window as i64, &settings) {
                                 return None;
                             }
                             let entries: Vec<Entry> = context.messages.iter().enumerate().map(|(i, message)| Entry::Message(crate::session::types::MessageEntry {
@@ -433,7 +437,13 @@ impl AgentHarness {
                             let prep = match prepare_compaction(&entries, settings) { Ok(Some(p)) => p, _ => return None };
                             harness.before_compaction(false, &compaction_signal).await;
                             let opts = CompactionLlmOptions { provider, model: model.clone(), api_key: None, signal: compaction_signal, thinking_level: None, retry: None, custom_instructions: None, stream_options };
-                            let result = match { let _progress = crate::events::CompactionProgressGuard::new(&harness.bus, &harness.lane, false); compact(&prep, &opts).await } { Ok(r) => r, Err(_) => return None };
+                            let result = match { let _progress = crate::events::CompactionProgressGuard::new(&harness.bus, &harness.lane, false); compact(&prep, &opts).await } {
+                                Ok(r) => r,
+                                Err(error) => {
+                                    gave_up.store(error.code == CompactionErrorCode::UnusableSummary, Ordering::Release);
+                                    return None;
+                                }
+                            };
                             // Mid-loop compaction fires because the turn pushed the
                             // context over the threshold.
                             if harness.persist_compaction_entry(&compaction_run_id, &result, CompactionReason::Threshold).await.is_err() { return None; }
@@ -1082,6 +1092,13 @@ impl AgentHarness {
                                     )
                                     .await?;
                                 compaction_applied = true;
+                            }
+                            // Go on with the whole history: failing here would
+                            // fail every later prompt the same way. It often
+                            // still fits, and when the provider refuses it the
+                            // run compacts once more (`compact_after_overflow`).
+                            Err(e) if e.code == CompactionErrorCode::UnusableSummary => {
+                                tracing::warn!(error = %e.message, "kept the history as it is");
                             }
                             Err(e) => {
                                 let outcome = HarnessRunOutcome::Failed {
